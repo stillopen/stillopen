@@ -1,0 +1,37 @@
+title: Burst of failed card payments
+id: 3fd9d731-f4f2-5920-b33e-5128a18fae5e
+status: experimental
+description: Detects 20 or more failed charges within 10 minutes. Card testers use small payments to find which stolen cards still work.
+references:
+    - https://docs.stripe.com/disputes/prevention/card-testing
+author: stillopen
+date: 2026-12-04
+tags:
+    - attack.impact
+    - attack.t1657
+correlation:
+    type: event_count
+    rules:
+        - stillopen_charge_failed
+    timespan: 10m
+    condition:
+        gte: 20
+falsepositives:
+    - A payment provider outage that declines many genuine cards at once
+level: high
+---
+title: Failed charge
+id: cd36b97c-4571-5cc2-afc5-c6cd47e723a1
+name: stillopen_charge_failed
+status: experimental
+description: A Stripe charge that failed.
+author: stillopen
+date: 2026-12-04
+logsource:
+    product: stripe
+    service: events
+detection:
+    selection:
+        type: charge.failed
+    condition: selection
+level: informational

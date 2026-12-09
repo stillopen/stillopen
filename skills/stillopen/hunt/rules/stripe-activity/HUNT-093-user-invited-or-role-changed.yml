@@ -1,0 +1,27 @@
+title: Stripe user invited or given new roles
+id: 747f7407-ae39-5e60-bcb3-150b691131d5
+status: experimental
+description: Detects a user invited to the Stripe account or a user's roles changed. A new administrator is the simplest way to keep access to an account.
+references:
+    - https://docs.stripe.com/activity-logs
+    - https://docs.stripe.com/api/v2/iam/activity-logs/object
+    - https://docs.stripe.com/get-started/account/teams/roles
+    - https://attack.mitre.org/techniques/T1098/003/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.persistence
+    - attack.t1098.003
+    - attack.t1136.003
+logsource:
+    product: stripe
+    service: activity
+detection:
+    selection:
+        type:
+            - user_invite_created
+            - user_roles_updated
+    condition: selection
+falsepositives:
+    - A new hire, an accountant or a support agent added on purpose
+level: medium

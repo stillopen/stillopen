@@ -1,0 +1,22 @@
+{
+  "plain": {
+    "headline": "Every change to your database can now be copied out as it happens",
+    "meaning": "Someone set up logical replication for whole schemas or every table. Anyone with a replication login can then copy every change as it happens.",
+    "next": "Check that you set it up on purpose. If not, drop the publication or subscription, check roles with REPLICATION and change the database password."
+  },
+  "tests": {
+    "source": "supabase-postgres",
+    "placeholders": {},
+    "match": [
+      {"type": "log-entry", "data": {"id": "0eae653a-8a97-568b-bea8-4729703a84f9", "timestamp": 1796551200000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "statement: CREATE PUBLICATION everything FOR ALL TABLES;", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.24", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}},
+      {"type": "log-entry", "data": {"id": "61fae004-10f5-5323-979b-c1071ac76fae", "timestamp": 1796551260000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "statement: create publication app_data for tables in schema public;", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "198.51.100.31", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}},
+      {"type": "log-entry", "data": {"id": "82ba0f22-46d9-544c-a656-014c4331f19e", "timestamp": 1796551320000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "statement: CREATE SUBSCRIPTION copy_in CONNECTION 'host=db.acme.example dbname=postgres' PUBLICATION everything;", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.24", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}}
+    ],
+    "no_match": [
+      {"type": "log-entry", "data": {"id": "1d06a5e7-bf49-5a3b-a544-a3b7e506967e", "timestamp": 1796551200000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "statement: CREATE PUBLICATION orders_feed FOR TABLE public.orders;", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.24", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}},
+      {"type": "log-entry", "data": {"id": "00973c8f-b4d6-5729-b458-dad9cb1b620c", "timestamp": 1796551260000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "statement: ALTER PUBLICATION supabase_realtime ADD TABLE public.messages;", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.24", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}},
+      {"type": "log-entry", "data": {"id": "c3f274d3-cf9d-572b-9d39-b24c925bf48d", "timestamp": 1796551320000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "statement: CREATE PUBLICATION supabase_realtime FOR ALL TABLES;", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.24", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}},
+      {"type": "log-entry", "data": {"id": "6b23e60f-e169-525c-96f2-556afcbe724b", "timestamp": 1796551380000000, "source": "postgres_logs", "severity_text": "ERROR", "event_message": "permission denied for database postgres", "log_attributes": {"parsed.error_severity": "ERROR", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.24", "parsed.sql_state_code": "42501", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend", "parsed.query": "CREATE PUBLICATION everything FOR ALL TABLES"}}}
+    ]
+  }
+}

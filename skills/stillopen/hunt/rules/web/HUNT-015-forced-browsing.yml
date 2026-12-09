@@ -1,0 +1,38 @@
+title: Burst of not-found answers to one address
+id: e8136897-038f-5985-9025-23a18bfd0f91
+status: experimental
+description: Detects 100 or more 404 answers to one address within 5 minutes, the shape of a scanner guessing common paths.
+references:
+    - https://attack.mitre.org/techniques/T1595/003/
+author: stillopen
+date: 2026-12-04
+tags:
+    - attack.reconnaissance
+    - attack.t1595.003
+correlation:
+    type: event_count
+    rules:
+        - stillopen_not_found
+    group-by:
+        - c-ip
+    timespan: 5m
+    condition:
+        gte: 100
+falsepositives:
+    - A broken link on a busy page behind a shared address
+level: low
+---
+title: Not found
+id: 92a5ee76-8ea3-5d31-b57e-b5065552f3c5
+name: stillopen_not_found
+status: experimental
+description: A request answered with 404.
+author: stillopen
+date: 2026-12-04
+logsource:
+    category: webserver
+detection:
+    selection:
+        sc-status: 404
+    condition: selection
+level: informational

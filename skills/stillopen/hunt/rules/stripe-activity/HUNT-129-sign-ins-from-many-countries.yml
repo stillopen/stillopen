@@ -1,0 +1,43 @@
+title: One Stripe user signs in from three or more countries in a day
+id: 59611078-06d9-5a22-b946-59ce129bb07d
+status: experimental
+description: Detects sign-ins to the Stripe dashboard (user_access_started) by one user from 3 or more countries within a day, from the Stripe activity log. Nobody travels that fast; a password used by someone else alongside its owner, or a session reached through proxies, does this.
+references:
+    - https://docs.stripe.com/activity-logs
+    - https://docs.stripe.com/api/v2/iam/activity-logs/object
+    - https://attack.mitre.org/techniques/T1078/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.initial-access
+    - attack.t1078
+correlation:
+    type: value_count
+    rules:
+        - stillopen_stripe_sign_in_country
+    group-by:
+        - actor_email
+    timespan: 1d
+    condition:
+        gte: 3
+        field: country
+falsepositives:
+    - A VPN that switches between exits in different countries
+    - Travel across borders on one day
+level: medium
+---
+title: Stripe sign-in with its country
+id: fb4ed733-9ad9-5017-ac2f-99c180f7508f
+name: stillopen_stripe_sign_in_country
+status: experimental
+description: A sign-in to the Stripe dashboard, with the country it came from.
+author: stillopen
+date: 2026-12-07
+logsource:
+    product: stripe
+    service: activity
+detection:
+    selection:
+        type: user_access_started
+    condition: selection
+level: informational

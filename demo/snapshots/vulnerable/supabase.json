@@ -1,0 +1,182 @@
+{
+  "provider": "supabase",
+  "source": "fixture",
+  "collected_at": "2026-12-04T00:00:00Z",
+  "operations": [
+    "auth config and database state, recorded for the demo"
+  ],
+  "items": {
+    "auth": {
+      "site_url": "https://app.acme-insights.example",
+      "uri_allow_list": [
+        "https://app.acme-insights.example/**",
+        "https://*.vercel.app/**",
+        "http://localhost:3000/**"
+      ],
+      "external_email_enabled": true,
+      "security_update_password_require_reauthentication": false,
+      "security_update_password_require_current_password": false,
+      "external_phone_enabled": false,
+      "disable_signup": false,
+      "security_captcha_enabled": false,
+      "mailer_autoconfirm": true,
+      "sms_autoconfirm": false,
+      "external_anonymous_users_enabled": true
+    },
+    "database": {
+      "tables": [
+        {
+          "schema": "public",
+          "name": "profiles",
+          "rls_enabled": true
+        },
+        {
+          "schema": "public",
+          "name": "reports",
+          "rls_enabled": false
+        },
+        {
+          "schema": "public",
+          "name": "report_previews",
+          "rls_enabled": true
+        },
+        {
+          "schema": "public",
+          "name": "receipts",
+          "rls_enabled": true
+        },
+        {
+          "schema": "public",
+          "name": "subscriptions",
+          "rls_enabled": true
+        },
+        {
+          "schema": "public",
+          "name": "processed_events",
+          "rls_enabled": true
+        },
+        {
+          "schema": "public",
+          "name": "support_notes",
+          "rls_enabled": false
+        },
+        {
+          "schema": "public",
+          "name": "team_notes",
+          "rls_enabled": true
+        }
+      ],
+      "policies": [
+        {
+          "schema": "public",
+          "table": "profiles",
+          "name": "Users read their own profile",
+          "command": "SELECT",
+          "roles": [
+            "authenticated"
+          ],
+          "using": "(auth.uid() = id)",
+          "with_check": null
+        },
+        {
+          "schema": "public",
+          "table": "profiles",
+          "name": "Users update their own profile",
+          "command": "UPDATE",
+          "roles": [
+            "authenticated"
+          ],
+          "using": "(auth.uid() = id)",
+          "with_check": "(auth.uid() = id)"
+        },
+        {
+          "schema": "public",
+          "table": "report_previews",
+          "name": "Public previews",
+          "command": "ALL",
+          "roles": [
+            "anon"
+          ],
+          "using": "true",
+          "with_check": null
+        },
+        {
+          "schema": "public",
+          "table": "team_notes",
+          "name": "Members read team notes",
+          "command": "SELECT",
+          "roles": [
+            "authenticated"
+          ],
+          "using": "true",
+          "with_check": null
+        },
+        {
+          "schema": "public",
+          "table": "team_notes",
+          "name": "Members add their own notes",
+          "command": "INSERT",
+          "roles": [
+            "authenticated"
+          ],
+          "using": null,
+          "with_check": "(( SELECT auth.uid() AS uid) = user_id)"
+        }
+      ],
+      "update_columns": [
+        {
+          "schema": "public",
+          "table": "profiles",
+          "role": "authenticated",
+          "columns": [
+            "id",
+            "email",
+            "plan",
+            "display_name"
+          ]
+        }
+      ],
+      "functions": [
+        {
+          "schema": "public",
+          "name": "grant_pro",
+          "arguments": "target uuid",
+          "returns": "void",
+          "security_definer": true,
+          "executable_by": [
+            "anon",
+            "authenticated",
+            "postgres",
+            "service_role"
+          ],
+          "search_path": null
+        }
+      ],
+      "buckets": [
+        {
+          "id": "exports",
+          "public": true
+        }
+      ],
+      "storage_policies": [
+        {
+          "name": "Anyone can read exports",
+          "command": "SELECT",
+          "roles": [
+            "public"
+          ],
+          "using": "(bucket_id = 'exports'::text)"
+        }
+      ],
+      "remote_migrations": [
+        "20260105090000",
+        "20260201090000",
+        "20260301090000",
+        "20260310090000",
+        "20260320090000",
+        "20260325090000",
+        "20260401090000"
+      ]
+    }
+  }
+}

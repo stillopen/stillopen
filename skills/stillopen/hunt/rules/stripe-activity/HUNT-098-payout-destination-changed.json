@@ -1,0 +1,19 @@
+{
+  "plain": {
+    "headline": "Where Stripe sends your money was changed",
+    "meaning": "A bank account or card for payouts was added or changed on your Stripe account. Thieves do this before the next payout.",
+    "next": "Check the destination's last four digits in Stripe. If it is not yours, remove it, ask Stripe to hold payouts and change every Stripe password."
+  },
+  "tests": {
+    "source": "stripe-activity",
+    "placeholders": {},
+    "match": [
+      {"actor": {"type": "user", "user": {"email": "ops@acme.example"}}, "context": "acct_1Example", "created": "2026-12-05T10:00:00.000Z", "details": {"type": "payout"}, "id": "accact_00318", "livemode": true, "object": "v2.iam.activity_log", "related_object": {"id": "ba_example_1", "type": "bank_account"}, "request": null, "type": "payout_destination_added"},
+      {"actor": {"type": "user", "user": {"email": "ops@acme.example"}}, "context": "acct_1Example", "created": "2026-12-05T10:01:00.000Z", "details": {"type": "payout"}, "id": "accact_00319", "livemode": true, "object": "v2.iam.activity_log", "related_object": {"id": "ba_example_1", "type": "bank_account"}, "request": null, "type": "payout_destination_updated"}
+    ],
+    "no_match": [
+      {"actor": {"type": "user", "user": {"email": "ops@acme.example"}}, "context": "acct_1Example", "created": "2026-12-05T10:00:00.000Z", "details": {"type": "payout"}, "id": "accact_00320", "livemode": false, "object": "v2.iam.activity_log", "related_object": {"id": "ba_example_1", "type": "bank_account"}, "request": null, "type": "payout_destination_added"},
+      {"actor": {"type": "user", "user": {"email": "ops@acme.example"}}, "context": "acct_1Example", "created": "2026-12-05T10:01:00.000Z", "details": {"type": "data_export"}, "id": "accact_00321", "livemode": true, "object": "v2.iam.activity_log", "request": null, "type": "data_export_requested"}
+    ]
+  }
+}

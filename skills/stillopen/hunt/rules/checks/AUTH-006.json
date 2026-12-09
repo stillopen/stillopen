@@ -1,0 +1,28 @@
+{
+  "match": [
+    {
+      "event": "admin_access_granted",
+      "granted_by": "user_metadata",
+      "route": "/api/admin/reports",
+      "time": "2026-12-02T10:00:00Z",
+      "user": "u9"
+    }
+  ],
+  "no_match": [
+    {
+      "event": "admin_access_granted",
+      "granted_by": "app_metadata",
+      "route": "/api/admin/reports",
+      "time": "2026-12-02T10:01:00Z",
+      "user": "u1"
+    },
+    {
+      "event": "admin_access_denied",
+      "granted_by": "email",
+      "time": "2026-12-02T10:02:00Z",
+      "user": "u2"
+    }
+  ],
+  "placeholders": {},
+  "source": "app"
+}

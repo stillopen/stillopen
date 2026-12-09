@@ -1,0 +1,33 @@
+title: Access policy dropped
+id: 0fcc9934-5a0b-5cc2-83bc-0ea2c099f9c2
+status: experimental
+description: Detects DROP POLICY. Dropping an ordinary (permissive) policy takes access away, but dropping a restrictive one widens it, and migrations often drop a policy to create it again, so this is context for what happened around it. Only the statement line counts (line_kind statement), so a refused attempt, logged again as an error, counts once. Statements by Supabase's own service roles (their migrations) are left out.
+references:
+    - https://supabase.com/docs/guides/database/postgres/postgres-log-config
+    - https://www.postgresql.org/docs/current/sql-droppolicy.html
+    - https://attack.mitre.org/techniques/T1562/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.defense-evasion
+    - attack.t1562
+logsource:
+    product: supabase
+    service: postgres
+detection:
+    statement_line:
+        line_kind: statement
+    selection:
+        statement|re|i: '\bdrop(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+policy\b'
+    platform:
+        user_name:
+            - supabase_admin
+            - supabase_auth_admin
+            - supabase_storage_admin
+            - supabase_realtime_admin
+            - supabase_functions_admin
+            - supabase_replication_admin
+    condition: statement_line and selection and not platform
+falsepositives:
+    - Migrations that drop a policy and create it again, which the Supabase CLI writes for every changed policy
+level: low

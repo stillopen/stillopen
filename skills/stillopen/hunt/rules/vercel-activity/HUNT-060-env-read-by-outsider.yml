@@ -1,0 +1,30 @@
+title: Environment variables read by someone outside the expected list
+id: 1af00031-2f9c-5934-b648-580656ad2681
+status: experimental
+description: 'Detects environment variables pulled (vercel env pull) or revealed in the dashboard by a Vercel user whose username, email or id is not in vercel_expected_principals. The variables usually hold the app''s secrets: database keys, payment keys, signing secrets.'
+references:
+    - https://vercel.com/docs/activity-log
+    - https://vercel.com/docs/cli/env
+    - https://attack.mitre.org/techniques/T1555/006/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.credential-access
+    - attack.t1555.006
+logsource:
+    product: vercel
+    service: activity
+detection:
+    selection:
+        type|startswith:
+            - env-variable-read
+            - shared-env-variable-read
+    filter_expected:
+        - principal|expand: '%vercel_expected_principals%'
+        - principal_id|expand: '%vercel_expected_principals%'
+        - principal_email|expand: '%vercel_expected_principals%'
+    condition: selection and not filter_expected
+falsepositives:
+    - A new teammate or a CI user that is not in the list yet
+    - An integration that reads variables on the team's behalf
+level: high

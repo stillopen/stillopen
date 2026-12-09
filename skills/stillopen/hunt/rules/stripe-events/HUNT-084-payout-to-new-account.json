@@ -1,0 +1,25 @@
+{
+  "plain": {
+    "headline": "Money was paid out to a bank account added days before",
+    "meaning": "A payout went to a bank account or card within three days of it being added. That is how stolen Stripe accounts are emptied.",
+    "next": "If you do not recognise the account, contact Stripe now to stop or reverse the payout, remove the account and change every Stripe password."
+  },
+  "tests": {
+    "source": "stripe-events",
+    "placeholders": {},
+    "match": [
+      {"api_version": "2026-11-18", "created": 1796464800, "data": {"object": {"account": "acct_1Example", "bank_name": "STRIPE TEST BANK", "country": "US", "currency": "usd", "default_for_currency": true, "id": "ba_1New", "last4": "6789", "object": "bank_account", "status": "new"}}, "id": "evt_00069", "livemode": true, "object": "event", "pending_webhooks": 1, "request": {"id": "req_00070", "idempotency_key": null}, "type": "account.external_account.created"},
+      {"api_version": "2026-11-18", "created": 1796551200, "data": {"object": {"amount": 250000, "currency": "usd", "destination": "ba_1New", "id": "po_1New", "method": "standard", "object": "payout", "status": "pending", "type": "bank_account"}}, "id": "evt_00071", "livemode": true, "object": "event", "pending_webhooks": 1, "request": {"id": "req_00072", "idempotency_key": null}, "type": "payout.created"}
+    ],
+    "no_match": [
+      {"api_version": "2026-11-18", "created": 1796464800, "data": {"object": {"account": "acct_1Example", "bank_name": "STRIPE TEST BANK", "country": "US", "currency": "usd", "default_for_currency": true, "id": "ba_2New", "last4": "6789", "object": "bank_account", "status": "new"}}, "id": "evt_00073", "livemode": true, "object": "event", "pending_webhooks": 1, "request": {"id": "req_00074", "idempotency_key": null}, "type": "account.external_account.created"},
+      {"api_version": "2026-11-18", "created": 1796810400, "data": {"object": {"amount": 250000, "currency": "usd", "destination": "ba_2New", "id": "po_2", "method": "standard", "object": "payout", "status": "pending", "type": "bank_account"}}, "id": "evt_00075", "livemode": true, "object": "event", "pending_webhooks": 1, "request": {"id": "req_00076", "idempotency_key": null}, "type": "payout.created"},
+      {"api_version": "2026-11-18", "created": 1796464800, "data": {"object": {"account": "acct_1Example", "bank_name": "STRIPE TEST BANK", "country": "US", "currency": "usd", "default_for_currency": true, "id": "ba_3New", "last4": "6789", "object": "bank_account", "status": "new"}}, "id": "evt_00077", "livemode": true, "object": "event", "pending_webhooks": 1, "request": {"id": "req_00078", "idempotency_key": null}, "type": "account.external_account.created"},
+      {"api_version": "2026-11-18", "created": 1796468400, "data": {"object": {"amount": 250000, "currency": "usd", "destination": "ba_1Old", "id": "po_3", "method": "standard", "object": "payout", "status": "pending", "type": "bank_account"}}, "id": "evt_00079", "livemode": true, "object": "event", "pending_webhooks": 1, "request": {"id": "req_00080", "idempotency_key": null}, "type": "payout.created"},
+      {"api_version": "2026-11-18", "created": 1796464800, "data": {"object": {"amount": 250000, "currency": "usd", "destination": "ba_4New", "id": "po_4", "method": "standard", "object": "payout", "status": "pending", "type": "bank_account"}}, "id": "evt_00081", "livemode": true, "object": "event", "pending_webhooks": 1, "request": {"id": "req_00082", "idempotency_key": null}, "type": "payout.created"},
+      {"api_version": "2026-11-18", "created": 1796468400, "data": {"object": {"account": "acct_1Example", "bank_name": "STRIPE TEST BANK", "country": "US", "currency": "usd", "default_for_currency": true, "id": "ba_4New", "last4": "6789", "object": "bank_account", "status": "new"}}, "id": "evt_00083", "livemode": true, "object": "event", "pending_webhooks": 1, "request": {"id": "req_00084", "idempotency_key": null}, "type": "account.external_account.created"},
+      {"api_version": "2026-11-18", "created": 1798192800, "data": {"object": {"account": "acct_1Example", "bank_name": "STRIPE TEST BANK", "country": "US", "currency": "usd", "default_for_currency": true, "id": "ba_9Sandbox", "last4": "6789", "object": "bank_account", "status": "new"}}, "id": "evt_09402", "livemode": false, "object": "event", "pending_webhooks": 1, "request": {"id": "req_09403", "idempotency_key": null}, "type": "account.external_account.created"},
+      {"api_version": "2026-11-18", "created": 1798279200, "data": {"object": {"amount": 250000, "currency": "usd", "destination": "ba_9Sandbox", "id": "po_9", "method": "standard", "object": "payout", "status": "pending", "type": "bank_account"}}, "id": "evt_09404", "livemode": false, "object": "event", "pending_webhooks": 1, "request": {"id": "req_09405", "idempotency_key": null}, "type": "payout.created"}
+    ]
+  }
+}

@@ -1,0 +1,24 @@
+title: Coupon or promotion code for 100% off created
+id: 36911a8c-9ffd-57fb-aad0-236d202b7050
+status: experimental
+description: Detects a coupon or promotion code created with 100% off. If you did not make it, someone else can act in your Stripe account.
+references:
+    - https://docs.stripe.com/billing/subscriptions/coupons
+author: stillopen
+date: 2026-12-04
+tags:
+    - attack.impact
+    - attack.t1657
+logsource:
+    product: stripe
+    service: events
+detection:
+    selection:
+        type:
+            - coupon.created
+            - promotion_code.created
+        percent_off: 100
+    condition: selection
+falsepositives:
+    - A free coupon your team made on purpose, for testing or for a partner
+level: high

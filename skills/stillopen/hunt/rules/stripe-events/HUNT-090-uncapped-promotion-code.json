@@ -1,0 +1,20 @@
+{
+  "plain": {
+    "headline": "A discount code anyone can use without limit was created",
+    "meaning": "A promotion code was created with no cap on how many times it can be used. Codes leak to coupon sites, and an uncapped one keeps working for everyone.",
+    "next": "Set a maximum number of uses or an end date on the code in Stripe, unless it is meant to be open to everyone."
+  },
+  "tests": {
+    "source": "stripe-events",
+    "placeholders": {},
+    "match": [
+      {"api_version": "2026-11-18", "created": 1796464800, "data": {"object": {"active": true, "code": "SPRING", "coupon": {"duration": "once", "id": "SPRING10", "percent_off": 10}, "id": "promo_2", "max_redemptions": null, "object": "promotion_code"}}, "id": "evt_00285", "livemode": true, "object": "event", "pending_webhooks": 1, "request": {"id": "req_00286", "idempotency_key": null}, "type": "promotion_code.created"}
+    ],
+    "no_match": [
+      {"api_version": "2026-11-18", "created": 1796464800, "data": {"object": {"active": true, "code": "PARTNER", "coupon": {"duration": "once", "id": "PARTNER10", "percent_off": 10}, "id": "promo_3", "max_redemptions": 50, "object": "promotion_code"}}, "id": "evt_00287", "livemode": true, "object": "event", "pending_webhooks": 1, "request": {"id": "req_00288", "idempotency_key": null}, "type": "promotion_code.created"},
+      {"api_version": "2026-11-18", "created": 1796464860, "data": {"object": {"duration": "once", "id": "SPRING10", "max_redemptions": null, "object": "coupon", "percent_off": 10}}, "id": "evt_00289", "livemode": true, "object": "event", "pending_webhooks": 1, "request": {"id": "req_00290", "idempotency_key": null}, "type": "coupon.created"},
+      {"api_version": "2026-11-18", "created": 1798192800, "data": {"object": {"code": "TESTCODE", "coupon": {"duration": "once", "id": "TEST10", "percent_off": 10}, "id": "promo_9", "max_redemptions": null, "object": "promotion_code"}}, "id": "evt_09466", "livemode": false, "object": "event", "pending_webhooks": 1, "request": {"id": "req_09467", "idempotency_key": null}, "type": "promotion_code.created"},
+      {"api_version": "2026-11-18", "created": 1798279200, "data": {"object": {"code": "REF-ALICE", "customer": "cus_alice", "id": "promo_10", "max_redemptions": null, "object": "promotion_code", "promotion": {"coupon": "co_ref10", "type": "coupon"}}}, "id": "evt_09468", "livemode": true, "object": "event", "pending_webhooks": 1, "request": {"id": "req_09469", "idempotency_key": null}, "type": "promotion_code.created"}
+    ]
+  }
+}

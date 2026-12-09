@@ -1,0 +1,27 @@
+title: Promotion code with no redemption limit
+id: b1993f71-e51b-5c15-ae51-f8b2d5935c0d
+status: experimental
+description: Detects a promotion code created without max_redemptions and not limited to one customer. Anyone who learns the code can use it any number of times, and codes spread on coupon sites. HUNT-019 and HUNT-089 report large discounts.
+references:
+    - https://docs.stripe.com/billing/subscriptions/coupons
+    - https://attack.mitre.org/techniques/T1657/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.impact
+    - attack.t1657
+logsource:
+    product: stripe
+    service: events
+detection:
+    selection:
+        type: promotion_code.created
+        max_redemptions: null
+    per_customer:
+        customer|exists: true
+    sandbox:
+        livemode: false
+    condition: (selection and not per_customer) and not sandbox
+falsepositives:
+    - Marketing codes meant for anyone, with a small discount
+level: low

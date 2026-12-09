@@ -1,0 +1,18 @@
+{
+  "plain": {
+    "headline": "Someone new was given access to your code",
+    "meaning": "A collaborator was added to the repository. They can push code and may be able to run workflows that use its secrets.",
+    "next": "Check the repository's collaborators. Remove anyone nobody on your team invited, and review what they pushed."
+  },
+  "tests": {
+    "source": "github-events",
+    "placeholders": {},
+    "match": [
+      {"actor": {"id": 5521, "login": "owner_example"}, "created_at": "2026-12-05T10:00:00Z", "id": "44012345325", "payload": {"action": "added", "member": {"login": "newcomer_example"}}, "public": false, "repo": {"id": 9911, "name": "owner_example/app"}, "type": "MemberEvent"}
+    ],
+    "no_match": [
+      {"actor": {"id": 5521, "login": "owner_example"}, "created_at": "2026-12-05T10:00:00Z", "id": "44012345326", "payload": {"action": "removed", "member": {"login": "newcomer_example"}}, "public": false, "repo": {"id": 9911, "name": "owner_example/app"}, "type": "MemberEvent"},
+      {"actor": {"id": 5521, "login": "owner_example"}, "created_at": "2026-12-05T10:01:00Z", "id": "44012345327", "payload": {"before": "9b8e7d6", "head": "4f1c2a9", "push_id": 21000860, "ref": "refs/heads/main", "repository_id": 9911}, "public": false, "repo": {"id": 9911, "name": "owner_example/app"}, "type": "PushEvent"}
+    ]
+  }
+}

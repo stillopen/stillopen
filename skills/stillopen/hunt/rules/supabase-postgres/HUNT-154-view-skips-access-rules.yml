@@ -1,0 +1,38 @@
+title: View in the public schema created without security_invoker
+id: ce7d4dbf-bb46-586b-8b38-9cbcb0abccfe
+status: experimental
+description: Detects CREATE VIEW (or a materialized view) in the public schema, or with no schema, that is not security_invoker and does not read auth.users (HUNT-153). Such a view reads its tables with its owner's rights, skipping their policies, so the API serves every row it selects to anyone the view is granted to, by default the public key. Supabase's database linter reports the same as a security definer view. Only the statement line counts (line_kind statement), so a refused attempt, logged again as an error, counts once. Statements by Supabase's own service roles (their migrations) are left out.
+references:
+    - https://supabase.com/docs/guides/database/postgres/postgres-log-config
+    - https://supabase.com/docs/guides/database/database-linter
+    - https://www.postgresql.org/docs/current/sql-createview.html
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.defense-evasion
+    - attack.t1562
+logsource:
+    product: supabase
+    service: postgres
+detection:
+    statement_line:
+        line_kind: statement
+    view:
+        statement|re|i: '\bcreate(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+(?:or(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+replace(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+)?(?:materialized(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+)?(?:recursive(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+)?view(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+(?:if(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+not(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+exists(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+)?(?:"?public"?(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)*\.(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)*)?(?:"(?:[^"]|"")*"|[\w$]+)(?:(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)*\([^)]{0,1000}\))?(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+(?:as|with)\b'
+    auth_users:
+        statement|re|i: '"?auth"?(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)*\.(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)*"?users"?\b'
+    invoker:
+        statement|re|i: '\bsecurity_invoker(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)*(?:=(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)*(?:true|on|yes|1|\''(?:true|on|yes|1)\'')(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)*)?[,)]'
+    platform:
+        user_name:
+            - supabase_admin
+            - supabase_auth_admin
+            - supabase_storage_admin
+            - supabase_realtime_admin
+            - supabase_functions_admin
+            - supabase_replication_admin
+    condition: statement_line and view and not auth_users and not invoker and not platform
+falsepositives:
+    - A view over data meant to be public, such as published posts
+    - A view revoked from anon and authenticated straight after it was made
+level: medium

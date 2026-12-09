@@ -1,0 +1,34 @@
+title: Service-role key used from a mobile app
+id: a5c30834-4634-5dca-aff2-8ca4836d31bf
+status: experimental
+description: Detects an API request made with the service-role key, as the apikey header (apikey_role) or the Authorization token (jwt_role), whose user agent is a mobile app's HTTP library, okhttp (Android and React Native), CFNetwork and Darwin (iOS), or Dart (Flutter). An app binary can be unpacked, so a key inside it is a key anyone can have. HUNT-056 covers web browsers.
+references:
+    - https://supabase.com/docs/guides/api/api-keys
+    - https://attack.mitre.org/techniques/T1552/001/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.credential-access
+    - attack.t1552.001
+logsource:
+    product: supabase
+    service: api_gateway
+detection:
+    key_token:
+        jwt_role: service_role
+    key_header:
+        apikey_role: service_role
+    mobile_library:
+        user_agent|startswith:
+            - okhttp/
+            - Dart/
+    mobile_system:
+        user_agent|contains:
+            - CFNetwork/
+            - ' Darwin/'
+            - dart:io
+    condition: 1 of key_* and 1 of mobile_*
+falsepositives:
+    - A server of yours written in Kotlin, Java or Dart, whose HTTP library sends the same user agent
+    - A desktop admin tool on a Mac that holds the key on purpose
+level: medium

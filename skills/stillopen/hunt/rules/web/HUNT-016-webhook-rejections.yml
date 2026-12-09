@@ -1,0 +1,42 @@
+title: Burst of rejected webhook calls from one address
+id: 0e3f4e51-a9af-5a18-ad2a-5d005e14b3e5
+status: experimental
+description: Detects 10 or more POSTs to a webhook path refused with a 4xx status from one address within 10 minutes. Someone may be trying to forge payment or event messages.
+references:
+    - https://docs.stripe.com/webhooks
+author: stillopen
+date: 2026-12-04
+tags:
+    - attack.initial-access
+    - attack.t1190
+correlation:
+    type: event_count
+    rules:
+        - stillopen_webhook_rejected
+    group-by:
+        - c-ip
+    timespan: 10m
+    condition:
+        gte: 10
+falsepositives:
+    - A provider retrying after you rotated the signing secret
+level: medium
+---
+title: Rejected webhook call
+id: 6a33104f-5c99-5734-9c1b-99e1c487a9d9
+name: stillopen_webhook_rejected
+status: experimental
+description: A POST to a webhook path answered with a 4xx status.
+author: stillopen
+date: 2026-12-04
+logsource:
+    category: webserver
+detection:
+    selection:
+        cs-method: POST
+        cs-uri-stem|contains: webhook
+        sc-status|gte: 400
+    server_error:
+        sc-status|gte: 500
+    condition: selection and not server_error
+level: informational

@@ -1,0 +1,33 @@
+title: Web page or program uploaded to a public bucket
+id: b784b03f-923d-5825-a575-127538433111
+status: experimental
+description: Detects an upload that worked (POST or PUT to /object/, a signed upload link or the S3 protocol) of an HTML page, SVG image or program, its name written plainly or with an encoded dot, to a bucket listed in %public_buckets%. A page in a public bucket opens on your project's address, which makes it useful for phishing that looks like it comes from you. Resumable (TUS) uploads do not name the file in the request line, and a move or copy does not log the new name, so those are not seen.
+references:
+    - https://supabase.com/docs/guides/observability/log-field-reference
+    - https://supabase.com/docs/guides/storage/buckets/fundamentals
+    - https://attack.mitre.org/techniques/T1608/005/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.resource-development
+    - attack.t1608.001
+    - attack.t1608.005
+logsource:
+    product: supabase
+    service: storage
+detection:
+    selection:
+        method:
+            - POST
+            - PUT
+        access:
+            - object
+            - upload_sign
+            - s3
+        status|lt: 400
+        bucket|expand: '%public_buckets%'
+        object|re|i: '(?:\.|%2e)(?:html?|xhtml|shtml|svgz?|exe|msi|scr|bat|cmd|ps1|vbs|hta|jar|apk|dmg|iso)$'
+    condition: selection
+falsepositives:
+    - Your own team putting site files there, such as SVG logos or an HTML email template
+level: medium

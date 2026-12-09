@@ -1,0 +1,32 @@
+title: GraphQL schema requested by introspection
+id: be80b1b9-612c-5a91-ac4d-b098d826ccb9
+status: experimental
+description: Detects GraphQL introspection queries (__schema, __type(, IntrospectionQuery, with any character percent-encoded once or twice) in the query string of a request to a GraphQL path that was answered 200. Introspection returns every type, field and mutation the API has, which is how people map an API before probing it. Queries sent in a POST body are not in access logs.
+references:
+    - https://portswigger.net/web-security/graphql
+    - https://attack.mitre.org/techniques/T1595/002/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.reconnaissance
+    - attack.t1595.002
+logsource:
+    category: webserver
+detection:
+    graphql:
+        cs-uri-stem|endswith:
+            - /graphql
+            - /graphql/
+            - /gql
+            - /graphql/v1
+    introspection:
+        cs-uri-query|re|i:
+            - '(?:\x5f|%5f|%255f)(?:\x5f|%5f|%255f)(?:s|%73|%2573)(?:c|%63|%2563)(?:h|%68|%2568)(?:e|%65|%2565)(?:m|%6d|%256d)(?:a|%61|%2561)'
+            - '(?:\x5f|%5f|%255f)(?:\x5f|%5f|%255f)(?:t|%74|%2574)(?:y|%79|%2579)(?:p|%70|%2570)(?:e|%65|%2565)(?:\x28|%28|%2528)'
+            - '(?:i|%69|%2569)(?:n|%6e|%256e)(?:t|%74|%2574)(?:r|%72|%2572)(?:o|%6f|%256f)(?:s|%73|%2573)(?:p|%70|%2570)(?:e|%65|%2565)(?:c|%63|%2563)(?:t|%74|%2574)(?:i|%69|%2569)(?:o|%6f|%256f)(?:n|%6e|%256e)(?:q|%71|%2571)(?:u|%75|%2575)(?:e|%65|%2565)(?:r|%72|%2572)(?:y|%79|%2579)'
+    answered:
+        sc-status: 200
+    condition: graphql and introspection and answered
+falsepositives:
+    - Developers or API tools (GraphiQL, Apollo Sandbox) when introspection is left on in production
+level: low

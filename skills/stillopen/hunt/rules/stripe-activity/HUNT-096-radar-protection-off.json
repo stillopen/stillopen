@@ -1,0 +1,20 @@
+{
+  "plain": {
+    "headline": "A fraud protection rule was turned off in Stripe",
+    "meaning": "A Radar rule or protection was removed or disabled. Fraudsters who get into an account do this before using stolen cards.",
+    "next": "Check the change on Radar's rules page and turn it back on, unless your team removed it for a reason."
+  },
+  "tests": {
+    "source": "stripe-activity",
+    "placeholders": {},
+    "match": [
+      {"actor": {"type": "user", "user": {"email": "ops@acme.example"}}, "context": "acct_1Example", "created": "2026-12-05T10:00:00.000Z", "details": {"type": "radar"}, "id": "accact_00312", "livemode": true, "object": "v2.iam.activity_log", "request": null, "type": "radar_rule_disabled"},
+      {"actor": {"type": "user", "user": {"email": "ops@acme.example"}}, "context": "acct_1Example", "created": "2026-12-05T10:01:00.000Z", "details": {"type": "radar"}, "id": "accact_00313", "livemode": true, "object": "v2.iam.activity_log", "request": null, "type": "radar_rule_removed"}
+    ],
+    "no_match": [
+      {"actor": {"type": "user", "user": {"email": "ops@acme.example"}}, "context": "acct_1Example", "created": "2026-12-05T10:00:00.000Z", "details": {"type": "radar"}, "id": "accact_00314", "livemode": true, "object": "v2.iam.activity_log", "request": null, "type": "radar_rule_added"},
+      {"actor": {"type": "user", "user": {"email": "ops@acme.example"}}, "context": "acct_1Example", "created": "2026-12-05T10:01:00.000Z", "details": {"type": "radar"}, "id": "accact_00315", "livemode": true, "object": "v2.iam.activity_log", "request": null, "type": "radar_rule_enabled"},
+      {"actor": {"type": "user", "user": {"email": "ops@acme.example"}}, "context": "acct_1Example", "created": "2026-12-05T10:02:00.000Z", "details": {"type": "radar"}, "id": "accact_09501", "livemode": false, "object": "v2.iam.activity_log", "request": null, "type": "radar_rule_disabled"}
+    ]
+  }
+}

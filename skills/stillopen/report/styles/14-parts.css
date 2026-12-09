@@ -1,0 +1,25 @@
+/* Parts the dashboard pages share: buttons, links, tags and tick bars. */
+.vx-btn { appearance: none; display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 14px;
+  border: 1px solid var(--vx-line); border-radius: 7px; background: transparent; color: var(--vx-ink);
+  font-family: var(--mono); font-size: 12px; cursor: pointer; white-space: nowrap; }
+.vx-btn:hover { border-color: var(--vx-mid); }
+.vx-btn-solid { background: var(--vx-ink); border-color: var(--vx-ink); color: var(--vx-ink-inv); }
+.vx-btn-solid:hover { border-color: var(--vx-ink); opacity: .86; }
+.vx-btn-ghost { border-color: transparent; color: var(--vx-mid); padding: 0 8px; }
+.vx-btn-ghost:hover { border-color: transparent; color: var(--vx-ink); }
+.vx-toggle::after { content: "+"; color: var(--vx-dim); }
+.vx-toggle[aria-expanded="true"]::after { content: "\2212"; }
+.vx-link { font-family: var(--mono); font-size: 12px; color: var(--vx-ink); text-decoration: none;
+  border-bottom: 1px solid var(--vx-line); padding-bottom: 2px; white-space: nowrap; }
+.vx-link:hover { border-bottom-color: var(--vx-ink); }
+.vx-btn:focus-visible, .vx-link:focus-visible, .vx-subnav a:focus-visible, .vx-card-title:focus-visible {
+  outline: 2px solid var(--vx-ink); outline-offset: 2px; }
+
+.vx-tag { font-family: var(--mono); font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase;
+  border: 1px solid var(--vx-line); border-radius: 5px; padding: 3px 7px; color: var(--vx-mid); white-space: nowrap; }
+.vx-tag-hot { border-color: var(--vx-hot); color: var(--vx-hot); }
+
+.vx-ticks { display: flex; gap: 2px; height: 14px; }
+.vx-ticks i { flex: 1; min-width: 1px; background: var(--vx-line); }
+.vx-ticks i.on { background: var(--vx-ink); }
+.vx-ticks.is-hot i.on { background: var(--vx-hot); }

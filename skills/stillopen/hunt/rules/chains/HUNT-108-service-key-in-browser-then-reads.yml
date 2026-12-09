@@ -1,0 +1,81 @@
+title: Service-role key used from a browser, then many tables read
+id: 2160fa1d-a10e-5988-9ce1-7b27d5c7a610
+status: experimental
+description: Detects the Supabase service-role key used with a browser user agent, followed within an hour by 10 or more different tables read with the service-role key through the REST API from the same address within 5 minutes. The service-role key bypasses row-level security, so this is someone with a leaked key copying the database. SEC-001, SEC-002 and HUNT-008 report the parts on their own.
+references:
+    - https://supabase.com/docs/guides/api/api-keys
+    - https://attack.mitre.org/techniques/T1552/001/
+    - https://attack.mitre.org/techniques/T1213/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.credential-access
+    - attack.t1552.001
+    - attack.collection
+    - attack.t1213
+correlation:
+    type: temporal_ordered
+    rules:
+        - stillopen_chain_service_role_in_browser
+        - stillopen_chain_tables_swept
+    group-by:
+        - client_ip
+    timespan: 1h
+falsepositives:
+    - A developer trying the service-role key in a browser console against many tables
+level: critical
+---
+title: Service-role key used from a browser
+id: c3fbb796-19f3-52ca-8404-70499e49af9d
+name: stillopen_chain_service_role_in_browser
+status: experimental
+description: 'Helper for the rule above: a request made with the service-role key whose user agent is a browser''s.'
+author: stillopen
+date: 2026-12-07
+logsource:
+    product: supabase
+    service: api_gateway
+detection:
+    selection:
+        jwt_role: service_role
+        user_agent|startswith: Mozilla/
+    condition: selection
+level: informational
+---
+title: Many tables read with the service-role key from one address
+id: 97710b5d-b7e9-5f7b-93b8-eba986e1229b
+name: stillopen_chain_tables_swept
+status: experimental
+description: 'Helper for the rule above: 10 or more different tables read with the service-role key by one address within 5 minutes.'
+author: stillopen
+date: 2026-12-07
+correlation:
+    type: value_count
+    rules:
+        - stillopen_chain_table_read
+    group-by:
+        - client_ip
+    timespan: 5m
+    condition:
+        gte: 10
+        field: table
+level: informational
+---
+title: Table read with the service-role key
+id: 11e51944-6888-5dd2-bc8e-61531384500e
+name: stillopen_chain_table_read
+status: experimental
+description: 'Helper for the rules above: a GET request for a table through the REST API, made with the service-role key.'
+author: stillopen
+date: 2026-12-07
+logsource:
+    product: supabase
+    service: api_gateway
+detection:
+    selection:
+        api: rest
+        method: GET
+        table|exists: true
+        jwt_role: service_role
+    condition: selection
+level: informational

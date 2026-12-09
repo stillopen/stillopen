@@ -1,0 +1,107 @@
+/* The security path: the sidebar, the page frame, the dashboard panels and their charts. */
+.path-security:not([hidden]) { display: grid; grid-template-columns: 208px minmax(0, 1fr); align-items: start; }
+
+/* The sidebar. */
+.vx-side { position: sticky; top: 57px; height: calc(100vh - 57px); overflow-y: auto; padding: 24px 12px;
+  border-right: 1px solid var(--vx-line); background: var(--vx-bg); }
+.vx-side-label { margin: 0 10px 12px; }
+.vx-side a { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 8px 10px;
+  border-radius: 6px; font-family: var(--mono); font-size: 12.5px; color: var(--vx-dim); text-decoration: none; }
+.vx-side a:hover { color: var(--vx-ink); background: var(--vx-line-soft); }
+.vx-side a[aria-current="page"] { color: var(--vx-ink); background: var(--vx-panel); box-shadow: inset 2px 0 0 var(--vx-ink); }
+.vx-side-n { font-size: 11px; color: var(--vx-dim); }
+.vx-side a:focus-visible { outline: 2px solid var(--vx-ink); outline-offset: -2px; }
+
+.vx-sec-body { min-width: 0; }
+/* The security pages use the whole window; sentences inside keep a readable length (72-findings.css). */
+.vx-sec-page { padding: 40px 36px 112px; color: var(--vx-ink); }
+.vx-note { margin: 0; font-size: 14px; line-height: 1.55; color: var(--vx-mid); }
+.vx-dtext { max-width: 90ch; }
+.vx-left-out { margin-top: 10px; }
+.vx-n { font-family: var(--mono); font-size: 12px; color: var(--vx-dim); }
+
+/* Severity tags: red only for critical. */
+.vx-sev { font-family: var(--mono); font-size: 10px; letter-spacing: .08em; text-transform: uppercase; padding: 2px 6px;
+  border: 1px solid var(--vx-line); border-radius: 4px; color: var(--vx-dim); white-space: nowrap; }
+.vx-sev-critical { border-color: var(--vx-hot); color: var(--vx-hot); }
+.vx-sev-high { border-color: var(--vx-mid); color: var(--vx-ink); }
+.vx-sev-medium { color: var(--vx-mid); }
+
+/* Panels on a twelve column grid. */
+.vx-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
+.vx-span-4 { grid-column: span 4; }
+.vx-span-5 { grid-column: span 5; }
+.vx-span-7 { grid-column: span 7; }
+.vx-span-8 { grid-column: span 8; }
+.vx-span-12 { grid-column: span 12; }
+.vx-box { padding: 18px 20px 20px; min-width: 0; }
+.vx-box-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 14px; }
+.vx-box-head h2 { margin: 0; font-weight: 500; }
+.vx-big { display: block; font-family: var(--mono); font-size: 44px; font-weight: 500; letter-spacing: -0.04em;
+  line-height: 1; margin-bottom: 16px; }
+.vx-sub { margin-top: 26px; padding-top: 16px; border-top: 1px solid var(--vx-line-soft); }
+.vx-sub .vx-label { margin: 0; }
+.vx-sub .vx-legend { margin-top: 10px; }
+.vx-stats { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 12.5px; margin-bottom: 16px; }
+
+/* Chart colours: critical and high log hits are signs, so they are red; everything else is a grey step. */
+.sev-critical, .lvl-critical, .lvl-high, .vx-ticks i.sev-critical { background: var(--vx-hot); }
+.sev-high, .lvl-medium, .vx-ticks i.sev-high { background: var(--vx-ink); }
+.sev-medium, .lvl-low, .vx-ticks i.sev-medium { background: var(--vx-mid); }
+.sev-low, .lvl-informational, .vx-ticks i.sev-low { background: var(--vx-dim); }
+.sev-info, .vx-ticks i.sev-info { background: var(--vx-cross); }
+.vx-stack { height: 22px; gap: 3px; }
+
+.vx-legend { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 16px; }
+.vx-legend a, .vx-legend > span { display: inline-flex; align-items: center; gap: 8px; font-family: var(--mono);
+  font-size: 12px; color: var(--vx-mid); text-decoration: none; }
+.vx-legend a:hover { color: var(--vx-ink); }
+.vx-legend i { width: 9px; height: 9px; display: inline-block; }
+
+/* Dense rows that open a finding or a filter. */
+.vx-rows { display: flex; flex-direction: column; }
+.vx-row { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; gap: 12px; align-items: baseline;
+  padding: 9px 4px; border-top: 1px solid var(--vx-line-soft); color: var(--vx-ink); text-decoration: none; font-size: 13.5px; }
+.vx-row:first-child { border-top: 0; }
+.vx-row:hover { background: var(--vx-line-soft); }
+.vx-row:focus-visible { outline: 2px solid var(--vx-ink); outline-offset: -2px; }
+.vx-row-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vx-row-end { display: inline-flex; gap: 12px; font-size: 12px; white-space: nowrap; }
+#ov-coverage .vx-row { grid-template-columns: minmax(0, 1fr) auto auto; font-size: 13px; }
+
+/* Columns over time. */
+.vx-cols { display: flex; align-items: stretch; gap: 3px; height: 132px; }
+.vx-col { flex: 1; min-width: 2px; display: flex; flex-direction: column-reverse; background: var(--vx-line-soft); }
+.vx-col i { display: block; width: 100%; }
+.vx-axis { display: flex; justify-content: space-between; margin-top: 8px; font-family: var(--mono); font-size: 11px;
+  color: var(--vx-dim); }
+
+/* Horizontal bars. */
+.vx-hbars { display: flex; flex-direction: column; gap: 2px; }
+.vx-hbar { display: grid; grid-template-columns: 168px minmax(0, 1fr) 32px; gap: 12px; align-items: center; padding: 6px 4px;
+  color: var(--vx-mid); text-decoration: none; font-size: 13px; }
+.vx-hbar:hover { color: var(--vx-ink); background: var(--vx-line-soft); }
+.vx-hbar:focus-visible { outline: 2px solid var(--vx-ink); outline-offset: -2px; }
+.vx-hbar-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vx-hbar-track { height: 8px; background: var(--vx-line-soft); }
+.vx-hbar-track i { display: block; height: 100%; background: var(--vx-ink); }
+.vx-hbar .vx-n { text-align: right; }
+
+@media (max-width: 1100px) {
+  .vx-span-4, .vx-span-5, .vx-span-7, .vx-span-8 { grid-column: span 12; }
+}
+@media (max-width: 900px) {
+  .path-security:not([hidden]) { display: block; }
+  .vx-side { position: sticky; top: 0; z-index: 10; height: auto; display: flex; gap: 4px; overflow-x: auto; padding: 8px 12px;
+    border-right: 0; border-bottom: 1px solid var(--vx-line); }
+  .vx-side-label { display: none; }
+  .vx-side a { flex: none; }
+  .vx-sec-page { padding: 28px 16px 80px; }
+  .vx-hbar { grid-template-columns: 120px minmax(0, 1fr) 28px; }
+}
+@media (max-width: 720px) {
+  /* A finding row: tag, check and hits on one line, the title below at full width. */
+  .vx-row { grid-template-columns: auto minmax(0, 1fr) auto; row-gap: 4px; }
+  .vx-row .vx-row-text { order: 1; grid-column: 1 / -1; white-space: normal; }
+  #ov-coverage .vx-row .vx-row-text { order: 0; grid-column: auto; }
+}

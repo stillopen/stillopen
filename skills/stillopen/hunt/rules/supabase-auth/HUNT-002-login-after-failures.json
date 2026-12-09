@@ -1,0 +1,58 @@
+{
+  "plain": {
+    "headline": "A login worked right after a burst of failed tries",
+    "meaning": "The same address failed to log in many times, then got in. Someone may have guessed or reused a password.",
+    "next": "Find which account logged in from that address, sign it out everywhere, reset its password and check what it did."
+  },
+  "tests": {
+    "source": "supabase-auth",
+    "placeholders": {},
+    "match": [
+      {"method": "POST", "path": "/token?grant_type=password", "remote_addr": "203.0.113.50", "status": 400, "timestamp": "2026-12-02T10:01:00Z"},
+      {"method": "POST", "path": "/token?grant_type=password", "remote_addr": "203.0.113.50", "status": 400, "timestamp": "2026-12-02T10:01:01Z"},
+      {"method": "POST", "path": "/token?grant_type=password", "remote_addr": "203.0.113.50", "status": 400, "timestamp": "2026-12-02T10:01:02Z"},
+      {"method": "POST", "path": "/token?grant_type=password", "remote_addr": "203.0.113.50", "status": 400, "timestamp": "2026-12-02T10:01:03Z"},
+      {"method": "POST", "path": "/token?grant_type=password", "remote_addr": "203.0.113.50", "status": 400, "timestamp": "2026-12-02T10:01:04Z"},
+      {"method": "POST", "path": "/token?grant_type=password", "remote_addr": "203.0.113.50", "status": 400, "timestamp": "2026-12-02T10:01:05Z"},
+      {"method": "POST", "path": "/token?grant_type=password", "remote_addr": "203.0.113.50", "status": 400, "timestamp": "2026-12-02T10:01:06Z"},
+      {"method": "POST", "path": "/token?grant_type=password", "remote_addr": "203.0.113.50", "status": 400, "timestamp": "2026-12-02T10:01:07Z"},
+      {"method": "POST", "path": "/token?grant_type=password", "remote_addr": "203.0.113.50", "status": 400, "timestamp": "2026-12-02T10:01:08Z"},
+      {"method": "POST", "path": "/token?grant_type=password", "remote_addr": "203.0.113.50", "status": 400, "timestamp": "2026-12-02T10:01:09Z"},
+      {"method": "POST", "path": "/token?grant_type=password", "remote_addr": "203.0.113.50", "status": 400, "timestamp": "2026-12-02T10:01:10Z"},
+      {"method": "POST", "path": "/token?grant_type=password", "remote_addr": "203.0.113.50", "status": 400, "timestamp": "2026-12-02T10:01:11Z"},
+      {"method": "POST", "path": "/token?grant_type=password", "remote_addr": "203.0.113.50", "status": 400, "timestamp": "2026-12-02T10:01:12Z"},
+      {"method": "POST", "path": "/token?grant_type=password", "remote_addr": "203.0.113.50", "status": 400, "timestamp": "2026-12-02T10:01:13Z"},
+      {"method": "POST", "path": "/token?grant_type=password", "remote_addr": "203.0.113.50", "status": 400, "timestamp": "2026-12-02T10:01:14Z"},
+      {"method": "POST", "path": "/token?grant_type=password", "remote_addr": "203.0.113.50", "status": 400, "timestamp": "2026-12-02T10:01:15Z"},
+      {"method": "POST", "path": "/token?grant_type=password", "remote_addr": "203.0.113.50", "status": 400, "timestamp": "2026-12-02T10:01:16Z"},
+      {"method": "POST", "path": "/token?grant_type=password", "remote_addr": "203.0.113.50", "status": 400, "timestamp": "2026-12-02T10:01:17Z"},
+      {"method": "POST", "path": "/token?grant_type=password", "remote_addr": "203.0.113.50", "status": 400, "timestamp": "2026-12-02T10:01:18Z"},
+      {"method": "POST", "path": "/token?grant_type=password", "remote_addr": "203.0.113.50", "status": 400, "timestamp": "2026-12-02T10:01:19Z"},
+      {"method": "POST", "path": "/token?grant_type=password", "remote_addr": "203.0.113.50", "status": 200, "timestamp": "2026-12-02T10:06:00Z"}
+    ],
+    "no_match": [
+      {"method": "POST", "path": "/token?grant_type=password", "remote_addr": "203.0.113.50", "status": 400, "timestamp": "2026-12-02T10:01:00Z"},
+      {"method": "POST", "path": "/token?grant_type=password", "remote_addr": "203.0.113.50", "status": 400, "timestamp": "2026-12-02T10:01:01Z"},
+      {"method": "POST", "path": "/token?grant_type=password", "remote_addr": "203.0.113.50", "status": 400, "timestamp": "2026-12-02T10:01:02Z"},
+      {"method": "POST", "path": "/token?grant_type=password", "remote_addr": "203.0.113.50", "status": 400, "timestamp": "2026-12-02T10:01:03Z"},
+      {"method": "POST", "path": "/token?grant_type=password", "remote_addr": "203.0.113.50", "status": 400, "timestamp": "2026-12-02T10:01:04Z"},
+      {"method": "POST", "path": "/token?grant_type=password", "remote_addr": "203.0.113.50", "status": 400, "timestamp": "2026-12-02T10:01:05Z"},
+      {"method": "POST", "path": "/token?grant_type=password", "remote_addr": "203.0.113.50", "status": 400, "timestamp": "2026-12-02T10:01:06Z"},
+      {"method": "POST", "path": "/token?grant_type=password", "remote_addr": "203.0.113.50", "status": 400, "timestamp": "2026-12-02T10:01:07Z"},
+      {"method": "POST", "path": "/token?grant_type=password", "remote_addr": "203.0.113.50", "status": 400, "timestamp": "2026-12-02T10:01:08Z"},
+      {"method": "POST", "path": "/token?grant_type=password", "remote_addr": "203.0.113.50", "status": 400, "timestamp": "2026-12-02T10:01:09Z"},
+      {"method": "POST", "path": "/token?grant_type=password", "remote_addr": "203.0.113.50", "status": 400, "timestamp": "2026-12-02T10:01:10Z"},
+      {"method": "POST", "path": "/token?grant_type=password", "remote_addr": "203.0.113.50", "status": 400, "timestamp": "2026-12-02T10:01:11Z"},
+      {"method": "POST", "path": "/token?grant_type=password", "remote_addr": "203.0.113.50", "status": 400, "timestamp": "2026-12-02T10:01:12Z"},
+      {"method": "POST", "path": "/token?grant_type=password", "remote_addr": "203.0.113.50", "status": 400, "timestamp": "2026-12-02T10:01:13Z"},
+      {"method": "POST", "path": "/token?grant_type=password", "remote_addr": "203.0.113.50", "status": 400, "timestamp": "2026-12-02T10:01:14Z"},
+      {"method": "POST", "path": "/token?grant_type=password", "remote_addr": "203.0.113.50", "status": 400, "timestamp": "2026-12-02T10:01:15Z"},
+      {"method": "POST", "path": "/token?grant_type=password", "remote_addr": "203.0.113.50", "status": 400, "timestamp": "2026-12-02T10:01:16Z"},
+      {"method": "POST", "path": "/token?grant_type=password", "remote_addr": "203.0.113.50", "status": 400, "timestamp": "2026-12-02T10:01:17Z"},
+      {"method": "POST", "path": "/token?grant_type=password", "remote_addr": "203.0.113.50", "status": 400, "timestamp": "2026-12-02T10:01:18Z"},
+      {"method": "POST", "path": "/token?grant_type=password", "remote_addr": "203.0.113.50", "status": 400, "timestamp": "2026-12-02T10:01:19Z"},
+      {"method": "POST", "path": "/token?grant_type=password", "remote_addr": "203.0.113.50", "status": 200, "timestamp": "2026-12-02T10:50:00Z"},
+      {"method": "POST", "path": "/token?grant_type=password", "remote_addr": "198.51.100.7", "status": 200, "timestamp": "2026-12-02T10:06:00Z"}
+    ]
+  }
+}

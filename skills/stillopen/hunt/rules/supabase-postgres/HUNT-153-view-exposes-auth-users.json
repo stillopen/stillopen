@@ -1,0 +1,21 @@
+{
+  "plain": {
+    "headline": "A public view shows your users' account details",
+    "meaning": "A view in the public schema reads Supabase's own user table (auth.users) with its owner's rights. Anyone with your public key can then read the emails and details it selects through the API.",
+    "next": "Drop the view, or move it to a schema the API does not serve and revoke it from anon and authenticated. Check the API logs for reads of it since it was made."
+  },
+  "tests": {
+    "source": "supabase-postgres",
+    "placeholders": {},
+    "match": [
+      {"type": "log-entry", "data": {"id": "62059320-bd57-5004-9e76-5f713037e835", "timestamp": 1796551200000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "statement: CREATE VIEW public.user_emails AS SELECT id, email, created_at FROM auth.users;", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.24", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}},
+      {"type": "log-entry", "data": {"id": "5ca71e76-fab3-5db7-bf7c-4eedd0ccd245", "timestamp": 1796551260000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "statement: create materialized view member_directory as select u.id, u.raw_user_meta_data from auth.users u;", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "198.51.100.31", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}}
+    ],
+    "no_match": [
+      {"type": "log-entry", "data": {"id": "b29c3424-a35d-5eb9-bd21-a189a9f64060", "timestamp": 1796551200000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "statement: CREATE VIEW public.user_emails WITH (security_invoker = true) AS SELECT id, email FROM auth.users;", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.24", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}},
+      {"type": "log-entry", "data": {"id": "6657033f-35e2-501a-9408-d1f4226b2498", "timestamp": 1796551260000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "statement: CREATE VIEW private.user_emails AS SELECT id, email FROM auth.users;", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.24", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}},
+      {"type": "log-entry", "data": {"id": "b66e4581-5045-58ae-8037-173f07f14c3e", "timestamp": 1796551320000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "statement: CREATE VIEW public.order_totals AS SELECT user_id, sum(total) FROM public.orders GROUP BY 1;", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.24", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}},
+      {"type": "log-entry", "data": {"id": "7b04e1f0-ff33-57c7-ad30-d2d63b8c3927", "timestamp": 1796551380000000, "source": "postgres_logs", "severity_text": "ERROR", "event_message": "permission denied for schema auth", "log_attributes": {"parsed.error_severity": "ERROR", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.24", "parsed.sql_state_code": "42501", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend", "parsed.query": "CREATE VIEW public.user_emails AS SELECT id, email FROM auth.users"}}}
+    ]
+  }
+}

@@ -1,0 +1,40 @@
+title: Failed database login as one of Supabase's own roles
+id: d4fb34f7-9130-5398-a34a-2c4d26bfa451
+status: experimental
+description: Detects a refused password login to the database (SQLSTATE 28P01) as a role that only Supabase's own services use, such as supabase_admin or authenticator, or that never logs in at all (anon, authenticated, service_role). Your app never connects as these, so any attempt is someone probing for a way in.
+references:
+    - https://supabase.com/docs/guides/database/postgres/postgres-log-config
+    - https://supabase.com/docs/guides/database/postgres/roles
+    - https://attack.mitre.org/techniques/T1110/001/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.credential-access
+    - attack.t1110.001
+logsource:
+    product: supabase
+    service: postgres
+detection:
+    selection_code:
+        sql_state_code: 28P01
+    selection_message:
+        event_message|contains: password authentication failed for user
+    platform_role:
+        user_name:
+            - supabase_admin
+            - supabase_auth_admin
+            - supabase_storage_admin
+            - supabase_realtime_admin
+            - supabase_functions_admin
+            - supabase_replication_admin
+            - supabase_read_only_user
+            - authenticator
+            - pgbouncer
+            - dashboard_user
+            - anon
+            - authenticated
+            - service_role
+    condition: 1 of selection_* and platform_role
+falsepositives:
+    - Supabase's own services during an incident or a password change on Supabase's side, which Supabase support can confirm
+level: high

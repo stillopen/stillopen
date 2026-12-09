@@ -1,0 +1,17 @@
+{
+  "plain": {
+    "headline": "A key that can change your code was added to GitHub",
+    "meaning": "A deploy key with write access exists on the repository. Anyone holding it can push code without a GitHub account. Each hunt lists it again, at the time of its last change, for as long as it stands.",
+    "next": "Check the key's title and who added it in the repository's deploy keys. Delete it unless a tool you use needs to push, and prefer read-only keys."
+  },
+  "tests": {
+    "source": "github-events",
+    "placeholders": {},
+    "match": [
+      {"added_by": "outsider_example", "created_at": "2026-12-05T10:00:00Z", "enabled": true, "id": 1341, "key": "ssh-ed25519 AAAAC3NzaExample341", "last_used": null, "read_only": false, "title": "ci-push", "url": "https://api.github.com/repos/owner_example/app/keys/1341", "verified": true}
+    ],
+    "no_match": [
+      {"added_by": "owner_example", "created_at": "2026-12-05T10:00:00Z", "enabled": true, "id": 1342, "key": "ssh-ed25519 AAAAC3NzaExample342", "last_used": null, "read_only": true, "title": "vercel-read", "url": "https://api.github.com/repos/owner_example/app/keys/1342", "verified": true}
+    ]
+  }
+}

@@ -1,0 +1,22 @@
+title: GitHub webhook added or changed
+id: 583da64b-8fb6-5fd4-aa06-d1caf375c546
+status: experimental
+description: Detects a repository webhook at the time it was added or last changed (its updated_at), with its host and a hash of its address. A hook added, or pointed somewhere new, receives every push, which can hold code and secrets. Hooks are read as they stand, so an earlier address is not seen; a different hook_url_hash between two collections means the address changed.
+references:
+    - https://docs.github.com/en/rest/repos/webhooks
+    - https://attack.mitre.org/techniques/T1567/004/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.exfiltration
+    - attack.t1567.004
+logsource:
+    product: github
+    service: events
+detection:
+    selection:
+        record: webhook
+    condition: selection
+falsepositives:
+    - 'Integrations the team connects: deployment, chat, CI'
+level: low

@@ -1,0 +1,28 @@
+{
+  "plain": {
+    "headline": "Someone was refused, then got into the same table",
+    "meaning": "An address was refused on a table several times, then a request to the same table worked. Someone may have found a way around your access rules.",
+    "next": "Look at the request that worked: which key or user it used and what it returned. Then check the table's access rules."
+  },
+  "tests": {
+    "source": "supabase-api",
+    "placeholders": {},
+    "match": [
+      {"log_attributes": {"request.headers.cf_connecting_ip": "203.0.113.50", "request.method": "GET", "request.path": "/rest/v1/invoices", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 403}, "timestamp": "2026-12-02T10:07:00Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "203.0.113.50", "request.method": "GET", "request.path": "/rest/v1/invoices", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 403}, "timestamp": "2026-12-02T10:07:05Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "203.0.113.50", "request.method": "GET", "request.path": "/rest/v1/invoices", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 403}, "timestamp": "2026-12-02T10:07:10Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "203.0.113.50", "request.method": "GET", "request.path": "/rest/v1/invoices", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 403}, "timestamp": "2026-12-02T10:07:15Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "203.0.113.50", "request.method": "GET", "request.path": "/rest/v1/invoices", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 403}, "timestamp": "2026-12-02T10:07:20Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "203.0.113.50", "request.method": "GET", "request.path": "/rest/v1/invoices", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 200}, "timestamp": "2026-12-02T10:12:00Z"}
+    ],
+    "no_match": [
+      {"log_attributes": {"request.headers.cf_connecting_ip": "203.0.113.50", "request.method": "GET", "request.path": "/rest/v1/invoices", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 403}, "timestamp": "2026-12-02T10:07:00Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "203.0.113.50", "request.method": "GET", "request.path": "/rest/v1/invoices", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 403}, "timestamp": "2026-12-02T10:07:05Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "203.0.113.50", "request.method": "GET", "request.path": "/rest/v1/invoices", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 403}, "timestamp": "2026-12-02T10:07:10Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "203.0.113.50", "request.method": "GET", "request.path": "/rest/v1/invoices", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 403}, "timestamp": "2026-12-02T10:07:15Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "203.0.113.50", "request.method": "GET", "request.path": "/rest/v1/invoices", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 403}, "timestamp": "2026-12-02T10:07:20Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "203.0.113.50", "request.method": "GET", "request.path": "/rest/v1/posts", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 200}, "timestamp": "2026-12-02T10:12:00Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "198.51.100.7", "request.method": "GET", "request.path": "/rest/v1/invoices", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 200}, "timestamp": "2026-12-02T10:12:01Z"}
+    ]
+  }
+}

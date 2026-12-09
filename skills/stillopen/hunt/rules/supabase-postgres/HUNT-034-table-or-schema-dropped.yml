@@ -1,0 +1,35 @@
+title: Table or schema dropped
+id: 4444c423-ef0f-50d0-980a-2da72d8747a9
+status: experimental
+description: Detects DROP TABLE, DROP SCHEMA and DROP OWNED BY run as statements of their own, after any comments. The data is gone unless a backup or point-in-time recovery still holds it. Temporary tables (pg_temp) are left out, and drops inside functions and DO blocks are not seen. Only the statement line counts (line_kind statement), so a refused attempt, logged again as an error, counts once. Statements by Supabase's own service roles (their migrations) are left out.
+references:
+    - https://supabase.com/docs/guides/database/postgres/postgres-log-config
+    - https://supabase.com/docs/guides/platform/backups
+    - https://attack.mitre.org/techniques/T1485/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.impact
+    - attack.t1485
+logsource:
+    product: supabase
+    service: postgres
+detection:
+    statement_line:
+        line_kind: statement
+    selection:
+        statement|re|i: '(?:^|;)(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)*drop(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+(?:table|schema|owned(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+by)\b'
+    temporary:
+        statement|re|i: '\bdrop(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+table(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+(?:if(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+exists(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+)?"?pg_temp"?(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)*\.'
+    platform:
+        user_name:
+            - supabase_admin
+            - supabase_auth_admin
+            - supabase_storage_admin
+            - supabase_realtime_admin
+            - supabase_functions_admin
+            - supabase_replication_admin
+    condition: statement_line and selection and not temporary and not platform
+falsepositives:
+    - Migrations that remove a table on purpose, and scratch tables dropped after a data load
+level: medium

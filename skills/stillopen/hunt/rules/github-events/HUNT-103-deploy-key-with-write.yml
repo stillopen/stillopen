@@ -1,0 +1,23 @@
+title: Deploy key that can push to the repository
+id: 1d8cd4a8-d05c-557e-be96-f3f0e819f40c
+status: experimental
+description: Detects a deploy key with read_only false. Such a key can push code to the repository without any user account and stays valid after people leave. Keys are read as they stand, so the event's time is the key's creation.
+references:
+    - https://docs.github.com/en/rest/deploy-keys/deploy-keys
+    - https://attack.mitre.org/techniques/T1098/001/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.persistence
+    - attack.t1098.001
+logsource:
+    product: github
+    service: events
+detection:
+    selection:
+        record: deploy_key
+        read_only: false
+    condition: selection
+falsepositives:
+    - Release tools that push tags or changelogs with a deploy key
+level: medium

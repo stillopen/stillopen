@@ -1,0 +1,204 @@
+import unittest
+
+import _path  # noqa: F401
+from fixtures import TempProject, demo_app
+from lib import context, handlers
+
+EXPRESS = ('const express = require("express");\nconst app = express();\n'
+           'app.get("/health", (req, res) => res.send("ok"));\n'
+           'app.post("/orders", requireUser, async function (req, res) {\n  res.json(await place(req));\n});\n'
+           'router.delete("/orders/:id", async (req, res) => {\n  res.sendStatus(204);\n});\n'
+           'app.get(path, (req, res) => res.send("dynamic paths are not read"));\n')
+
+
+def listed(files):
+    with TempProject(files) as root:
+        ctx = context.Context(root)
+        return sorted((h.framework, h.method, h.path, h.file, h.line) for h in handlers.handlers(ctx))
+
+
+class HandlersTest(unittest.TestCase):
+    def test_express_routes(self):
+        self.assertEqual(listed({"server.js": EXPRESS}), [
+            ("express", "DELETE", "/orders/:id", "server.js", 7),
+            ("express", "GET", "/health", "server.js", 3),
+            ("express", "POST", "/orders", "server.js", 4),
+        ])
+
+    def test_express_route_middleware_is_kept(self):
+        with TempProject({"server.js": EXPRESS}) as root:
+            ctx = context.Context(root)
+            orders = [h for h in handlers.handlers(ctx) if h.path == "/orders"][0]
+            self.assertEqual(orders.middleware, ["requireUser"])
+
+    def test_next_and_fastapi_routes(self):
+        files = {
+            "app/api/notes/[id]/route.ts": "export async function GET() {\n  return Response.json([]);\n}\n"
+                                           "export async function PATCH() {\n  return Response.json({});\n}\n",
+            "api/main.py": "from fastapi import FastAPI\napp = FastAPI()\n\n@app.post('/notes')\n"
+                           "def create():\n    return {}\n",
+            "app/api/notes/route.test.ts": "export async function GET() {\n  return Response.json([]);\n}\n",
+        }
+        self.assertEqual(listed(files), [
+            ("fastapi", "POST", "/notes", "api/main.py", 5),
+            ("nextjs", "GET", "/api/notes/[id]", "app/api/notes/[id]/route.ts", 1),
+            ("nextjs", "PATCH", "/api/notes/[id]", "app/api/notes/[id]/route.ts", 4),
+        ])
+
+    def test_demo_routes_have_no_limits_in_the_vulnerable_twin(self):
+        ctx = context.Context(demo_app("vulnerable"))
+        found = handlers.handlers(ctx)
+        limits = handlers.global_limits(ctx)
+        self.assertEqual((limits["fastapi_folders"], limits["express"], limits["middleware"]), ([], [], None))
+        limited = sorted(h.path for h in found if handlers.limited(ctx, h, limits))
+        self.assertEqual(limited, ["/coupons/redeem", "/invoices"])      # /invoices for P-07
+
+    def test_fixed_twin_limits_its_auth_and_costly_routes(self):
+        ctx = context.Context(demo_app("fixed"))
+        limited = {h.path for h in handlers.handlers(ctx) if handlers.limited(ctx, h)}
+        self.assertTrue({"/api/auth/magic-link", "/api/reports/summarize", "/api/account/password",
+                         "/coupons/redeem"} <= limited)
+
+
+def coverage(files):
+    """{(method, path): limited} for every route in a temporary project."""
+    with TempProject(files) as root:
+        ctx = context.Context(root)
+        return {(h.method, h.path): handlers.limited(ctx, h) for h in handlers.handlers(ctx)}
+
+
+NEXT_ROUTE = "export async function POST(req: Request) {\n  return Response.json(await run(req));\n}\n"
+FASTAPI_HEAD = ("from fastapi import APIRouter, Depends, FastAPI\nfrom fastapi_limiter.depends import RateLimiter\n"
+                "app = FastAPI()\n")
+
+
+class ShapesTest(unittest.TestCase):
+    """Route shapes from the stage 2e review."""
+
+    def test_express_named_member_chained_and_generic_handlers(self):
+        server = ('const express = require("express");\nconst auth = require("./controllers/auth");\n'
+                  "const app = express();\n"
+                  'app.post("/login", login);\n'
+                  'app.post("/session", auth.login);\n'
+                  'app.route("/profile").get((req, res) => res.json({})).put((req, res) => res.json({}));\n'
+                  'app.post<{}, {}, { email: string }>("/typed", (req, res) => res.json({}));\n'
+                  "function login(req, res) {\n  res.json({});\n}\n")
+        controller = "exports.login = function login(req, res) {\n  res.json({});\n};\n"
+        found = coverage({"server.ts": server, "controllers/auth.js": controller})
+        self.assertEqual(sorted(found), [("GET", "/profile"), ("POST", "/login"), ("POST", "/session"),
+                                         ("POST", "/typed"), ("PUT", "/profile")])
+
+    def test_pages_router_default_arrow_and_wrapper(self):
+        arrow = "export default async (req, res) => {\n  res.json({});\n};\n"
+        wrapped = ("async function loginRoute(req, res) {\n  res.json({});\n}\n"
+                   "export default withIronSessionApiRoute(loginRoute, options);\n")
+        found = coverage({"pages/api/a.ts": arrow, "pages/api/b.ts": wrapped})
+        self.assertEqual(sorted(found), [("ANY", "/api/a"), ("ANY", "/api/b")])
+
+    def test_only_express_files_give_express_routes(self):
+        files = {
+            "src/mocks/handlers.ts": 'import { http, HttpResponse } from "msw";\n'
+                                     'export const handlers = [http.post("/api/login", async () => '
+                                     "HttpResponse.json({}))];\n",
+            "public/js/login.js": '$.post("/login", $(this).serialize(), function (data) {\n  show(data);\n});\n',
+            "fastify.js": 'const fastify = require("fastify")();\nfastify.post("/login", async (req) => ({}));\n',
+            "hono.ts": 'import { Hono } from "hono";\nconst app = new Hono();\napp.post("/api/login", (c) => c.json({}));\n',
+        }
+        self.assertEqual(coverage(files), {})
+
+
+class LimitsTest(unittest.TestCase):
+    """Rate limits from the stage 2e review."""
+
+    def test_fastapi_limiters_by_name(self):
+        by_function = (FASTAPI_HEAD + "\nasync def rate_limit(request):\n    return None\n\n\n"
+                       "@app.post('/login', dependencies=[Depends(rate_limit)])\ndef login():\n    return {}\n")
+        by_variable = (FASTAPI_HEAD + "rl = RateLimiter(times=5, seconds=60)\n\n\n"
+                       "@app.post('/login', dependencies=[Depends(rl)])\ndef login():\n    return {}\n")
+        for name, source in (("function", by_function), ("variable", by_variable)):
+            with self.subTest(name):
+                self.assertEqual(coverage({"api/main.py": source}), {("POST", "/login"): True})
+
+    def test_fastapi_router_and_app_dependencies(self):
+        limit = "dependencies=[Depends(RateLimiter(times=5, seconds=60))]"
+        router = ("from fastapi import APIRouter, Depends\nfrom fastapi_limiter.depends import RateLimiter\n"
+                  "router = APIRouter(prefix='/auth', %s)\n\n\n@router.post('/login')\ndef login():\n"
+                  "    return {}\n" % limit)
+        self.assertEqual(coverage({"api/auth.py": router}), {("POST", "/auth/login"): True})
+        plain = router.replace(", " + limit, "")
+        main = FASTAPI_HEAD + "from . import auth\napp.include_router(auth.router, %s)\n" % limit
+        self.assertEqual(coverage({"api/auth.py": plain, "api/main.py": main}), {("POST", "/auth/login"): True})
+        whole = FASTAPI_HEAD.replace("FastAPI()", "FastAPI(%s)" % limit) + "\n\n@app.post('/login')\ndef login():\n" \
+                                                                           "    return {}\n"
+        self.assertEqual(coverage({"api/main.py": whole}), {("POST", "/login"): True})
+
+    def test_express_router_mounted_under_a_prefix(self):
+        server = ('const express = require("express");\nconst rateLimit = require("express-rate-limit");\n'
+                  'const authRouter = require("./routes/auth");\nconst app = express();\n'
+                  "const authLimiter = rateLimit({ limit: 5 });\n"
+                  'app.use("/api/auth", authLimiter, authRouter);\n')
+        routes = ('const router = require("express").Router();\n'
+                  'router.post("/login", (req, res) => res.json({}));\nmodule.exports = router;\n')
+        found = coverage({"server.js": server, "routes/auth.js": routes})
+        self.assertEqual(found, {("POST", "/api/auth/login"): True})
+
+    def test_express_prefixes_match_whole_segments_and_stay_in_their_app(self):
+        app = ('const express = require("express");\nconst rateLimit = require("express-rate-limit");\n'
+               "const app = express();\n%s"
+               'app.post("/apiary/login", (req, res) => res.json({}));\n')
+        prefixed = app % 'app.use("/api", rateLimit({ limit: 5 }));\n'
+        self.assertEqual(coverage({"server.js": prefixed}), {("POST", "/apiary/login"): False})
+        other = 'const express = require("express");\nconst app = express();\n' \
+                'app.post("/login", (req, res) => res.json({}));\n'
+        everywhere = app % "app.use(rateLimit({ limit: 5 }));\n"
+        found = coverage({"services/a/server.js": everywhere, "services/b/server.js": other})
+        self.assertEqual(found, {("POST", "/apiary/login"): True, ("POST", "/login"): False})
+
+    def test_slowapi_default_limits_stay_in_their_app(self):
+        limited_app = ("from fastapi import FastAPI\nfrom slowapi import Limiter\n"
+                       "from slowapi.middleware import SlowAPIMiddleware\napp = FastAPI()\n"
+                       "limiter = Limiter(key_func=lambda r: 'k', default_limits=['100/hour'])\n"
+                       "app.add_middleware(SlowAPIMiddleware)\n\n\n@app.post('/a')\ndef a():\n    return {}\n")
+        open_app = "from fastapi import FastAPI\napp = FastAPI()\n\n\n@app.post('/b')\ndef b():\n    return {}\n"
+        found = coverage({"svc_a/main.py": limited_app, "svc_b/main.py": open_app})
+        self.assertEqual(found, {("POST", "/a"): True, ("POST", "/b"): False})
+
+    def test_limiters_known_by_their_library(self):
+        arcjet = ('import arcjet, { tokenBucket } from "@arcjet/next";\n'
+                  "const aj = arcjet({ key: process.env.ARCJET_KEY!, rules: [tokenBucket({ mode: \"LIVE\" })] });\n"
+                  "export async function POST(req: Request) {\n  const decision = await aj.protect(req);\n"
+                  "  if (decision.isDenied()) return new Response(null, { status: 429 });\n"
+                  "  return Response.json({});\n}\n")
+        unkey = ('import { Ratelimit } from "@unkey/ratelimit";\n'
+                 'const unkey = new Ratelimit({ rootKey: "k", namespace: "login", limit: 5, duration: "60s" });\n'
+                 "export async function POST(req: Request) {\n  const result = await unkey.limit(\"id\");\n"
+                 "  return Response.json(result);\n}\n")
+        shared = 'import { Ratelimit } from "@upstash/ratelimit";\nexport const rl = new Ratelimit({} as any);\n'
+        upstash = ('import { rl } from "@/lib/rl";\nexport async function POST(req: Request) {\n'
+                   "  await rl.limit(\"k\");\n  return Response.json({});\n}\n")
+        found = coverage({"app/api/a/route.ts": arcjet, "app/api/b/route.ts": unkey, "app/api/c/route.ts": upstash,
+                          "lib/rl.ts": shared})
+        self.assertEqual(found, {("POST", "/api/a"): True, ("POST", "/api/b"): True, ("POST", "/api/c"): True})
+
+    def test_next_middleware(self):
+        middleware = ('import { NextResponse } from "next/server";\nimport { guard } from "@/lib/guard";\n'
+                      "export async function middleware(req) {\n%s  return NextResponse.next();\n}\n"
+                      "export const config = { matcher: [%s] };\n")
+        guard = "export async function guard(req) {\n  return ratelimit.limit(req.ip);\n}\n"
+        routes = {"app/api/chat/route.ts": NEXT_ROUTE, "app/api/login/route.ts": NEXT_ROUTE}
+        one_step = dict(routes, **{"middleware.ts": middleware % ("  await guard(req);\n", "'/api/:path*'"),
+                                   "lib/guard.ts": guard})
+        self.assertEqual(coverage(one_step), {("POST", "/api/chat"): True, ("POST", "/api/login"): True})
+        narrow = dict(routes, **{"middleware.ts": middleware % ("  await ratelimit.limit(req.ip);\n", "'/api/log'")})
+        self.assertEqual(coverage(narrow), {("POST", "/api/chat"): False, ("POST", "/api/login"): False})
+        branch = ('  if (req.nextUrl.pathname.startsWith("/api/chat")) {\n    await ratelimit.limit(req.ip);\n'
+                  "  }\n")
+        conditional = dict(routes, **{"middleware.ts": middleware % (branch, "'/api/:path*'")})
+        self.assertEqual(coverage(conditional), {("POST", "/api/chat"): True, ("POST", "/api/login"): False})
+        regex = dict(routes, **{"middleware.ts": middleware % ("  await ratelimit.limit(req.ip);\n",
+                                                               "'/(?<locale>en|fr)/:path*'")})
+        self.assertEqual(set(coverage(regex)), {("POST", "/api/chat"), ("POST", "/api/login")})
+
+
+if __name__ == "__main__":
+    unittest.main()

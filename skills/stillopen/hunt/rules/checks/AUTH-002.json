@@ -1,0 +1,33 @@
+{
+  "match": [
+    {
+      "method": "GET",
+      "path": "/verify?type=magiclink&redirect_to=https%3A%2F%2Fevil-preview.vercel.app%2Fcb",
+      "remote_addr": "203.0.113.9",
+      "status": 303,
+      "timestamp": "2026-12-02T11:00:00Z"
+    }
+  ],
+  "no_match": [
+    {
+      "method": "POST",
+      "path": "/verify?type=magiclink&redirect_to=https%3A%2F%2Facme-git-main-acme.vercel.app%2Fcb",
+      "remote_addr": "198.51.100.7",
+      "status": 303,
+      "timestamp": "2026-12-02T11:00:00Z"
+    },
+    {
+      "method": "POST",
+      "path": "/verify?type=magiclink&redirect_to=https%3A%2F%2Facme.example%2Fcb",
+      "remote_addr": "198.51.100.7",
+      "status": 303,
+      "timestamp": "2026-12-02T11:01:00Z"
+    }
+  ],
+  "placeholders": {
+    "own_preview_hosts": [
+      "acme-git-main-acme.vercel.app"
+    ]
+  },
+  "source": "supabase-auth"
+}

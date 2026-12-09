@@ -1,0 +1,31 @@
+title: Table emptied with TRUNCATE (needs pgAudit)
+id: f8efeba9-e666-54b7-a158-73110532654f
+status: experimental
+description: Detects TRUNCATE recorded by pgAudit. Supabase does not log TRUNCATE by default, so this rule needs pgAudit on with the write class (pgaudit.log including write); without it the hunt says these logs never had audit_command. Statements by Supabase's own service roles are left out.
+references:
+    - https://supabase.com/docs/guides/database/extensions/pgaudit
+    - https://github.com/pgaudit/pgaudit
+    - https://attack.mitre.org/techniques/T1485/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.impact
+    - attack.t1485
+logsource:
+    product: supabase
+    service: postgres
+detection:
+    selection:
+        audit_command|startswith: TRUNCATE
+    platform:
+        user_name:
+            - supabase_admin
+            - supabase_auth_admin
+            - supabase_storage_admin
+            - supabase_realtime_admin
+            - supabase_functions_admin
+            - supabase_replication_admin
+    condition: selection and not platform
+falsepositives:
+    - Test or seed scripts that empty tables, and scheduled clean-ups of staging tables
+level: medium

@@ -1,0 +1,18 @@
+{
+  "plain": {
+    "headline": "Someone downloaded your database's table list",
+    "meaning": "The list of every table and column your API exposes was fetched. Attackers do this first to see what they can read.",
+    "next": "Make sure every table has access rules, and that tables only your server reads are not exposed to the public key."
+  },
+  "tests": {
+    "source": "supabase-api",
+    "placeholders": {},
+    "match": [
+      {"log_attributes": {"request.headers.cf_connecting_ip": "203.0.113.50", "request.method": "GET", "request.path": "/rest/v1/", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 200}, "timestamp": "2026-12-02T10:04:00Z"}
+    ],
+    "no_match": [
+      {"log_attributes": {"request.headers.cf_connecting_ip": "203.0.113.50", "request.method": "GET", "request.path": "/rest/v1/", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 401}, "timestamp": "2026-12-02T10:04:00Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "203.0.113.50", "request.method": "GET", "request.path": "/rest/v1/profiles", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 200}, "timestamp": "2026-12-02T10:04:01Z"}
+    ]
+  }
+}

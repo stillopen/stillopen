@@ -1,0 +1,37 @@
+title: Database role made a member of a powerful role
+id: 317d59ae-2302-540b-aa5b-257d6606d01a
+status: experimental
+description: Detects a role made a member of postgres, service_role, supabase_admin, supabase_auth_admin, supabase_storage_admin, authenticator or one of Postgres's file and data roles (pg_read_server_files, pg_write_server_files, pg_execute_server_program, pg_read_all_data, pg_write_all_data), through GRANT, ALTER GROUP ... ADD USER, or CREATE ROLE ... IN ROLE (or IN GROUP). Granting service_role to authenticated, for one, lets every signed-in user skip the access rules. Only the statement line counts (line_kind statement), so a refused attempt, logged again as an error, counts once. Statements by Supabase's own service roles (their migrations) are left out.
+references:
+    - https://supabase.com/docs/guides/database/postgres/postgres-log-config
+    - https://www.postgresql.org/docs/current/predefined-roles.html
+    - https://attack.mitre.org/techniques/T1098/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.persistence
+    - attack.privilege-escalation
+    - attack.t1098
+logsource:
+    product: supabase
+    service: postgres
+detection:
+    statement_line:
+        line_kind: statement
+    selection:
+        statement|re|i:
+            - '\bgrant(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+(?:(?:"(?:[^"]|"")*"|[\w$]+)(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)*,(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)*)*"?(?:postgres|service_role|supabase_admin|supabase_auth_admin|supabase_storage_admin|authenticator|pg_read_server_files|pg_write_server_files|pg_execute_server_program|pg_read_all_data|pg_write_all_data)\b"?(?:(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)*,(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)*(?:"(?:[^"]|"")*"|[\w$]+))*(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+to\b'
+            - '\balter(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+group(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+"?(?:postgres|service_role|supabase_admin|supabase_auth_admin|supabase_storage_admin|authenticator|pg_read_server_files|pg_write_server_files|pg_execute_server_program|pg_read_all_data|pg_write_all_data)\b"?(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+add(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+user\b'
+            - '\bcreate(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+(?:role|user|group)(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+(?:"(?:[^"]|"")*"|[\w$]+)[^;]{0,1000}?\bin(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+(?:role|group)(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+(?:(?:"(?:[^"]|"")*"|[\w$]+)(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)*,(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)*)*"?(?:postgres|service_role|supabase_admin|supabase_auth_admin|supabase_storage_admin|authenticator|pg_read_server_files|pg_write_server_files|pg_execute_server_program|pg_read_all_data|pg_write_all_data)\b"?'
+    platform:
+        user_name:
+            - supabase_admin
+            - supabase_auth_admin
+            - supabase_storage_admin
+            - supabase_realtime_admin
+            - supabase_functions_admin
+            - supabase_replication_admin
+    condition: statement_line and selection and not platform
+falsepositives:
+    - A trusted role given one of these on purpose, such as a backup tool given pg_read_all_data
+level: high

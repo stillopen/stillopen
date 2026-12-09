@@ -1,0 +1,46 @@
+title: One address reads many different tables
+id: 89ff4465-15af-5f05-9c9f-1f1ef0766be2
+status: experimental
+description: Detects 10 or more different tables read by one address within 5 minutes through the REST API, whoever it is signed in as. Apps rarely do that; people mapping out your data do. Your own servers (server_egress_ips), when set, are left out.
+references:
+    - https://supabase.com/docs/guides/database/postgres/row-level-security
+author: stillopen
+date: 2026-12-04
+tags:
+    - attack.collection
+    - attack.t1213
+correlation:
+    type: value_count
+    rules:
+        - stillopen_table_read
+    group-by:
+        - client_ip
+    timespan: 5m
+    condition:
+        gte: 10
+        field: table
+falsepositives:
+    - An admin dashboard or reporting job that reads many tables at once
+    - A backend calling Supabase for many users from one address; a hit whose requests were for three or more different users says so, and the backend's address can go in server_egress_ips (hunt.config.json), which leaves it out. Requests are not counted per user, since one person can sign in as many throwaway users
+    - Your own data jobs, which read many tables as a matter of course; put their addresses in server_egress_ips. A user agent is not used to leave anything out, since whoever sends the requests chooses it
+level: high
+---
+title: Table read through the REST API
+id: fe4415cd-603d-5c30-88cc-f2510d2d7122
+name: stillopen_table_read
+status: experimental
+description: A GET request for a table through the REST API.
+author: stillopen
+date: 2026-12-04
+logsource:
+    product: supabase
+    service: api_gateway
+detection:
+    selection:
+        api: rest
+        method: GET
+        table|exists: true
+    own_servers:
+        client_ip|expand: '%server_egress_ips%'
+    condition: selection and not own_servers
+level: informational

@@ -1,0 +1,50 @@
+title: One address downloads many private files
+id: c1c3f8e8-a1e6-5fcf-82ad-8e8f432f2f98
+status: experimental
+description: Detects 200 or more different files downloaded (GET, answered below 400) by one address within 10 minutes through a signed link (/object/sign/), a signed-in download (/object/authenticated/, or /object/<bucket>/ with the caller's key), an image transformation of either (/render/image/), or the S3 protocol (/s3/<bucket>/<key>). Public URLs (/object/public/) are left out, since anyone may read them, and so are uploads, listings and HEAD requests. That many private files at once is how a stolen account, a leaked key or a leaked link is used to copy a bucket.
+references:
+    - https://supabase.com/docs/guides/observability/log-field-reference
+    - https://supabase.com/docs/guides/storage/serving/downloads
+    - https://attack.mitre.org/techniques/T1530/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.collection
+    - attack.t1530
+correlation:
+    type: value_count
+    rules:
+        - stillopen_storage_private_download
+    group-by:
+        - client_ip
+    timespan: 10m
+    condition:
+        gte: 200
+        field: object
+falsepositives:
+    - A gallery or download-all feature that fetches many files at once
+    - Backup or sync jobs of your own
+level: medium
+---
+title: Private file downloaded
+id: defdd12d-c1e5-5ad2-99ec-3b1ed1fdc5c8
+name: stillopen_storage_private_download
+status: experimental
+description: A file read from Supabase Storage through a signed link, with the caller's own key or through the S3 protocol.
+author: stillopen
+date: 2026-12-07
+logsource:
+    product: supabase
+    service: storage
+detection:
+    selection:
+        method: GET
+        access:
+            - sign
+            - authenticated
+            - object
+            - s3
+        status|lt: 400
+        object|exists: true
+    condition: selection
+level: informational

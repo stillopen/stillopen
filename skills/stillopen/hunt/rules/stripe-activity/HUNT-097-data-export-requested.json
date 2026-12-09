@@ -1,0 +1,20 @@
+{
+  "plain": {
+    "headline": "Someone exported data from your Stripe account",
+    "meaning": "A data export was requested in Stripe. It can hold every customer and payment in one file.",
+    "next": "Check who requested it in the activity log. If it was not your team, treat the customer data as exposed and secure the account."
+  },
+  "tests": {
+    "source": "stripe-activity",
+    "placeholders": {},
+    "match": [
+      {"actor": {"type": "user", "user": {"email": "ops@acme.example"}}, "context": "acct_1Example", "created": "2026-12-05T10:00:00.000Z", "details": {"type": "data_export"}, "id": "accact_00316", "livemode": true, "object": "v2.iam.activity_log", "request": null, "type": "data_export_requested"},
+      {"actor": {"type": "user", "user": {"email": "ops@acme.example"}}, "context": "acct_1Example", "created": "2026-12-05T11:00:00.000Z", "details": {"type": "data_export", "data_export": {"type": "customers"}}, "id": "accact_00320", "livemode": true, "object": "v2.iam.activity_log", "request": null, "type": "data_export_requested"}
+    ],
+    "no_match": [
+      {"actor": {"type": "user", "user": {"email": "ops@acme.example"}}, "context": "acct_1Example", "created": "2026-12-05T10:00:00.000Z", "details": {"type": "api"}, "id": "accact_00317", "livemode": false, "object": "v2.iam.activity_log", "request": null, "type": "api_key_created"},
+      {"actor": {"type": "user", "user": {"email": "ops@acme.example"}}, "context": "acct_1Example", "created": "2026-12-05T09:58:30.000Z", "details": {"type": "data_export", "data_export": {"type": "metric_query"}}, "id": "accact_00318", "livemode": true, "object": "v2.iam.activity_log", "request": null, "type": "data_export_requested"},
+      {"actor": {"type": "user", "user": {"email": "ops@acme.example"}}, "context": "acct_1Example", "created": "2026-12-05T09:58:30.000Z", "details": {"type": "data_export", "data_export": {"type": "metric_query"}}, "id": "accact_00319", "livemode": true, "object": "v2.iam.activity_log", "request": null, "type": "data_export_requested"}
+    ]
+  }
+}

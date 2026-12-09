@@ -1,0 +1,119 @@
+/* The plain path: its page links, Home, and the problem cards. */
+.vx-subnav { display: flex; gap: 24px; padding: 0 24px; border-bottom: 1px solid var(--vx-line); background: var(--vx-bg);
+  overflow-x: auto; }
+.vx-subnav a { font-family: var(--mono); font-size: 12px; letter-spacing: .02em; color: var(--vx-dim); text-decoration: none;
+  padding: 13px 0 12px; border-bottom: 1px solid transparent; margin-bottom: -1px; white-space: nowrap; }
+.vx-subnav a:hover { color: var(--vx-ink); }
+.vx-subnav a[aria-current="page"] { color: var(--vx-ink); border-bottom-color: var(--vx-ink); }
+
+.plain-page { max-width: 980px; margin: 0 auto; padding: 56px 24px 112px; color: var(--vx-ink); }
+.vx-hero { margin-bottom: 40px; }
+.vx-headline { font-size: 42px; font-weight: 500; letter-spacing: -0.032em; line-height: 1.08; margin: 16px 0;
+  text-wrap: balance; }
+.vx-lede { font-size: 17px; line-height: 1.55; color: var(--vx-mid); max-width: 62ch; margin: 0; text-wrap: pretty; }
+.vx-hero-actions { display: flex; align-items: center; gap: 22px; flex-wrap: wrap; margin-top: 28px; }
+/* What this run did not cover, under the lede it qualifies. */
+.vx-gaps { margin-top: 22px; max-width: 62ch; }
+.vx-gaps .vx-limits { margin-top: 10px; gap: 6px; }
+.vx-gaps .vx-limits li { font-size: 14px; }
+.vx-gap-details { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; }
+.vx-gaps .vx-limits .vx-gap-details li { padding-left: 0; font-size: 12px; color: var(--vx-dim); overflow-wrap: anywhere; }
+.vx-gaps .vx-limits .vx-gap-details li::before { content: none; }
+
+/* The urgency counts: one panel split by hairlines. */
+.vx-counts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; background: var(--vx-line);
+  margin-bottom: 56px; }
+.vx-counts[data-columns="5"] { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.vx-count { display: flex; flex-direction: column; gap: 12px; padding: 18px 20px 18px; background: var(--vx-panel); min-width: 0; }
+.vx-count-n { font-family: var(--mono); font-size: 36px; font-weight: 500; letter-spacing: -0.03em; line-height: 1; }
+.vx-count.is-hot .vx-count-n { color: var(--vx-hot); }
+
+.vx-section-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin: 0 0 14px; }
+.vx-section-head h2 { margin: 0; font-weight: 500; }
+
+/* A problem card. */
+.vx-cards { display: flex; flex-direction: column; gap: 14px; }
+.vx-more-cards { margin-top: 14px; }
+.vx-card { padding: 20px 22px 18px; }
+.vx-card-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.vx-card-n { font-family: var(--mono); font-size: 11px; color: var(--vx-dim); }
+.vx-card-title { font-size: 18px; font-weight: 500; letter-spacing: -0.012em; line-height: 1.35; margin: 14px 0 6px;
+  text-wrap: balance; }
+.vx-card-risk { font-size: 14.5px; line-height: 1.6; color: var(--vx-mid); margin: 0; max-width: 74ch; }
+.vx-card-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 24px; margin-top: 14px; }
+.vx-card-where { display: inline-flex; align-items: baseline; gap: 10px; min-width: 0; }
+.vx-card-where .vx-mono { font-size: 12px; color: var(--vx-ink); overflow-wrap: anywhere; }
+.vx-card-proof { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 6px 8px; }
+.vx-tag-ev { font-size: 10px; padding: 2px 6px; }
+.vx-signs { font-family: var(--mono); font-size: 12px; color: var(--vx-dim); }
+.vx-signs.vx-hot { color: var(--vx-hot); }
+.vx-signs.vx-hot::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%;
+  background: currentColor; margin-right: 8px; vertical-align: 1px; }
+.vx-card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-top: 16px; padding-top: 14px;
+  border-top: 1px solid var(--vx-line-soft); }
+.vx-card-evidence { margin-left: auto; }
+
+.vx-why { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 14px 24px; margin: 18px 0 2px; }
+.vx-why dt { padding-top: 3px; }
+.vx-why dd { margin: 0; font-size: 14.5px; line-height: 1.6; color: var(--vx-ink); }
+.vx-why ol { margin: 0; padding-left: 20px; }
+.vx-why li + li { margin-top: 4px; }
+.vx-line { display: block; font-family: var(--mono); font-size: 12.5px; line-height: 1.5; white-space: pre; overflow-x: auto;
+  padding: 8px 12px; border: 1px solid var(--vx-line); border-radius: 6px; background: var(--vx-line-soft); }
+.vx-btn-more { margin-top: 14px; width: 100%; justify-content: center; height: 40px; border-style: dashed; color: var(--vx-mid); }
+
+/* All problems and Checked. */
+.vx-page-head { margin-bottom: 36px; }
+.vx-page-title { font-size: 32px; font-weight: 500; letter-spacing: -0.028em; line-height: 1.15; margin: 14px 0 12px;
+  text-wrap: balance; }
+.vx-filter { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.vx-chip-btn { appearance: none; display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px;
+  border: 1px solid var(--vx-line); border-radius: 7px; background: transparent; color: var(--vx-mid);
+  font-family: var(--mono); font-size: 12px; cursor: pointer; white-space: nowrap; }
+.vx-chip-btn:hover { color: var(--vx-ink); border-color: var(--vx-mid); }
+.vx-chip-btn[aria-pressed="true"] { background: var(--vx-ink); border-color: var(--vx-ink); color: var(--vx-ink-inv); }
+.vx-chip-btn:focus-visible { outline: 2px solid var(--vx-ink); outline-offset: 2px; }
+.vx-chip-n { color: var(--vx-dim); }
+.vx-chip-btn[aria-pressed="true"] .vx-chip-n { color: inherit; opacity: .6; }
+.vx-showing { margin: 0 0 36px; }
+.vx-group + .vx-group { margin-top: 48px; }
+
+.vx-areas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; margin-bottom: 56px; }
+.vx-area { padding: 18px 20px 16px; }
+.vx-area-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.vx-area-name { font-size: 16px; font-weight: 500; letter-spacing: -0.01em; margin: 0; }
+.vx-ticks-each { height: 10px; margin: 12px 0 10px; }
+.vx-ticks-each i { flex: none; width: 5px; }
+.vx-ticks-each i.is-failed { background: var(--vx-ink); }
+.vx-ticks-each i.is-could_not_check { background: var(--vx-dim); }
+.vx-checks { list-style: none; margin: 0; padding: 0; }
+.vx-check { display: grid; grid-template-columns: 124px minmax(0, 1fr); gap: 12px; align-items: baseline; padding: 10px 0;
+  border-top: 1px solid var(--vx-line-soft); }
+.vx-check .vx-tag { justify-self: start; }
+.vx-tag-failed { border-color: var(--vx-ink); color: var(--vx-ink); }
+.vx-tag-could_not_check { border-style: dashed; border-color: var(--vx-dim); }
+.vx-tag-passed { color: var(--vx-dim); }
+.vx-check-text { font-size: 14px; line-height: 1.5; color: var(--vx-mid); }
+.vx-check[data-outcome="failed"] .vx-check-text { color: var(--vx-ink); }
+.vx-area-na { margin: 10px 0 0; }
+.vx-limits-box { border-top: 1px solid var(--vx-line); padding-top: 24px; }
+.vx-limits-box h2 { margin: 0; font-weight: 500; }
+.vx-limits { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap: 10px; max-width: 76ch; }
+.vx-limits li { position: relative; padding-left: 22px; font-size: 14.5px; line-height: 1.55; color: var(--vx-mid); }
+.vx-limits li::before { content: "+"; position: absolute; left: 0; top: 0; font-family: var(--mono); color: var(--vx-dim); }
+
+@media (max-width: 720px) {
+  .plain-page { padding: 36px 16px 80px; }
+  .vx-page-title { font-size: 26px; }
+  .vx-areas { grid-template-columns: minmax(0, 1fr); }
+  .vx-check { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .vx-headline { font-size: 30px; }
+  .vx-lede { font-size: 16px; }
+  .vx-counts, .vx-counts[data-columns="5"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .vx-count-n { font-size: 30px; }
+  .vx-count:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .vx-card { padding: 18px 16px 16px; }
+  .vx-why { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .vx-why dd + dt { margin-top: 10px; }
+  .vx-card-evidence { margin-left: 0; }
+}

@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "stillopen provider snapshot",
+  "description": "A normalised, redacted record of provider settings, written by a collector (CLI or MCP) or recorded as a fixture.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["provider", "source", "collected_at", "operations", "items"],
+  "properties": {
+    "provider": {"type": "string", "enum": ["supabase", "stripe", "vercel", "firebase", "github", "dns"]},
+    "source": {"type": "string", "enum": ["cli", "mcp", "fixture"]},
+    "collected_at": {"type": "string", "minLength": 1},
+    "operations": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+    "items": {"type": "object"}
+  }
+}

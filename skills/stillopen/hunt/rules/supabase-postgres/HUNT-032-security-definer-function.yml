@@ -1,0 +1,35 @@
+title: SECURITY DEFINER function created
+id: f353a2dc-cdab-5ab3-8c3e-180510526606
+status: experimental
+description: Detects CREATE FUNCTION or PROCEDURE ... SECURITY DEFINER, and ALTER FUNCTION ... SECURITY DEFINER. Such a function runs with its owner's rights and skips the caller's policies; in a schema the API serves, anyone with the public key can call it through /rest/v1/rpc/ unless EXECUTE is revoked. Only the statement line counts (line_kind statement), so a refused attempt, logged again as an error, counts once. Statements by Supabase's own service roles (their migrations) are left out.
+references:
+    - https://supabase.com/docs/guides/database/postgres/postgres-log-config
+    - https://supabase.com/docs/guides/database/functions
+    - https://attack.mitre.org/techniques/T1505/001/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.persistence
+    - attack.t1505.001
+logsource:
+    product: supabase
+    service: postgres
+detection:
+    statement_line:
+        line_kind: statement
+    selection_create:
+        statement|re|i|s: '\bcreate(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+(?:or(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+replace(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+)?(?:function|procedure)\b.*?\bsecurity(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+definer\b'
+    selection_alter:
+        statement|re|i: '\balter(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+(?:function|procedure)\b[^;]{0,1000}?\bsecurity(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+definer\b'
+    platform:
+        user_name:
+            - supabase_admin
+            - supabase_auth_admin
+            - supabase_storage_admin
+            - supabase_realtime_admin
+            - supabase_functions_admin
+            - supabase_replication_admin
+    condition: statement_line and 1 of selection_* and not platform
+falsepositives:
+    - Functions that need it on purpose, such as a trigger that copies each new user into a profiles table
+level: low

@@ -1,0 +1,23 @@
+{
+  "plain": {
+    "headline": "A new database login was created",
+    "meaning": "Someone ran CREATE ROLE or CREATE USER. A new database account is a way back in that keeps working after the main database password is changed.",
+    "next": "Check that you or a teammate made it on purpose. If not, drop the role, change the database password, and look at what else the same user did in the same session."
+  },
+  "tests": {
+    "source": "supabase-postgres",
+    "placeholders": {},
+    "match": [
+      {"type": "log-entry", "data": {"id": "07637751-d266-5eaf-8ecd-a935b39266fb", "timestamp": 1796551200000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "statement: CREATE ROLE reporting_reader NOLOGIN;", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.24", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}},
+      {"type": "log-entry", "data": {"id": "86ab44ed-2969-5fa9-8ad2-7a5101d0e180", "timestamp": 1796551380000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "statement: create user backup_bot;", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "198.51.100.31", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}},
+      {"type": "log-entry", "data": {"id": "827351b0-c8cb-5058-9a6e-e7c4fd0a4bb5", "timestamp": 1796551500000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "statement: CREATE GROUP auditors;", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.24", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}},
+      {"type": "log-entry", "data": {"id": "6e1a37b7-2d20-5596-95ab-e70161c925a4", "timestamp": 1796551560000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "statement: CREATE\nROLE\nhelper;", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.24", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}}
+    ],
+    "no_match": [
+      {"type": "log-entry", "data": {"id": "16d3bb0c-2fcf-5207-9d2a-818cc739966c", "timestamp": 1796551200000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "statement: CREATE USER MAPPING FOR postgres SERVER warehouse OPTIONS (user 'reader');", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.24", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}},
+      {"type": "log-entry", "data": {"id": "99804373-0b87-5775-9371-e15885b42ecc", "timestamp": 1796551260000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "statement: ALTER ROLE reporting_reader LOGIN;", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.24", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}},
+      {"type": "log-entry", "data": {"id": "a11d92d0-761b-5797-90bd-e84d3a45ef75", "timestamp": 1796551320000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "statement: CREATE ROLE supabase_realtime_admin NOINHERIT NOLOGIN;", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "supabase_realtime_admin", "parsed.database_name": "postgres", "parsed.connection_from": "192.0.2.5", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}},
+      {"type": "log-entry", "data": {"id": "7d98afea-6b1b-5bbd-9683-bee857d278da", "timestamp": 1796551380000000, "source": "postgres_logs", "severity_text": "ERROR", "event_message": "permission denied to create role", "log_attributes": {"parsed.error_severity": "ERROR", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.24", "parsed.sql_state_code": "42501", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend", "parsed.query": "CREATE ROLE helper LOGIN"}}}
+    ]
+  }
+}

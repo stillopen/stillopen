@@ -1,0 +1,19 @@
+{
+  "plain": {
+    "headline": "A free price was added in Stripe",
+    "meaning": "A price of zero was created for a product. If your checkout trusts the price the browser sends, someone could subscribe to a paid plan for free.",
+    "next": "Check that the price belongs to a free plan you meant to offer, and make sure checkout only accepts prices your server chooses."
+  },
+  "tests": {
+    "source": "stripe-events",
+    "placeholders": {},
+    "match": [
+      {"api_version": "2026-11-18", "created": 1796464800, "data": {"object": {"currency": "usd", "id": "price_1Free", "object": "price", "product": "prod_1Pro", "recurring": {"interval": "month"}, "unit_amount": 0}}, "id": "evt_00291", "livemode": true, "object": "event", "pending_webhooks": 1, "request": {"id": "req_00292", "idempotency_key": null}, "type": "price.created"}
+    ],
+    "no_match": [
+      {"api_version": "2026-11-18", "created": 1796464800, "data": {"object": {"currency": "usd", "id": "price_1Pro", "object": "price", "product": "prod_1Pro", "recurring": {"interval": "month"}, "unit_amount": 2900}}, "id": "evt_00293", "livemode": true, "object": "event", "pending_webhooks": 1, "request": {"id": "req_00294", "idempotency_key": null}, "type": "price.created"},
+      {"api_version": "2026-11-18", "created": 1796464860, "data": {"object": {"billing_scheme": "tiered", "currency": "usd", "id": "price_1Metered", "object": "price", "product": "prod_1Api", "recurring": {"interval": "month", "usage_type": "metered"}, "unit_amount": null}}, "id": "evt_00295", "livemode": true, "object": "event", "pending_webhooks": 1, "request": {"id": "req_00296", "idempotency_key": null}, "type": "price.created"},
+      {"api_version": "2026-11-18", "created": 1798192800, "data": {"object": {"currency": "usd", "id": "price_9Test", "object": "price", "unit_amount": 0}}, "id": "evt_09470", "livemode": false, "object": "event", "pending_webhooks": 1, "request": {"id": "req_09471", "idempotency_key": null}, "type": "price.created"}
+    ]
+  }
+}

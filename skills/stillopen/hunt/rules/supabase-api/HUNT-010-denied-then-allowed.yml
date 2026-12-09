@@ -1,0 +1,79 @@
+title: Denied requests on a table, then one that works
+id: de1c6a26-5325-5d9c-a260-0440932b1006
+status: experimental
+description: Detects five or more refused requests (401 or 403) on a table from one address, followed within 30 minutes by a request to the same table that works. Someone may have found a way around the access rules.
+references:
+    - https://supabase.com/docs/guides/database/postgres/row-level-security
+author: stillopen
+date: 2026-12-04
+tags:
+    - attack.initial-access
+    - attack.t1190
+correlation:
+    type: temporal_ordered
+    rules:
+        - stillopen_table_denied_burst
+        - stillopen_table_allowed
+    group-by:
+        - client_ip
+        - table
+    timespan: 30m
+falsepositives:
+    - A user whose session expired, then logged in again and retried
+level: high
+---
+title: Burst of denied table requests
+id: 314a5d8f-d39f-5a23-b0fe-fff051970efd
+name: stillopen_table_denied_burst
+status: experimental
+description: Helper for the rule above.
+author: stillopen
+date: 2026-12-04
+correlation:
+    type: event_count
+    rules:
+        - stillopen_table_denied
+    group-by:
+        - client_ip
+        - table
+    timespan: 10m
+    condition:
+        gte: 5
+---
+title: Denied table request
+id: 2bc39e19-8dfe-5a4e-b313-dc44f185c476
+name: stillopen_table_denied
+status: experimental
+description: A REST request for a table that was refused.
+author: stillopen
+date: 2026-12-04
+logsource:
+    product: supabase
+    service: api_gateway
+detection:
+    selection:
+        api: rest
+        table|exists: true
+        status:
+            - 401
+            - 403
+    condition: selection
+level: informational
+---
+title: Allowed table request
+id: 558902a6-b131-56f6-8a03-a54a5340544b
+name: stillopen_table_allowed
+status: experimental
+description: A REST request for a table that worked.
+author: stillopen
+date: 2026-12-04
+logsource:
+    product: supabase
+    service: api_gateway
+detection:
+    selection:
+        api: rest
+        table|exists: true
+        status: 200
+    condition: selection
+level: informational

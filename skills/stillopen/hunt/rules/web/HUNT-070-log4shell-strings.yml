@@ -1,0 +1,37 @@
+title: Log4Shell lookup strings in a request
+id: 6aa6ad6c-610e-5903-aad9-ad75f3d600c7
+status: experimental
+description: 'Detects the lookup strings of the Log4Shell exploit (CVE-2021-44228) in a request''s address, user agent or referrer: ${ (plain, URL-encoded or encoded twice) followed within 80 characters by jndi, a nested lookup or one of the lookups used to hide it (::-, lower:, upper:, env:, sys:, date:, base64:, k8s:, main:, java:). They cannot run in a Node.js app; they matter when Java software sits behind the server or logs what visitors send. The decoded address (cs-uri-stem-decoded, cs-uri-query-decoded) is read too, so overlong UTF-8 forms, %uXXXX and encoding repeated up to three times are caught.'
+references:
+    - https://nvd.nist.gov/vuln/detail/CVE-2021-44228
+    - https://attack.mitre.org/techniques/T1190/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.initial-access
+    - attack.t1190
+logsource:
+    category: webserver
+detection:
+    selection_path:
+        cs-uri-stem|re|i:
+            - '(?:\$|%24|%2524)(?:\{|%7b|%257b)[^}]{0,80}(?:jndi|(?::|%3a|%253a){2}-|(?:lower|upper|env|sys|date|base64|k8s|main|java)(?::|%3a|%253a)|(?:\$|%24|%2524)(?:\{|%7b|%257b))'
+    selection_query:
+        cs-uri-query|re|i:
+            - '(?:\$|%24|%2524)(?:\{|%7b|%257b)[^}]{0,80}(?:jndi|(?::|%3a|%253a){2}-|(?:lower|upper|env|sys|date|base64|k8s|main|java)(?::|%3a|%253a)|(?:\$|%24|%2524)(?:\{|%7b|%257b))'
+    selection_agent:
+        cs-user-agent|re|i:
+            - '(?:\$|%24|%2524)(?:\{|%7b|%257b)[^}]{0,80}(?:jndi|(?::|%3a|%253a){2}-|(?:lower|upper|env|sys|date|base64|k8s|main|java)(?::|%3a|%253a)|(?:\$|%24|%2524)(?:\{|%7b|%257b))'
+    selection_referer:
+        cs-referer|re|i:
+            - '(?:\$|%24|%2524)(?:\{|%7b|%257b)[^}]{0,80}(?:jndi|(?::|%3a|%253a){2}-|(?:lower|upper|env|sys|date|base64|k8s|main|java)(?::|%3a|%253a)|(?:\$|%24|%2524)(?:\{|%7b|%257b))'
+    selection_decoded_path:
+        cs-uri-stem-decoded|re|i:
+            - '(?:\$|%24|%2524)(?:\{|%7b|%257b)[^}]{0,80}(?:jndi|(?::|%3a|%253a){2}-|(?:lower|upper|env|sys|date|base64|k8s|main|java)(?::|%3a|%253a)|(?:\$|%24|%2524)(?:\{|%7b|%257b))'
+    selection_decoded_query:
+        cs-uri-query-decoded|re|i:
+            - '(?:\$|%24|%2524)(?:\{|%7b|%257b)[^}]{0,80}(?:jndi|(?::|%3a|%253a){2}-|(?:lower|upper|env|sys|date|base64|k8s|main|java)(?::|%3a|%253a)|(?:\$|%24|%2524)(?:\{|%7b|%257b))'
+    condition: '1 of selection_*'
+falsepositives:
+    - Security scanners the team runs itself
+level: low

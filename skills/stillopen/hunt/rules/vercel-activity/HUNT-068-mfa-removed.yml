@@ -1,0 +1,24 @@
+title: Two-step sign-in removed from a Vercel account
+id: 88e8305b-5a71-5dc0-92c9-741619c4f4a3
+status: experimental
+description: Detects multi-factor authentication removed from a Vercel user account. Someone holding a stolen session removes it so that the password alone works later.
+references:
+    - https://vercel.com/docs/activity-log
+    - https://attack.mitre.org/techniques/T1556/006/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.persistence
+    - attack.defense-evasion
+    - attack.credential-access
+    - attack.t1556.006
+logsource:
+    product: vercel
+    service: activity
+detection:
+    selection:
+        type: user-mfa-removed
+    condition: selection
+falsepositives:
+    - A user replacing a lost device, who removes the old method before adding a new one
+level: high

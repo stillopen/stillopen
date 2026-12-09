@@ -1,0 +1,22 @@
+title: New sign-in method linked to a Vercel account
+id: bc012d78-f899-5e95-9d5b-bbefa25a780e
+status: experimental
+description: Detects a sign-in connection (a Git provider, Google or another identity) linked to a Vercel account. Someone holding a session links their own sign-in to keep a way back in after the password changes.
+references:
+    - https://vercel.com/docs/activity-log
+    - https://attack.mitre.org/techniques/T1098/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.persistence
+    - attack.t1098
+logsource:
+    product: vercel
+    service: activity
+detection:
+    selection:
+        type: login-connection-linked
+    condition: selection
+falsepositives:
+    - A user adding a sign-in method of their own
+level: medium

@@ -1,0 +1,1198 @@
+{
+  "source": "supabase-auth",
+  "placeholders": {},
+  "match": [
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:00:00Z",
+      "user_id": "1709eb6e-fa04-56df-89fc-5cef63b96ca4"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:00:19Z",
+      "user_id": "57484b74-5703-5399-896c-1a609a4b66e7"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:00:38Z",
+      "user_id": "fbdf811c-52c1-5696-b683-fcf8d1dc3c77"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:00:57Z",
+      "user_id": "de858b5d-4ca4-5011-bfe3-61f6542dfef1"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:01:16Z",
+      "user_id": "90b8af8a-58cf-5236-b607-61b9401ae5a8"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:01:35Z",
+      "user_id": "af839bee-d9c3-5964-8065-19bf0331c613"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:01:54Z",
+      "user_id": "4920a268-27a9-518c-92e3-273166a5edeb"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:02:13Z",
+      "user_id": "78e5d6ec-1a20-57da-87ce-31a4c682efae"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:02:32Z",
+      "user_id": "118ce2f9-6cce-57c2-818f-a6af59cd265b"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:02:51Z",
+      "user_id": "7ee2ded1-daf3-5f2e-85b8-67346b993a3a"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:03:10Z",
+      "user_id": "9a7b0eea-f4f2-52eb-89cd-394d64f936e1"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:03:29Z",
+      "user_id": "67e03eeb-79a2-5099-a0e9-76974b8d0749"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:03:48Z",
+      "user_id": "3334a936-a6e0-52ee-b364-d4991646f3c1"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:04:07Z",
+      "user_id": "8ecfc1cc-e018-5d4a-a7a6-6ad5291fcd30"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:04:26Z",
+      "user_id": "9e000e0a-c3cc-52f5-8685-b63474414295"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:04:45Z",
+      "user_id": "e7d1c330-562a-53b0-90df-1c5e9714589d"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:05:04Z",
+      "user_id": "df87d2d0-b070-58c7-b701-9af7d7b2244b"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:05:23Z",
+      "user_id": "e42fdc75-7383-5974-bd6e-be2afcee3dfc"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:05:42Z",
+      "user_id": "0cb35bb2-5488-5592-96eb-34eb771df6ef"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:06:01Z",
+      "user_id": "89c8c2f6-bc70-5fe2-aa4e-2237bd63f1b1"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:06:20Z",
+      "user_id": "974383c7-d194-5e8a-b72b-d2230ca2b886"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:06:39Z",
+      "user_id": "7d79e8d3-5d1b-5c41-85db-637b10310886"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:06:58Z",
+      "user_id": "c8c0d288-1869-5939-b438-f078348869a4"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:07:17Z",
+      "user_id": "63f8d40c-5feb-5486-bc99-b1690a5fd84d"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:07:36Z",
+      "user_id": "15dba31d-796f-509e-86e6-538218016741"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:07:55Z",
+      "user_id": "6add8f32-673a-5515-aeeb-52756a09577d"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:08:14Z",
+      "user_id": "582b4ab0-cff7-5498-95ac-4f12a9fcec3f"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:08:33Z",
+      "user_id": "8f1d7b68-bbbb-5d8f-b8f9-f3ad80f72d47"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:08:52Z",
+      "user_id": "a6658730-91fd-5562-aa52-e2c934ff5143"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:09:11Z",
+      "user_id": "5d7bdebb-f536-5cab-bbe2-59a7763a4525"
+    }
+  ],
+  "no_match": [
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:00:00Z",
+      "user_id": "2c28815b-7957-5e53-8ae0-ab65ca04fc4f"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:00:20Z",
+      "user_id": "a9f64593-a60a-5141-ad2a-5ce58c5ea723"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:00:40Z",
+      "user_id": "3dcd3489-9643-52d2-82d1-81ae72720ef2"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:01:00Z",
+      "user_id": "35b773a3-61ec-5119-93e4-cf79e1059e12"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:01:20Z",
+      "user_id": "ad1447c5-2ff0-56bf-afa2-9a273e064efd"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:01:40Z",
+      "user_id": "da6ea22d-4099-519d-a863-b05143116603"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:02:00Z",
+      "user_id": "ee9d0645-76e9-5f4c-b221-8f34dcdbdd6e"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:02:20Z",
+      "user_id": "7a4ed35f-2cc0-5615-b8c5-103a66fea280"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:02:40Z",
+      "user_id": "31f421f5-6b4f-56a1-979e-12287a6a9b8c"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:03:00Z",
+      "user_id": "9451fc23-aa69-5584-9dbb-2f7b6a59f87b"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:03:20Z",
+      "user_id": "f9f973b0-0feb-5c8d-a97e-4a5608c16661"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:03:40Z",
+      "user_id": "d687f3e4-3730-57be-89f7-30d95498fd0d"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:04:00Z",
+      "user_id": "a424a307-e17a-5551-9a75-fed51bffe98d"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:04:20Z",
+      "user_id": "f120efdf-07aa-57aa-bb11-8de4d3d2ea17"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:04:40Z",
+      "user_id": "3e3c0a8b-d8ff-5fda-a3d7-2fdfe9cffd49"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:05:00Z",
+      "user_id": "86549920-89ef-52b1-855d-401422c4651c"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:05:20Z",
+      "user_id": "3a232a3c-b914-5df5-aaf4-8e2d87506408"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:05:40Z",
+      "user_id": "9f4f8c3d-bc6e-5eae-9b70-1a4c90749faf"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:06:00Z",
+      "user_id": "87f0566e-bf87-5bba-ac33-b3182913fc99"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:06:20Z",
+      "user_id": "10e52b7e-a992-54a7-89d4-a5713161464b"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:06:40Z",
+      "user_id": "d53700c3-e2f2-57d0-af12-c1b50fcfdd45"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:07:00Z",
+      "user_id": "7283c4e4-1b40-5f12-955b-222902884ef5"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:07:20Z",
+      "user_id": "ee23faf8-636d-541f-bc6f-43a63eb97f43"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:07:40Z",
+      "user_id": "9a7a2b86-4be3-5afb-8547-71e6ed0e4cd6"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:08:00Z",
+      "user_id": "b25976be-0fc1-5496-ad98-93f4cbc85c33"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:08:20Z",
+      "user_id": "f4455cb9-dcc1-57fe-836a-36d6a925595a"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:08:40Z",
+      "user_id": "ba115757-4e70-560d-b5de-04b08c17489a"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:09:00Z",
+      "user_id": "da24e8a8-d602-5fd7-8746-74a9d392dc2a"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T10:09:20Z",
+      "user_id": "4fba1066-a11a-5bd1-9ade-7de6ed802459"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T11:00:00Z",
+      "user_id": "e4f925cb-2823-5142-87be-9e8842f789f5"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T11:02:00Z",
+      "user_id": "8c4b4885-c36f-5c83-a745-fbe2d48e9d76"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T11:04:00Z",
+      "user_id": "b31098c3-9bd0-5147-b880-6d59677ed7bc"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T11:06:00Z",
+      "user_id": "e94ca6aa-fb19-5d80-8366-a71ae247ba72"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T11:08:00Z",
+      "user_id": "fb5e33b3-06bc-5d41-b639-299ba3920cb5"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T11:10:00Z",
+      "user_id": "47000148-5c95-53fa-9a8a-00660af00091"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T11:12:00Z",
+      "user_id": "2907df31-bbdb-5b9e-b401-f6381c5b26eb"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T11:14:00Z",
+      "user_id": "497dd2a9-c403-5174-aa99-5250fd25f916"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T11:16:00Z",
+      "user_id": "9a5f742c-d463-59cc-ab95-428c5711c000"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T11:18:00Z",
+      "user_id": "86707321-7a54-5064-b972-5b5836900911"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T11:20:00Z",
+      "user_id": "1cacc11e-1580-5c30-87b7-f7e6d29bea2f"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T11:22:00Z",
+      "user_id": "d2d37880-5a56-5d13-9113-0986baf07fab"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T11:24:00Z",
+      "user_id": "51e73296-4219-53cc-80f3-cdb22be88797"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T11:26:00Z",
+      "user_id": "b44adb6e-4825-5c81-be53-e7125424a602"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T11:28:00Z",
+      "user_id": "881d6b74-9f85-565d-8a2c-6172d8acad0c"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T11:30:00Z",
+      "user_id": "acdfe027-645d-544a-9ac6-8a9999f2553c"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T11:32:00Z",
+      "user_id": "69dc0c5f-b2c5-5db5-815a-e984a3a9351c"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T11:34:00Z",
+      "user_id": "a212e50e-1a05-5b9a-a8bd-27f346caedeb"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T11:36:00Z",
+      "user_id": "2859003a-3cf0-5d55-8fd3-f6a1f3cf1a2b"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T11:38:00Z",
+      "user_id": "1e9b9f5b-d500-5396-a438-769418d9b037"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T11:40:00Z",
+      "user_id": "469d2152-071c-5d8f-be49-a7a605e0524a"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T11:42:00Z",
+      "user_id": "f8f94fc6-91ac-5982-8c84-67e2d1263cf5"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T11:44:00Z",
+      "user_id": "0e3e3eb7-14c0-5f44-a8b9-e4320b4c39d8"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T11:46:00Z",
+      "user_id": "7eb09d7c-2cf6-5cbc-91d3-045c278c37cf"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T11:48:00Z",
+      "user_id": "f846772b-d637-52e7-8a6d-da17242d4889"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T11:50:00Z",
+      "user_id": "376e53d5-8f1a-5261-a8fa-613f10cb5428"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T11:52:00Z",
+      "user_id": "d6790828-edb2-54e6-9abd-c9ff097b98f6"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T11:54:00Z",
+      "user_id": "8c109d77-5d28-5e70-ab45-33a9340f6d34"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T11:56:00Z",
+      "user_id": "e020ff88-5142-5173-8646-7d2998454d5e"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "anonymous",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T11:58:00Z",
+      "user_id": "a6027dcd-e09b-5a91-a472-4e3bb98652a7"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "password",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T12:30:00Z",
+      "user_id": "db03fbff-225c-536d-9d19-206f82ef7c6f"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "password",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T12:30:10Z",
+      "user_id": "7b3df61b-c5dd-5370-9d01-c5b089dce0ce"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "password",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T12:30:20Z",
+      "user_id": "75bdea2d-929a-5400-a970-9091f67064ce"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "password",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T12:30:30Z",
+      "user_id": "91fff979-58ea-59db-8ec2-1fe4b0cbaa34"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "password",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T12:30:40Z",
+      "user_id": "ee3c2b9e-9fec-5fce-aa38-b7bdd3c22a10"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "password",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T12:30:50Z",
+      "user_id": "49947266-7fdc-59c2-b105-363ddb1513be"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "password",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T12:31:00Z",
+      "user_id": "d1379247-bd27-58fb-b663-f96a249fb513"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "password",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T12:31:10Z",
+      "user_id": "cc754205-4304-5fc6-81b3-4ea183619749"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "password",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T12:31:20Z",
+      "user_id": "2c536615-b3fd-51a7-a5b3-c4842ed80f2f"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "password",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T12:31:30Z",
+      "user_id": "ef6212fa-a36a-51da-8acc-ba965e475102"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "password",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T12:31:40Z",
+      "user_id": "926d1ec6-8cb7-5ffc-ba68-9e4c5032a0a6"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "password",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T12:31:50Z",
+      "user_id": "a98ea677-3402-5537-828c-adbbd6408fb5"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "password",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T12:32:00Z",
+      "user_id": "d2134ecc-f7b9-5902-a810-6b2a3ba01a83"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "password",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T12:32:10Z",
+      "user_id": "5d56fe22-c54d-519d-b25c-5cfc2b2c6e35"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "password",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T12:32:20Z",
+      "user_id": "beae2c05-1782-59f4-ab27-c70b075c08ef"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "password",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T12:32:30Z",
+      "user_id": "92aeeff9-0810-55c8-b5d9-296db0d39431"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "password",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T12:32:40Z",
+      "user_id": "c18aa402-09b1-5302-9d08-6f5d72cd2669"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "password",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T12:32:50Z",
+      "user_id": "01bdf829-9f91-5edd-ba24-38f1895403d8"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "password",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T12:33:00Z",
+      "user_id": "b686c1f0-5994-591b-aa0c-ed8782cd91bb"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "password",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T12:33:10Z",
+      "user_id": "6db9f065-156f-5c9c-a544-59bbd6835391"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "password",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T12:33:20Z",
+      "user_id": "565bc817-59c7-5f8b-b5a5-8549cd38fe45"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "password",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T12:33:30Z",
+      "user_id": "723b8c14-b5fe-553c-8b9c-24b780ca447b"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "password",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T12:33:40Z",
+      "user_id": "5c99dc41-fb88-5dd8-b853-3c1158c5323a"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "password",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T12:33:50Z",
+      "user_id": "13f2baf6-0f7c-598b-aa1d-eef04364219a"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "password",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T12:34:00Z",
+      "user_id": "0e37e62d-8713-5ba8-a66b-4b8dd3fcd8f0"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "password",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T12:34:10Z",
+      "user_id": "937c9a0d-4a48-5010-82ce-bee3b5b83636"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "password",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T12:34:20Z",
+      "user_id": "5f4f9460-751c-5014-92f1-c3881e4effa5"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "password",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T12:34:30Z",
+      "user_id": "4050bd2f-17db-570b-85d2-e2d5158d59a7"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "password",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T12:34:40Z",
+      "user_id": "9eb866ca-7fe9-5804-a601-65dc493db0bd"
+    },
+    {
+      "action": "login",
+      "instance_id": "00000000-0000-0000-0000-000000000000",
+      "level": "info",
+      "login_method": "password",
+      "metering": true,
+      "msg": "Login",
+      "time": "2026-12-02T12:34:50Z",
+      "user_id": "5e3bafac-c466-5a34-972b-574e52c4f0a7"
+    }
+  ]
+}

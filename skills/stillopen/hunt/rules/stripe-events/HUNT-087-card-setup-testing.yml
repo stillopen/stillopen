@@ -1,0 +1,40 @@
+title: Burst of failed card setups
+id: 9f7e712e-1b2f-5876-b046-7498e8b0df92
+status: experimental
+description: Detects 20 or more failed SetupIntents within 10 minutes. Card testers use pages that save a card without charging it, because a failed setup costs them nothing and is easy to miss. HUNT-017 counts failed charges.
+references:
+    - https://docs.stripe.com/disputes/prevention/card-testing
+    - https://attack.mitre.org/techniques/T1657/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.impact
+    - attack.t1657
+correlation:
+    type: event_count
+    rules:
+        - stillopen_stripe_setup_failed
+    timespan: 10m
+    condition:
+        gte: 20
+falsepositives:
+    - A bank outage declining many genuine cards at once
+level: high
+---
+title: Failed card setup
+id: 2a796a8e-bddf-5b9d-aceb-f5a2ade21043
+name: stillopen_stripe_setup_failed
+status: experimental
+description: 'Helper for the rule above: a SetupIntent that failed.'
+author: stillopen
+date: 2026-12-07
+logsource:
+    product: stripe
+    service: events
+detection:
+    selection:
+        type: setup_intent.setup_failed
+    sandbox:
+        livemode: false
+    condition: selection and not sandbox
+level: informational

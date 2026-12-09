@@ -1,0 +1,28 @@
+{
+  "plain": {
+    "headline": "Someone tried to change your server's built-in objects",
+    "meaning": "Requests carried __proto__ or constructor.prototype, a trick against Node.js apps that copy request values into objects. It can switch off checks or crash the server.",
+    "next": "Check whether those requests got normal answers, and make sure your code never merges request values into objects without a list of allowed keys."
+  },
+  "tests": {
+    "source": "webserver",
+    "placeholders": {},
+    "match": [
+      "203.0.113.50 - - [05/Dec/2026:10:00:00 +0000] \"GET /api/settings?__proto__[isAdmin]=true HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)\"",
+      "203.0.113.50 - - [05/Dec/2026:10:00:05 +0000] \"GET /api/merge?constructor%5Bprototype%5D%5Bpolluted%5D=1 HTTP/1.1\" 500 512 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)\"",
+      "203.0.113.50 - - [05/Dec/2026:10:00:10 +0000] \"GET /search?q=x&%5F%5Fproto%5F%5F.admin=1 HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)\"",
+      "203.0.113.50 - - [05/Dec/2026:10:00:15 +0000] \"GET /api/settings?_%5Fproto__[isAdmin]=true HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)\"",
+      "203.0.113.50 - - [05/Dec/2026:10:00:20 +0000] \"GET /api/settings?__pro%74o__[isAdmin]=true HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)\"",
+      "203.0.113.50 - - [05/Dec/2026:10:00:25 +0000] \"GET /api/merge?constructor%5Bprototype]%5Bx%5D=1 HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)\"",
+      "203.0.113.50 - - [05/Dec/2026:11:50:00 +0000] \"GET /api/settings?%5F%5Fproto%5F%5F%5BisAdmin%5D%3Dtrue HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0\"",
+      "203.0.113.50 - - [05/Dec/2026:11:51:00 +0000] \"GET /api/settings?%255F%255Fproto%255F%255F%255BisAdmin%255D%253Dtrue HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0\"",
+      "203.0.113.50 - - [05/Dec/2026:11:52:00 +0000] \"GET /api/settings?%c1%9f%c1%9fproto%c1%9f%c1%9f%c1%9bisAdmin%c1%9d%c0%bdtrue HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0\""
+    ],
+    "no_match": [
+      "198.51.100.7 - - [05/Dec/2026:10:00:00 +0000] \"GET /api/settings?theme=dark HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)\"",
+      "198.51.100.7 - - [05/Dec/2026:10:00:05 +0000] \"GET /docs/javascript/prototype-chain HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)\"",
+      "198.51.100.7 - - [05/Dec/2026:10:00:10 +0000] \"GET /blog/constructor-functions HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)\"",
+      "203.0.113.50 - - [05/Dec/2026:11:53:00 +0000] \"GET /api/settings?theme=dark HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0\""
+    ]
+  }
+}

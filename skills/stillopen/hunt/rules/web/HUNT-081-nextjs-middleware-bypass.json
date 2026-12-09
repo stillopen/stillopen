@@ -1,0 +1,23 @@
+{
+  "plain": {
+    "headline": "Someone tried a known way to skip your Next.js sign-in checks",
+    "meaning": "A request carried a header that older Next.js versions trusted to skip middleware, where many apps check sign-in. Apps hosted on Vercel were not affected; self-hosted ones were.",
+    "next": "Make sure Next.js is at least 12.3.5, 13.5.9, 14.2.25 or 15.2.3 for its line. If it was older, check what that request reached."
+  },
+  "tests": {
+    "source": "app",
+    "placeholders": {},
+    "match": [
+      {"hostname": "web-1", "level": 30, "msg": "request completed", "pid": 7, "req": {"headers": {"host": "app.acme.example", "user-agent": "python-requests/2.32.3", "x-middleware-subrequest": "middleware:middleware:middleware:middleware:middleware"}, "id": 51, "method": "GET", "remoteAddress": "203.0.113.50", "remotePort": 51234, "url": "/dashboard"}, "res": {"statusCode": 200}, "responseTime": 12, "time": 1796464800000},
+      {"hostname": "web-1", "level": 30, "msg": "request completed", "pid": 7, "req": {"headers": {"host": "app.acme.example", "x-middleware-subrequest": "src/middleware"}, "id": 52, "method": "GET", "remoteAddress": "::ffff:203.0.113.50", "remotePort": 51234, "url": "/admin"}, "res": {"statusCode": 200}, "responseTime": 12, "time": 1796464805000}
+    ],
+    "no_match": [
+      {"hostname": "web-1", "level": 30, "msg": "request completed", "pid": 7, "req": {"headers": {"host": "app.acme.example", "user-agent": "Mozilla/5.0"}, "id": 53, "method": "GET", "remoteAddress": "198.51.100.7", "remotePort": 51234, "url": "/dashboard"}, "res": {"statusCode": 200}, "responseTime": 12, "time": 1796464800000},
+      {"hostname": "web-1", "level": 30, "msg": "request completed", "pid": 7, "req": {"headers": {"host": "app.acme.example", "x-middleware-subrequest": "middleware"}, "id": 54, "method": "GET", "remoteAddress": "127.0.0.1", "remotePort": 51234, "url": "/api/session"}, "res": {"statusCode": 200}, "responseTime": 12, "time": 1796464805000},
+      {"hostname": "web-1", "level": 30, "msg": "request completed", "pid": 7, "req": {"headers": {"host": "app.acme.example", "x-middleware-subrequest": "middleware"}, "id": 55, "method": "GET", "remoteAddress": "::ffff:127.0.0.1", "remotePort": 51234, "url": "/api/session"}, "res": {"statusCode": 200}, "responseTime": 12, "time": 1796464810000},
+      {"level": 40, "msg": "rejected a request with x-middleware-subrequest", "time": 1796464815000},
+      {"hostname": "web-1", "level": 30, "msg": "request completed", "pid": 7, "req": {"headers": {"host": "app.acme.example", "user-agent": "Mozilla/5.0"}, "id": 9200, "method": "GET", "remoteAddress": "198.51.100.7", "remotePort": 51234, "url": "/blog/cve-2025-29927-x-middleware-subrequest-explained"}, "res": {"statusCode": 200}, "responseTime": 12, "time": 1796464820000},
+      {"hostname": "web-1", "level": 30, "msg": "request completed", "pid": 7, "req": {"headers": {"host": "app.acme.example", "referer": "https://news.example/search?q=x-middleware-subrequest"}, "id": 9201, "method": "GET", "remoteAddress": "198.51.100.7", "remotePort": 51234, "url": "/"}, "res": {"statusCode": 200}, "responseTime": 12, "time": 1796464825000}
+    ]
+  }
+}

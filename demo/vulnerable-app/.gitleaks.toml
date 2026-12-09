@@ -1,0 +1,11 @@
+title = "Acme Insights secret scan"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Local settings and documentation"
+paths = [
+  '''\.env''',
+  '''^docs/''',
+]

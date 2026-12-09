@@ -1,0 +1,38 @@
+title: Many sign-ups for existing accounts across the project
+id: fba6eb04-b50c-5e76-a540-69f03e928704
+status: experimental
+description: Detects 10 or more sign-ups for emails that already have an account (user_repeated_signup) across the whole project within 10 minutes, from Supabase's auth audit log. People rarely sign up twice; this many is someone checking which emails have accounts. Supabase Auth leaves the audit entry's address empty, so this counts the project; HUNT-050 counts such answers per address in the auth request logs.
+references:
+    - https://supabase.com/docs/guides/auth/audit-logs
+    - https://attack.mitre.org/techniques/T1589/002/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.reconnaissance
+    - attack.t1589.002
+correlation:
+    type: event_count
+    rules:
+        - stillopen_audit_repeated_signup
+    timespan: 10m
+    condition:
+        gte: 10
+falsepositives:
+    - A sign-up form that retries on its own, or a campaign that sends existing users to the sign-up page
+level: medium
+---
+title: Sign-up for an existing account
+id: bbb1257d-9998-5fa5-a9c5-c2b59336a49a
+name: stillopen_audit_repeated_signup
+status: experimental
+description: A sign-up for an email that already has an account, from Supabase's auth audit log.
+author: stillopen
+date: 2026-12-07
+logsource:
+    product: supabase
+    service: auth_audit
+detection:
+    selection:
+        action: user_repeated_signup
+    condition: selection
+level: informational

@@ -1,0 +1,28 @@
+title: Supabase GraphQL schema requested by introspection
+id: ee2fb25c-c5f9-509b-823f-27d467f07c6d
+status: experimental
+description: Detects an introspection query (__schema, __type(, IntrospectionQuery, with any character percent-encoded once or twice) sent in the query string to Supabase's GraphQL API (/graphql/v1) and answered 200. It returns every table, column and function that GraphQL exposes. Queries sent in a POST body are not in these logs.
+references:
+    - https://supabase.com/docs/guides/graphql
+    - https://attack.mitre.org/techniques/T1595/002/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.reconnaissance
+    - attack.t1595.002
+logsource:
+    product: supabase
+    service: api_gateway
+detection:
+    selection:
+        path|startswith: /graphql/v1
+        status: 200
+    introspection:
+        query|re|i:
+            - '(?:\x5f|%5f|%255f)(?:\x5f|%5f|%255f)(?:s|%73|%2573)(?:c|%63|%2563)(?:h|%68|%2568)(?:e|%65|%2565)(?:m|%6d|%256d)(?:a|%61|%2561)'
+            - '(?:\x5f|%5f|%255f)(?:\x5f|%5f|%255f)(?:t|%74|%2574)(?:y|%79|%2579)(?:p|%70|%2570)(?:e|%65|%2565)(?:\x28|%28|%2528)'
+            - '(?:i|%69|%2569)(?:n|%6e|%256e)(?:t|%74|%2574)(?:r|%72|%2572)(?:o|%6f|%256f)(?:s|%73|%2573)(?:p|%70|%2570)(?:e|%65|%2565)(?:c|%63|%2563)(?:t|%74|%2574)(?:i|%69|%2569)(?:o|%6f|%256f)(?:n|%6e|%256e)(?:q|%71|%2571)(?:u|%75|%2575)(?:e|%65|%2565)(?:r|%72|%2572)(?:y|%79|%2579)'
+    condition: selection and introspection
+falsepositives:
+    - Developers or GraphQL tools reading the schema
+level: low

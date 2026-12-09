@@ -1,0 +1,31 @@
+{
+  "match": [
+    {
+      "event": "entitlement_changed",
+      "field": "plan",
+      "source": "client",
+      "time": "2026-12-02T10:00:00Z",
+      "to": "pro",
+      "user": "user-41"
+    }
+  ],
+  "no_match": [
+    {
+      "event": "entitlement_changed",
+      "field": "plan",
+      "source": "stripe_webhook",
+      "time": "2026-12-02T10:01:00Z",
+      "to": "pro",
+      "user": "user-42"
+    },
+    {
+      "event": "profile_updated",
+      "field": "display_name",
+      "source": "client",
+      "time": "2026-12-02T10:02:00Z",
+      "user": "user-43"
+    }
+  ],
+  "placeholders": {},
+  "source": "app"
+}

@@ -1,0 +1,47 @@
+title: Refused attempt to read the database server's files
+id: 24e91ad4-f4cf-5db7-b2f2-59cf96042c53
+status: experimental
+description: Detects statements refused for lack of privilege (SQLSTATE 42501) that tried to read or list the database server's files or run a program there, with pg_read_file, pg_read_binary_file, any pg_ls_ function (pg_ls_dir, pg_ls_logdir, pg_ls_waldir and the rest), pg_stat_file, lo_import, lo_export or COPY to or from a file or program. Apps never do this; someone with SQL access, or a way to inject SQL, is exploring the server.
+references:
+    - https://supabase.com/docs/guides/database/postgres/postgres-log-config
+    - https://www.postgresql.org/docs/current/functions-admin.html
+    - https://attack.mitre.org/techniques/T1083/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.discovery
+    - attack.t1083
+    - attack.collection
+    - attack.t1005
+logsource:
+    product: supabase
+    service: postgres
+detection:
+    selection:
+        sql_state_code: 42501
+    attempt_message:
+        event_message|contains:
+            - pg_read_file
+            - pg_read_binary_file
+            - pg_ls_
+            - pg_stat_file
+            - lo_import
+            - lo_export
+            - pg_read_server_files
+            - pg_write_server_files
+            - pg_execute_server_program
+            - COPY from a file
+            - COPY to a file
+            - COPY to or from
+    attempt_statement:
+        statement|contains:
+            - pg_read_file
+            - pg_read_binary_file
+            - pg_ls_
+            - pg_stat_file
+            - lo_import
+            - lo_export
+    condition: selection and 1 of attempt_*
+falsepositives:
+    - A developer trying these functions in the SQL editor out of curiosity
+level: high

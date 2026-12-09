@@ -1,0 +1,38 @@
+title: Table rights given to the API roles
+id: c66d3b16-eae7-58c3-9163-c14164536246
+status: experimental
+description: Detects GRANT to anon, authenticated or PUBLIC on the public schema or on objects named without a schema. On many Supabase projects these roles already hold such rights through default privileges, and policies decide what each caller sees, so this records who opened what and when. Grants that name another schema are HUNT-030. Only the statement line counts (line_kind statement), so a refused attempt, logged again as an error, counts once. Statements by Supabase's own service roles (their migrations) are left out.
+references:
+    - https://supabase.com/docs/guides/database/postgres/postgres-log-config
+    - https://www.postgresql.org/docs/current/sql-grant.html
+    - https://attack.mitre.org/techniques/T1098/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.persistence
+    - attack.t1098
+logsource:
+    product: supabase
+    service: postgres
+detection:
+    statement_line:
+        line_kind: statement
+    selection:
+        statement|re|i: '\bgrant\b[^;]{0,1000}?\bto(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+(?:(?:"(?:[^"]|"")*"|[\w$]+)(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)*,(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)*)*"?(?:anon|authenticated|public)\b"?'
+    other_schema:
+        statement|re|i:
+            - '\bon(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+(?:(?:table|sequence|function|procedure|routine|foreign(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+table)(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+)?(?:(?:"(?:[^"]|"")*"|[\w$]+)(?:(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)*\.(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)*(?:"(?:[^"]|"")*"|[\w$]+))?(?:(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)*\([^)]{0,500}\))?(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)*,(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)*)*"?(?:[a-oq-z_$][\w$]*|p(?:[a-tv-z0-9_$][\w$]*|u(?:[ac-z0-9_$][\w$]*|b(?:[a-km-z0-9_$][\w$]*|l(?:[a-hj-z0-9_$][\w$]*|i(?:[abd-z0-9_$][\w$]*|c[\w$]+)?)?)?)?)?)"?(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)*\.'
+            - '\b(?:on|in)(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+schema(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+(?:(?:"(?:[^"]|"")*"|[\w$]+)(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)*,(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)*)*"?(?:[a-oq-z_$][\w$]*|p(?:[a-tv-z0-9_$][\w$]*|u(?:[ac-z0-9_$][\w$]*|b(?:[a-km-z0-9_$][\w$]*|l(?:[a-hj-z0-9_$][\w$]*|i(?:[abd-z0-9_$][\w$]*|c[\w$]+)?)?)?)?)?)\b'
+            - '\balter(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+default(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+privileges(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+(?:for(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+(?:role|user)(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+(?:(?:"(?:[^"]|"")*"|[\w$]+)(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)*,(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)*)*(?:"(?:[^"]|"")*"|[\w$]+)(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+)?grant\b'
+    platform:
+        user_name:
+            - supabase_admin
+            - supabase_auth_admin
+            - supabase_storage_admin
+            - supabase_realtime_admin
+            - supabase_functions_admin
+            - supabase_replication_admin
+    condition: statement_line and selection and not other_schema and not platform
+falsepositives:
+    - Migrations written by supabase db diff, which grant every right on each new table to anon and authenticated
+level: low

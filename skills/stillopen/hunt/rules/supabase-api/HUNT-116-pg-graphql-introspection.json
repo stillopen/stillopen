@@ -1,0 +1,19 @@
+{
+  "plain": {
+    "headline": "Someone downloaded the map of your database's GraphQL API",
+    "meaning": "A request asked Supabase's GraphQL API to describe every type it exposes. People map an API this way before probing it.",
+    "next": "Check what the anonymous key can see through GraphQL, and turn pg_graphql off if the app does not use it."
+  },
+  "tests": {
+    "source": "supabase-api",
+    "placeholders": {},
+    "match": [
+      {"data": {"id": "e005028", "log_attributes": {"request.headers.cf_connecting_ip": "203.0.113.50", "request.headers.user_agent": "python-requests/2.32.3", "request.host": "abcdefghijklmnopqrst.supabase.co", "request.method": "GET", "request.path": "/graphql/v1", "request.sb.jwt.apikey.payload.role": "anon", "request.search": "?query=%7B__schema%7Btypes%7Bname%7D%7D%7D", "response.status_code": 200}, "timestamp": 1796464800000000}, "type": "log-entry"},
+      {"data": {"id": "e005029", "log_attributes": {"request.headers.cf_connecting_ip": "203.0.113.50", "request.headers.user_agent": "python-requests/2.32.3", "request.host": "abcdefghijklmnopqrst.supabase.co", "request.method": "GET", "request.path": "/graphql/v1", "request.sb.jwt.apikey.payload.role": "anon", "request.search": "?query=%7B%5F%5Ftype(name:%22profiles%22)%7Bfields%7Bname%7D%7D%7D", "response.status_code": 200}, "timestamp": 1796464805000000}, "type": "log-entry"}
+    ],
+    "no_match": [
+      {"data": {"id": "e005030", "log_attributes": {"request.headers.cf_connecting_ip": "198.51.100.7", "request.headers.user_agent": "supabase-js-node/2.47", "request.host": "abcdefghijklmnopqrst.supabase.co", "request.method": "GET", "request.path": "/graphql/v1", "request.sb.jwt.apikey.payload.role": "anon", "request.search": "?query=%7BprofilesCollection%7Bedges%7Bnode%7Bid%7D%7D%7D%7D", "response.status_code": 200}, "timestamp": 1796464800000000}, "type": "log-entry"},
+      {"data": {"id": "e005031", "log_attributes": {"request.headers.cf_connecting_ip": "203.0.113.50", "request.headers.user_agent": "supabase-js-node/2.47", "request.host": "abcdefghijklmnopqrst.supabase.co", "request.method": "GET", "request.path": "/graphql/v1", "request.sb.jwt.apikey.payload.role": "anon", "request.search": "?query=%7B__schema%7Btypes%7Bname%7D%7D%7D", "response.status_code": 400}, "timestamp": 1796464805000000}, "type": "log-entry"}
+    ]
+  }
+}

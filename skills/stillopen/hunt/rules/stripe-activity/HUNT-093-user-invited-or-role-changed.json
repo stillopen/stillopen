@@ -1,0 +1,19 @@
+{
+  "plain": {
+    "headline": "Someone was invited to your Stripe account or given new rights",
+    "meaning": "A person was invited to the Stripe account, or someone's roles changed. An attacker adds themselves this way to keep access.",
+    "next": "Check the team list in Stripe. Remove people nobody expects, and reset roles that were raised without a reason."
+  },
+  "tests": {
+    "source": "stripe-activity",
+    "placeholders": {},
+    "match": [
+      {"actor": {"type": "user", "user": {"email": "ops@acme.example"}}, "context": "acct_1Example", "created": "2026-12-05T10:00:00.000Z", "details": {"type": "user"}, "id": "accact_00301", "livemode": true, "object": "v2.iam.activity_log", "request": null, "type": "user_invite_created"},
+      {"actor": {"type": "user", "user": {"email": "ops@acme.example"}}, "context": "acct_1Example", "created": "2026-12-05T10:01:00.000Z", "details": {"type": "user"}, "id": "accact_00302", "livemode": true, "object": "v2.iam.activity_log", "request": null, "type": "user_roles_updated"}
+    ],
+    "no_match": [
+      {"actor": {"type": "user", "user": {"email": "ops@acme.example"}}, "context": "acct_1Example", "created": "2026-12-05T10:00:00.000Z", "details": {"type": "user"}, "id": "accact_00303", "livemode": true, "object": "v2.iam.activity_log", "request": null, "type": "user_invite_revoked"},
+      {"actor": {"type": "user", "user": {"email": "ops@acme.example"}}, "context": "acct_1Example", "created": "2026-12-05T10:01:00.000Z", "details": {"type": "api"}, "id": "accact_00304", "livemode": true, "object": "v2.iam.activity_log", "request": null, "type": "api_key_viewed"}
+    ]
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "plain": {
+    "headline": "Stripe was told to send payment events somewhere new",
+    "meaning": "A destination for Stripe's event messages was added or changed. Those messages hold customer and payment details.",
+    "next": "Check the address in the Stripe dashboard's list of destinations. Delete any you do not recognise, and roll the signing secret of your own."
+  },
+  "tests": {
+    "source": "stripe-activity",
+    "placeholders": {},
+    "match": [
+      {"actor": {"type": "user", "user": {"email": "ops@acme.example"}}, "context": "acct_1Example", "created": "2026-12-05T10:00:00.000Z", "details": {"type": "event_destination"}, "id": "accact_00309", "livemode": true, "object": "v2.iam.activity_log", "related_object": {"id": "ed_example_1", "type": "event_destination"}, "request": null, "type": "event_destination_added"},
+      {"actor": {"type": "user", "user": {"email": "ops@acme.example"}}, "context": "acct_1Example", "created": "2026-12-05T10:01:00.000Z", "details": {"type": "event_destination"}, "id": "accact_00310", "livemode": true, "object": "v2.iam.activity_log", "related_object": {"id": "ed_example_1", "type": "event_destination"}, "request": null, "type": "event_destination_updated"}
+    ],
+    "no_match": [
+      {"actor": {"type": "user", "user": {"email": "ops@acme.example"}}, "context": "acct_1Example", "created": "2026-12-05T10:00:00.000Z", "details": {"type": "event_destination"}, "id": "accact_00311", "livemode": true, "object": "v2.iam.activity_log", "related_object": {"id": "ed_example_1", "type": "event_destination"}, "request": null, "type": "event_destination_deleted"},
+      {"actor": {"type": "user", "user": {"email": "ops@acme.example"}}, "context": "acct_1Example", "created": "2026-12-05T10:02:00.000Z", "details": {"type": "event_destination"}, "id": "accact_09500", "livemode": false, "object": "v2.iam.activity_log", "related_object": {"id": "ed_example_9", "type": "event_destination"}, "request": null, "type": "event_destination_added"}
+    ]
+  }
+}

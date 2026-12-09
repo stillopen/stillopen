@@ -1,0 +1,19 @@
+{
+  "plain": {
+    "headline": "A database hook that runs on every schema change was added",
+    "meaning": "Someone created an event trigger, a function the database runs on every matching schema change. It can be used to keep a way in, or to undo a fix as soon as it is made.",
+    "next": "Read the function the trigger runs. If you did not add it, drop the trigger and the function and change the database password."
+  },
+  "tests": {
+    "source": "supabase-postgres",
+    "placeholders": {},
+    "match": [
+      {"type": "log-entry", "data": {"id": "81f6c051-38c1-5627-9443-da83a7aa138a", "timestamp": 1796551200000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "statement: CREATE EVENT TRIGGER keep_open ON ddl_command_end EXECUTE FUNCTION public.reopen_tables();", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.24", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}}
+    ],
+    "no_match": [
+      {"type": "log-entry", "data": {"id": "dc2c909c-f0cf-54d3-91ed-dbab2763c05d", "timestamp": 1796551200000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "statement: CREATE TRIGGER on_order AFTER INSERT ON public.orders FOR EACH ROW EXECUTE FUNCTION public.notify();", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.24", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}},
+      {"type": "log-entry", "data": {"id": "333570c6-b2b0-5338-93bc-0dd066554768", "timestamp": 1796551260000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "statement: CREATE EVENT TRIGGER issue_pg_graphql_access ON ddl_command_end EXECUTE FUNCTION extensions.grant_pg_graphql_access();", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "supabase_admin", "parsed.database_name": "postgres", "parsed.connection_from": "192.0.2.5", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}},
+      {"type": "log-entry", "data": {"id": "efc1dff6-4500-590c-b832-47dd4310f1a3", "timestamp": 1796551320000000, "source": "postgres_logs", "severity_text": "ERROR", "event_message": "permission denied to create event trigger \"keep_open\"", "log_attributes": {"parsed.error_severity": "ERROR", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.24", "parsed.sql_state_code": "42501", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend", "parsed.query": "CREATE EVENT TRIGGER keep_open ON ddl_command_end EXECUTE FUNCTION public.reopen_tables()"}}}
+    ]
+  }
+}

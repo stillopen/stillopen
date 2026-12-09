@@ -1,0 +1,21 @@
+{
+  "plain": {
+    "headline": "A new bank account was set to receive Stripe payouts",
+    "meaning": "A bank account or card was added to receive payouts, or became the default one. Thieves who get into a Stripe account do this to collect its money.",
+    "next": "Check the account's last four digits against your own bank. If it is not yours, remove it, change the Stripe passwords and contact Stripe before the next payout."
+  },
+  "tests": {
+    "source": "stripe-events",
+    "placeholders": {},
+    "match": [
+      {"api_version": "2026-11-18", "created": 1796464800, "data": {"object": {"account": "acct_1Example", "bank_name": "STRIPE TEST BANK", "country": "US", "currency": "usd", "default_for_currency": true, "id": "ba_1New", "last4": "6789", "object": "bank_account", "status": "new"}}, "id": "evt_00059", "livemode": true, "object": "event", "pending_webhooks": 1, "request": {"id": "req_00060", "idempotency_key": null}, "type": "account.external_account.created"},
+      {"api_version": "2026-11-18", "created": 1796464860, "data": {"object": {"account": "acct_1Example", "bank_name": "STRIPE TEST BANK", "country": "US", "currency": "usd", "default_for_currency": true, "id": "ba_1Other", "last4": "1111", "object": "bank_account", "status": "new"}, "previous_attributes": {"default_for_currency": false}}, "id": "evt_00061", "livemode": true, "object": "event", "pending_webhooks": 1, "request": {"id": "req_00062", "idempotency_key": null}, "type": "account.external_account.updated"}
+    ],
+    "no_match": [
+      {"api_version": "2026-11-18", "created": 1796464800, "data": {"object": {"account": "acct_1Example", "bank_name": "STRIPE TEST BANK", "country": "US", "currency": "usd", "default_for_currency": true, "id": "ba_1Old", "last4": "4321", "object": "bank_account", "status": "verified"}, "previous_attributes": {"status": "new"}}, "id": "evt_00063", "livemode": true, "object": "event", "pending_webhooks": 1, "request": {"id": "req_00064", "idempotency_key": null}, "type": "account.external_account.updated"},
+      {"api_version": "2026-11-18", "created": 1796464860, "data": {"object": {"account": "acct_1Example", "bank_name": "STRIPE TEST BANK", "country": "US", "currency": "usd", "default_for_currency": false, "id": "ba_1Old", "last4": "4321", "object": "bank_account", "status": "new"}}, "id": "evt_00065", "livemode": true, "object": "event", "pending_webhooks": 1, "request": {"id": "req_00066", "idempotency_key": null}, "type": "account.external_account.deleted"},
+      {"api_version": "2026-11-18", "created": 1796464920, "data": {"object": {"amount": 250000, "currency": "usd", "destination": "ba_1Old", "id": "po_1", "method": "standard", "object": "payout", "status": "pending", "type": "bank_account"}}, "id": "evt_00067", "livemode": true, "object": "event", "pending_webhooks": 1, "request": {"id": "req_00068", "idempotency_key": null}, "type": "payout.created"},
+      {"api_version": "2026-11-18", "created": 1798192800, "data": {"object": {"account": "acct_1Example", "bank_name": "STRIPE TEST BANK", "country": "US", "currency": "usd", "default_for_currency": true, "id": "ba_9Sandbox", "last4": "6789", "object": "bank_account", "status": "new"}}, "id": "evt_09400", "livemode": false, "object": "event", "pending_webhooks": 1, "request": {"id": "req_09401", "idempotency_key": null}, "type": "account.external_account.created"}
+    ]
+  }
+}

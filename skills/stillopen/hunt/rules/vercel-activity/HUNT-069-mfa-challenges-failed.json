@@ -1,0 +1,24 @@
+{
+  "plain": {
+    "headline": "Someone with a Vercel password kept failing the second sign-in step",
+    "meaning": "Three or more second-step checks failed for one Vercel account within an hour. That step comes after the password, so someone may know the password.",
+    "next": "Ask the user whether it was them. If not, change their password and check the account's recent activity in the Vercel team."
+  },
+  "tests": {
+    "source": "vercel-activity",
+    "placeholders": {},
+    "match": [
+      {"createdAt": 1796464800000, "id": "uev_00042", "principal": {"email": "owner.example@acme.example", "type": "user", "username": "owner_example"}, "principalId": "usr_own001", "text": "a two-factor challenge failed", "tokenId": "tkn_own001", "type": "user-mfa-challenge-failed", "userId": "usr_own001", "viaIds": []},
+      {"createdAt": 1796465400000, "id": "uev_00043", "principal": {"email": "owner.example@acme.example", "type": "user", "username": "owner_example"}, "principalId": "usr_own001", "text": "a two-factor challenge failed", "tokenId": "tkn_own001", "type": "user-mfa-challenge-failed", "userId": "usr_own001", "viaIds": []},
+      {"createdAt": 1796466000000, "id": "uev_00044", "principal": {"email": "owner.example@acme.example", "type": "user", "username": "owner_example"}, "principalId": "usr_own001", "text": "a two-factor challenge failed", "tokenId": "tkn_own001", "type": "user-mfa-challenge-failed", "userId": "usr_own001", "viaIds": []}
+    ],
+    "no_match": [
+      {"createdAt": 1796464800000, "id": "uev_00045", "principal": {"email": "owner.example@acme.example", "type": "user", "username": "owner_example"}, "principalId": "usr_own001", "text": "a two-factor challenge failed", "tokenId": "tkn_own001", "type": "user-mfa-challenge-failed", "userId": "usr_own001", "viaIds": []},
+      {"createdAt": 1796467200000, "id": "uev_00046", "principal": {"email": "owner.example@acme.example", "type": "user", "username": "owner_example"}, "principalId": "usr_own001", "text": "a two-factor challenge failed", "tokenId": "tkn_own001", "type": "user-mfa-challenge-failed", "userId": "usr_own001", "viaIds": []},
+      {"createdAt": 1796469600000, "id": "uev_00047", "principal": {"email": "owner.example@acme.example", "type": "user", "username": "owner_example"}, "principalId": "usr_own001", "text": "a two-factor challenge failed", "tokenId": "tkn_own001", "type": "user-mfa-challenge-failed", "userId": "usr_own001", "viaIds": []},
+      {"createdAt": 1796551200000, "id": "uev_00048", "principal": {"email": "owner.example@acme.example", "type": "user", "username": "owner_example"}, "principalId": "usr_own001", "text": "a two-factor challenge failed", "tokenId": "tkn_own001", "type": "user-mfa-challenge-failed", "userId": "usr_own001", "viaIds": []},
+      {"createdAt": 1796551260000, "id": "uev_00049", "principal": {"email": "owner.example@acme.example", "type": "user", "username": "owner_example"}, "principalId": "usr_own001", "text": "a two-factor challenge failed", "tokenId": "tkn_own001", "type": "user-mfa-challenge-failed", "userId": "usr_own001", "viaIds": []},
+      {"createdAt": 1796551320000, "id": "uev_00050", "principal": {"email": "ci.example@acme.example", "type": "user", "username": "ci_example"}, "principalId": "usr_ci0001", "text": "a two-factor challenge failed", "tokenId": "tkn_ci0001", "type": "user-mfa-challenge-failed", "userId": "usr_ci0001", "viaIds": []}
+    ]
+  }
+}

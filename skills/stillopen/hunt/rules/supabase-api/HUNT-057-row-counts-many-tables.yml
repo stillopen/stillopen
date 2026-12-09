@@ -1,0 +1,43 @@
+title: One address counts the rows of many tables
+id: 3d428b79-dfc2-5039-9ace-7bae5912ba01
+status: experimental
+description: Detects HEAD requests (row counts, as supabase-js sends for a count with head set) on 10 or more different tables by one address within 5 minutes. They show which tables answer and how many rows each holds without downloading any, so HUNT-008, which counts reads, does not see them.
+references:
+    - https://supabase.com/docs/reference/javascript/select
+    - https://attack.mitre.org/techniques/T1580/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.discovery
+    - attack.t1580
+correlation:
+    type: value_count
+    rules:
+        - stillopen_api_row_count
+    group-by:
+        - client_ip
+    timespan: 5m
+    condition:
+        gte: 10
+        field: table
+falsepositives:
+    - An admin dashboard that shows counts for many tables at once
+level: medium
+---
+title: Row count through the REST API
+id: 9d59e389-4354-5e1f-9fa8-ba7ab90c951d
+name: stillopen_api_row_count
+status: experimental
+description: A HEAD request for a table through the REST API, which answers with a count and no rows.
+author: stillopen
+date: 2026-12-07
+logsource:
+    product: supabase
+    service: api_gateway
+detection:
+    selection:
+        api: rest
+        method: HEAD
+        table|exists: true
+    condition: selection
+level: informational

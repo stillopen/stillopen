@@ -1,0 +1,29 @@
+{
+  "match": [
+    {
+      "client": "certbot",
+      "domain": "app.acme-insights.example",
+      "event": "certificate_renewal",
+      "outcome": "failure",
+      "time": "2026-12-02T03:00:00Z"
+    }
+  ],
+  "no_match": [
+    {
+      "client": "certbot",
+      "domain": "app.acme-insights.example",
+      "event": "certificate_renewal",
+      "outcome": "success",
+      "time": "2026-12-03T03:00:00Z"
+    },
+    {
+      "client": "certbot",
+      "domain": "app.acme-insights.example",
+      "event": "certificate_issued",
+      "outcome": "failure",
+      "time": "2026-12-03T03:01:00Z"
+    }
+  ],
+  "placeholders": {},
+  "source": "app"
+}

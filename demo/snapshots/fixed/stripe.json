@@ -1,0 +1,31 @@
+{
+  "provider": "stripe",
+  "source": "fixture",
+  "collected_at": "2026-12-04T00:00:00Z",
+  "operations": [
+    "webhook endpoints, recorded for the demo"
+  ],
+  "items": {
+    "webhook_endpoints": [
+      {
+        "url": "https://app.acme-insights.example/api/stripe/webhook",
+        "enabled_events": [
+          "checkout.session.completed",
+          "customer.subscription.updated",
+          "invoice.paid"
+        ],
+        "livemode": true,
+        "status": "enabled"
+      },
+      {
+        "url": "https://billing.acme-insights.example/webhooks/stripe",
+        "enabled_events": [
+          "checkout.session.completed",
+          "customer.subscription.deleted"
+        ],
+        "livemode": true,
+        "status": "enabled"
+      }
+    ]
+  }
+}

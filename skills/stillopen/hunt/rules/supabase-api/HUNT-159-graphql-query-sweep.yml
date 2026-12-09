@@ -1,0 +1,46 @@
+title: One address sends many different GraphQL queries in the address
+id: 4db3cf4c-dbf6-5f02-83b8-d21286086799
+status: experimental
+description: Detects 20 or more different GraphQL queries sent in the query string of /graphql/v1 by one address within 10 minutes, someone trying collection after collection to see what answers. Introspection queries (__schema, __type) are left out for the rule that covers them. Queries sent in a POST body are not logged, so a sweep made that way is not seen.
+references:
+    - https://supabase.com/docs/guides/graphql
+    - https://attack.mitre.org/techniques/T1595/003/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.reconnaissance
+    - attack.t1595.003
+correlation:
+    type: value_count
+    rules:
+        - stillopen_api_graphql_query
+    group-by:
+        - client_ip
+    timespan: 10m
+    condition:
+        gte: 20
+        field: query
+falsepositives:
+    - A tool of your own that sends GraphQL queries in the address, such as a test suite
+level: medium
+---
+title: GraphQL query in the address
+id: 717e329d-c4ae-5658-aeae-f903112b550b
+name: stillopen_api_graphql_query
+status: experimental
+description: A /graphql/v1 request with its query in the query string, other than an introspection query.
+author: stillopen
+date: 2026-12-07
+logsource:
+    product: supabase
+    service: api_gateway
+detection:
+    selection:
+        api: graphql
+        query|exists: true
+    introspection:
+        query|contains:
+            - __schema
+            - __type
+    condition: selection and not introspection
+level: informational

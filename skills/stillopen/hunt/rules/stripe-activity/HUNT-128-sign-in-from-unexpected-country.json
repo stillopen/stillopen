@@ -1,0 +1,21 @@
+{
+  "plain": {
+    "headline": "Someone signed in to Stripe from an unexpected country",
+    "meaning": "A sign-in to your Stripe dashboard came from a country that is not on your list of places your team works from.",
+    "next": "Ask the teammate named whether it was them. If not, sign them out, reset their password and two-step login. If it was, add the country to stripe_expected_countries."
+  },
+  "tests": {
+    "source": "stripe-activity",
+    "placeholders": {"stripe_expected_countries": ["XA", "XB"]},
+    "match": [
+      {"actor": {"type": "user", "user": {"email": "ops@acme.example"}}, "context": "acct_1Example", "created": "2026-12-05T10:00:00.000Z", "details": {"type": "user_access", "user_access": {"dashboard_client": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36", "expires_at": "2026-12-05T22:00:00.000Z", "network": {"city": "Example City", "country": "XC", "ip_address": "203.0.113.45", "region": "Example Region"}, "risk": {"signals": []}, "roles": ["admin"], "surface": "dashboard"}}, "id": "accact_128000", "livemode": true, "object": "v2.iam.activity_log", "request": null, "type": "user_access_started"},
+      {"actor": {"type": "user", "user": {"email": "ops@acme.example"}}, "context": "acct_1Example", "created": "2026-12-05T10:01:00.000Z", "details": {"type": "user_access", "user_access": {"dashboard_client": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36", "expires_at": "2026-12-05T22:01:00.000Z", "network": {"city": "Example City", "country": "ZZ", "ip_address": "198.51.100.45", "region": "Example Region"}, "risk": {"signals": []}, "roles": ["admin"], "surface": "dashboard"}}, "id": "accact_128001", "livemode": true, "object": "v2.iam.activity_log", "request": null, "type": "user_access_started"}
+    ],
+    "no_match": [
+      {"actor": {"type": "user", "user": {"email": "ops@acme.example"}}, "context": "acct_1Example", "created": "2026-12-05T10:00:00.000Z", "details": {"type": "user_access", "user_access": {"dashboard_client": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36", "expires_at": "2026-12-05T22:00:00.000Z", "network": {"city": "Example City", "country": "XA", "ip_address": "203.0.113.45", "region": "Example Region"}, "risk": {"signals": []}, "roles": ["admin"], "surface": "dashboard"}}, "id": "accact_128n000", "livemode": true, "object": "v2.iam.activity_log", "request": null, "type": "user_access_started"},
+      {"actor": {"type": "user", "user": {"email": "ops@acme.example"}}, "context": "acct_1Example", "created": "2026-12-05T10:01:00.000Z", "details": {"type": "user_access", "user_access": {"dashboard_client": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36", "expires_at": "2026-12-05T22:01:00.000Z", "network": {"city": "Example City", "country": "xb", "ip_address": "203.0.113.45", "region": "Example Region"}, "risk": {"signals": []}, "roles": ["admin"], "surface": "dashboard"}}, "id": "accact_128n001", "livemode": true, "object": "v2.iam.activity_log", "request": null, "type": "user_access_started"},
+      {"actor": {"type": "user", "user": {"email": "ops@acme.example"}}, "context": "acct_1Example", "created": "2026-12-05T10:02:00.000Z", "details": {"type": "user_access", "user_access": {"dashboard_client": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36", "expires_at": "2026-12-05T22:02:00.000Z", "risk": {"signals": []}, "roles": ["admin"], "surface": "dashboard"}}, "id": "accact_128n002", "livemode": true, "object": "v2.iam.activity_log", "request": null, "type": "user_access_started"},
+      {"actor": {"type": "user", "user": {"email": "ops@acme.example"}}, "context": "acct_1Example", "created": "2026-12-05T10:03:00.000Z", "details": {"api_key": {"created": "2026-12-05T10:03:00.000Z", "expires_at": null, "id": "key_1Example", "ip_allowlist": null, "managed_by": null, "name": "ci deploy", "new_key": null, "note": "", "type": "secret_key"}, "type": "api_key"}, "id": "accact_128n003", "livemode": true, "object": "v2.iam.activity_log", "request": null, "type": "api_key_created"}
+    ]
+  }
+}

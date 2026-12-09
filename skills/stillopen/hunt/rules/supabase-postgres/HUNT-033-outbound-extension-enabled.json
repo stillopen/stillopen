@@ -1,0 +1,22 @@
+{
+  "plain": {
+    "headline": "The database was allowed to contact other servers",
+    "meaning": "One of dblink, pg_net, http, postgres_fdw or wrappers was turned on. Each lets SQL connect or send requests to other servers, which is a way for data to leave the database without passing through your app.",
+    "next": "Check who turned it on and why. If nothing you run needs it, drop the extension, and look for calls to it in the database logs."
+  },
+  "tests": {
+    "source": "supabase-postgres",
+    "placeholders": {},
+    "match": [
+      {"type": "log-entry", "data": {"id": "f93982bb-b21c-56ea-ba82-f2de8ab01315", "timestamp": 1796551200000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "statement: CREATE EXTENSION IF NOT EXISTS http WITH SCHEMA extensions;", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.24", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}},
+      {"type": "log-entry", "data": {"id": "2d1a2681-ad46-5866-9119-908301edbee1", "timestamp": 1796551320000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "statement: create extension \"dblink\";", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "198.51.100.31", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}},
+      {"type": "log-entry", "data": {"id": "8bf8dccd-d50f-5012-b7a4-47e8575c6b76", "timestamp": 1796551380000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "statement: CREATE EXTENSION IF NOT EXISTS wrappers WITH SCHEMA extensions;", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.24", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}}
+    ],
+    "no_match": [
+      {"type": "log-entry", "data": {"id": "9a5d839b-f661-5eeb-a79f-a483c2779b32", "timestamp": 1796551200000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "statement: CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA extensions;", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.24", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}},
+      {"type": "log-entry", "data": {"id": "a739f7e0-c1b7-5001-8b23-bad8f521d24f", "timestamp": 1796551260000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "statement: DROP EXTENSION IF EXISTS pg_net;", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.24", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}},
+      {"type": "log-entry", "data": {"id": "df8a1877-7acb-5256-ba9b-c82bd021bdea", "timestamp": 1796551320000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "statement: CREATE EXTENSION IF NOT EXISTS pg_net WITH SCHEMA extensions;", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "supabase_admin", "parsed.database_name": "postgres", "parsed.connection_from": "192.0.2.5", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}},
+      {"type": "log-entry", "data": {"id": "8fc77c3c-7246-50d2-89ce-b03c9779941c", "timestamp": 1796551380000000, "source": "postgres_logs", "severity_text": "ERROR", "event_message": "permission denied to create extension \"dblink\"", "log_attributes": {"parsed.error_severity": "ERROR", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.24", "parsed.sql_state_code": "42501", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend", "parsed.query": "CREATE EXTENSION dblink"}}}
+    ]
+  }
+}

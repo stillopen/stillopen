@@ -1,0 +1,28 @@
+title: Stripe two-step authentication removed, reset or not required
+id: 2ccd6731-a91b-5142-88a8-2efb52eb04a3
+status: experimental
+description: Detects a user's two-step authentication method removed or reset, or the account-wide requirement for two-step authentication turned off. Each lets a stolen password reach the account on its own.
+references:
+    - https://docs.stripe.com/activity-logs
+    - https://docs.stripe.com/api/v2/iam/activity-logs/object
+    - https://attack.mitre.org/techniques/T1556/006/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.persistence
+    - attack.defense-evasion
+    - attack.credential-access
+    - attack.t1556.006
+logsource:
+    product: stripe
+    service: activity
+detection:
+    selection:
+        type:
+            - user_two_step_authentication_method_removed
+            - user_two_step_authentication_method_reset
+            - two_step_authentication_mandate_disabled
+    condition: selection
+falsepositives:
+    - A user replacing a lost phone
+level: high

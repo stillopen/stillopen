@@ -1,0 +1,40 @@
+title: Push, release or workflow run by someone outside the list
+id: 409ba73c-4e2c-592a-a683-ce4cd9d3db74
+status: experimental
+description: 'Detects a push or a release by a GitHub user not in github_expected_actors, and a workflow run started by such a user through an event that needs write access (push, workflow_dispatch, schedule, release, repository_dispatch, deployment). Runs on issues, comments and pull requests are left out: on a public repository anyone starts those. A stolen account or token pushing code, publishing a release or starting a deploy shows up here. Add the bots the repository uses (dependabot[bot], renovate[bot], github-actions[bot]) to the list.'
+references:
+    - https://docs.github.com/en/rest/activity/events
+    - https://docs.github.com/en/rest/actions/workflow-runs
+    - https://attack.mitre.org/techniques/T1195/002/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.initial-access
+    - attack.t1195.002
+    - attack.t1078
+logsource:
+    product: github
+    service: events
+detection:
+    push_or_release:
+        record: event
+        type:
+            - PushEvent
+            - ReleaseEvent
+    expected_pusher:
+        actor|expand: '%github_expected_actors%'
+    run:
+        record: workflow_run
+        run_event:
+            - push
+            - workflow_dispatch
+            - schedule
+            - release
+            - repository_dispatch
+            - deployment
+    expected_starter:
+        triggering_actor|expand: '%github_expected_actors%'
+    condition: (push_or_release and not expected_pusher) or (run and not expected_starter)
+falsepositives:
+    - A new teammate or bot that is not in the list yet
+level: high

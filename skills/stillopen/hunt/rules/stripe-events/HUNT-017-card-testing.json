@@ -1,0 +1,50 @@
+{
+  "plain": {
+    "headline": "Someone may be testing stolen cards on your checkout",
+    "meaning": "20 or more card payments failed within 10 minutes. Card testers use small payments to find which stolen cards still work.",
+    "next": "Turn on Stripe Radar rules or a CAPTCHA on checkout, refund any small successful charges from the same burst, and watch for disputes."
+  },
+  "tests": {
+    "source": "stripe-events",
+    "placeholders": {},
+    "match": [
+      {"created": 1796205600, "data": {"object": {"amount": 100, "currency": "usd", "failure_code": "card_declined", "id": "ch_f0"}}, "id": "evt_charge_failed_0", "livemode": true, "object": "event", "type": "charge.failed"},
+      {"created": 1796205620, "data": {"object": {"amount": 100, "currency": "usd", "failure_code": "card_declined", "id": "ch_f1"}}, "id": "evt_charge_failed_1", "livemode": true, "object": "event", "type": "charge.failed"},
+      {"created": 1796205640, "data": {"object": {"amount": 100, "currency": "usd", "failure_code": "card_declined", "id": "ch_f2"}}, "id": "evt_charge_failed_2", "livemode": true, "object": "event", "type": "charge.failed"},
+      {"created": 1796205660, "data": {"object": {"amount": 100, "currency": "usd", "failure_code": "card_declined", "id": "ch_f3"}}, "id": "evt_charge_failed_3", "livemode": true, "object": "event", "type": "charge.failed"},
+      {"created": 1796205680, "data": {"object": {"amount": 100, "currency": "usd", "failure_code": "card_declined", "id": "ch_f4"}}, "id": "evt_charge_failed_4", "livemode": true, "object": "event", "type": "charge.failed"},
+      {"created": 1796205700, "data": {"object": {"amount": 100, "currency": "usd", "failure_code": "card_declined", "id": "ch_f5"}}, "id": "evt_charge_failed_5", "livemode": true, "object": "event", "type": "charge.failed"},
+      {"created": 1796205720, "data": {"object": {"amount": 100, "currency": "usd", "failure_code": "card_declined", "id": "ch_f6"}}, "id": "evt_charge_failed_6", "livemode": true, "object": "event", "type": "charge.failed"},
+      {"created": 1796205740, "data": {"object": {"amount": 100, "currency": "usd", "failure_code": "card_declined", "id": "ch_f7"}}, "id": "evt_charge_failed_7", "livemode": true, "object": "event", "type": "charge.failed"},
+      {"created": 1796205760, "data": {"object": {"amount": 100, "currency": "usd", "failure_code": "card_declined", "id": "ch_f8"}}, "id": "evt_charge_failed_8", "livemode": true, "object": "event", "type": "charge.failed"},
+      {"created": 1796205780, "data": {"object": {"amount": 100, "currency": "usd", "failure_code": "card_declined", "id": "ch_f9"}}, "id": "evt_charge_failed_9", "livemode": true, "object": "event", "type": "charge.failed"},
+      {"created": 1796205800, "data": {"object": {"amount": 100, "currency": "usd", "failure_code": "card_declined", "id": "ch_f10"}}, "id": "evt_charge_failed_10", "livemode": true, "object": "event", "type": "charge.failed"},
+      {"created": 1796205820, "data": {"object": {"amount": 100, "currency": "usd", "failure_code": "card_declined", "id": "ch_f11"}}, "id": "evt_charge_failed_11", "livemode": true, "object": "event", "type": "charge.failed"},
+      {"created": 1796205840, "data": {"object": {"amount": 100, "currency": "usd", "failure_code": "card_declined", "id": "ch_f12"}}, "id": "evt_charge_failed_12", "livemode": true, "object": "event", "type": "charge.failed"},
+      {"created": 1796205860, "data": {"object": {"amount": 100, "currency": "usd", "failure_code": "card_declined", "id": "ch_f13"}}, "id": "evt_charge_failed_13", "livemode": true, "object": "event", "type": "charge.failed"},
+      {"created": 1796205880, "data": {"object": {"amount": 100, "currency": "usd", "failure_code": "card_declined", "id": "ch_f14"}}, "id": "evt_charge_failed_14", "livemode": true, "object": "event", "type": "charge.failed"},
+      {"created": 1796205900, "data": {"object": {"amount": 100, "currency": "usd", "failure_code": "card_declined", "id": "ch_f15"}}, "id": "evt_charge_failed_15", "livemode": true, "object": "event", "type": "charge.failed"},
+      {"created": 1796205920, "data": {"object": {"amount": 100, "currency": "usd", "failure_code": "card_declined", "id": "ch_f16"}}, "id": "evt_charge_failed_16", "livemode": true, "object": "event", "type": "charge.failed"},
+      {"created": 1796205940, "data": {"object": {"amount": 100, "currency": "usd", "failure_code": "card_declined", "id": "ch_f17"}}, "id": "evt_charge_failed_17", "livemode": true, "object": "event", "type": "charge.failed"},
+      {"created": 1796205960, "data": {"object": {"amount": 100, "currency": "usd", "failure_code": "card_declined", "id": "ch_f18"}}, "id": "evt_charge_failed_18", "livemode": true, "object": "event", "type": "charge.failed"},
+      {"created": 1796205980, "data": {"object": {"amount": 100, "currency": "usd", "failure_code": "card_declined", "id": "ch_f19"}}, "id": "evt_charge_failed_19", "livemode": true, "object": "event", "type": "charge.failed"}
+    ],
+    "no_match": [
+      {"created": 1796205600, "data": {"object": {"amount": 100, "currency": "usd", "id": "ch_f0"}}, "id": "evt_charge_failed_0", "livemode": true, "object": "event", "type": "charge.failed"},
+      {"created": 1796205660, "data": {"object": {"amount": 100, "currency": "usd", "id": "ch_f1"}}, "id": "evt_charge_failed_1", "livemode": true, "object": "event", "type": "charge.failed"},
+      {"created": 1796205720, "data": {"object": {"amount": 100, "currency": "usd", "id": "ch_f2"}}, "id": "evt_charge_failed_2", "livemode": true, "object": "event", "type": "charge.failed"},
+      {"created": 1796205780, "data": {"object": {"amount": 100, "currency": "usd", "id": "ch_f3"}}, "id": "evt_charge_failed_3", "livemode": true, "object": "event", "type": "charge.failed"},
+      {"created": 1796205840, "data": {"object": {"amount": 100, "currency": "usd", "id": "ch_f4"}}, "id": "evt_charge_failed_4", "livemode": true, "object": "event", "type": "charge.failed"},
+      {"created": 1796205900, "data": {"object": {"amount": 100, "currency": "usd", "id": "ch_f5"}}, "id": "evt_charge_failed_5", "livemode": true, "object": "event", "type": "charge.failed"},
+      {"created": 1796205960, "data": {"object": {"amount": 100, "currency": "usd", "id": "ch_f6"}}, "id": "evt_charge_failed_6", "livemode": true, "object": "event", "type": "charge.failed"},
+      {"created": 1796206020, "data": {"object": {"amount": 100, "currency": "usd", "id": "ch_f7"}}, "id": "evt_charge_failed_7", "livemode": true, "object": "event", "type": "charge.failed"},
+      {"created": 1796206080, "data": {"object": {"amount": 100, "currency": "usd", "id": "ch_f8"}}, "id": "evt_charge_failed_8", "livemode": true, "object": "event", "type": "charge.failed"},
+      {"created": 1796206140, "data": {"object": {"amount": 100, "currency": "usd", "id": "ch_f9"}}, "id": "evt_charge_failed_9", "livemode": true, "object": "event", "type": "charge.failed"},
+      {"created": 1796206200, "data": {"object": {"amount": 100, "currency": "usd", "id": "ch_f10"}}, "id": "evt_charge_failed_10", "livemode": true, "object": "event", "type": "charge.failed"},
+      {"created": 1796206260, "data": {"object": {"amount": 100, "currency": "usd", "id": "ch_f11"}}, "id": "evt_charge_failed_11", "livemode": true, "object": "event", "type": "charge.failed"},
+      {"created": 1796206320, "data": {"object": {"amount": 100, "currency": "usd", "id": "ch_f12"}}, "id": "evt_charge_failed_12", "livemode": true, "object": "event", "type": "charge.failed"},
+      {"created": 1796206380, "data": {"object": {"amount": 100, "currency": "usd", "id": "ch_f13"}}, "id": "evt_charge_failed_13", "livemode": true, "object": "event", "type": "charge.failed"},
+      {"created": 1796206440, "data": {"object": {"amount": 100, "currency": "usd", "id": "ch_f14"}}, "id": "evt_charge_failed_14", "livemode": true, "object": "event", "type": "charge.failed"}
+    ]
+  }
+}

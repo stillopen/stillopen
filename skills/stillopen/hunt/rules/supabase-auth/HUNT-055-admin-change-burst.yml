@@ -1,0 +1,40 @@
+title: Many accounts changed through the auth admin functions
+id: af6ecc94-9a1c-58a0-bb8c-cc01f4fcdf32
+status: experimental
+description: Detects 20 or more accounts changed through the Supabase Auth admin functions (PUT /admin/users/<id>) within 10 minutes. The logs do not say what changed (email, password, metadata or a ban). Changing emails or passwords in bulk is how accounts get taken over, and only the service-role key can do it.
+references:
+    - https://supabase.com/docs/reference/javascript/auth-admin-updateuserbyid
+    - https://attack.mitre.org/techniques/T1098/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.persistence
+    - attack.t1098
+correlation:
+    type: event_count
+    rules:
+        - stillopen_auth_admin_user_changed
+    timespan: 10m
+    condition:
+        gte: 20
+falsepositives:
+    - A migration or support script that updates many users' metadata
+level: medium
+---
+title: Account changed through the auth admin functions
+id: 6720c992-99ee-5176-beda-ebc2fd9473a2
+name: stillopen_auth_admin_user_changed
+status: experimental
+description: An account changed through the Supabase Auth admin functions.
+author: stillopen
+date: 2026-12-07
+logsource:
+    product: supabase
+    service: auth
+detection:
+    selection:
+        method: PUT
+        path|re: '^/admin/users/[^/]+/?$'
+        status|lt: 400
+    condition: selection
+level: informational

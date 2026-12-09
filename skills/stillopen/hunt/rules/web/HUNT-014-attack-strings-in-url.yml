@@ -1,0 +1,66 @@
+title: Attack strings in a web address
+id: d50211a6-d599-516c-9f37-636f0cbc1fd6
+status: experimental
+description: Detects web addresses holding strings used for path traversal, SQL injection or script injection. The decoded address (cs-uri-stem-decoded, cs-uri-query-decoded) is read too, so overlong UTF-8 forms, %uXXXX and encoding repeated up to three times are caught.
+references:
+    - https://owasp.org/www-community/attacks/Path_Traversal
+author: stillopen
+date: 2026-12-04
+tags:
+    - attack.initial-access
+    - attack.t1190
+logsource:
+    category: webserver
+detection:
+    selection_path:
+        cs-uri-stem|contains:
+            - '../'
+            - '..%2f'
+            - '%2e%2e'
+            - 'union select'
+            - 'union%20select'
+            - 'union+select'
+            - '<script'
+            - '%3cscript'
+            - '/etc/passwd'
+            - 'sleep('
+    selection_query:
+        cs-uri-query|contains:
+            - '../'
+            - '..%2f'
+            - '%2e%2e'
+            - 'union select'
+            - 'union%20select'
+            - 'union+select'
+            - '<script'
+            - '%3cscript'
+            - '/etc/passwd'
+            - 'sleep('
+    selection_decoded_path:
+        cs-uri-stem-decoded|contains:
+            - '../'
+            - '..%2f'
+            - '%2e%2e'
+            - 'union select'
+            - 'union%20select'
+            - 'union+select'
+            - '<script'
+            - '%3cscript'
+            - '/etc/passwd'
+            - 'sleep('
+    selection_decoded_query:
+        cs-uri-query-decoded|contains:
+            - '../'
+            - '..%2f'
+            - '%2e%2e'
+            - 'union select'
+            - 'union%20select'
+            - 'union+select'
+            - '<script'
+            - '%3cscript'
+            - '/etc/passwd'
+            - 'sleep('
+    condition: 1 of selection_*
+falsepositives:
+    - Search pages where people type these words, such as a support search for 'union select'
+level: low

@@ -1,0 +1,41 @@
+title: Second factors of many accounts removed through the auth admin functions
+id: a22f6d23-70d7-5f61-bde4-2273171aedfe
+status: experimental
+description: Detects 5 or more second factors deleted through the Supabase Auth admin functions (DELETE /admin/users/<id>/factors/<factor id>) within 10 minutes. Support removes a lost factor one account at a time; removing many at once strips two-step login from accounts before they are taken over, and only the service-role key can do it.
+references:
+    - https://supabase.com/docs/reference/javascript/auth-admin-mfa-deletefactor
+    - https://attack.mitre.org/techniques/T1556/006/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.defense-evasion
+    - attack.persistence
+    - attack.t1556.006
+correlation:
+    type: event_count
+    rules:
+        - stillopen_auth_admin_factor_deleted
+    timespan: 10m
+    condition:
+        gte: 5
+falsepositives:
+    - A script of yours that clears the factors of test accounts
+level: high
+---
+title: Second factor deleted through the auth admin functions
+id: 915549cd-4a1d-559d-bb12-36364255fa40
+name: stillopen_auth_admin_factor_deleted
+status: experimental
+description: A second factor deleted from an account through the Supabase Auth admin functions.
+author: stillopen
+date: 2026-12-07
+logsource:
+    product: supabase
+    service: auth
+detection:
+    selection:
+        method: DELETE
+        path|re: '^/admin/users/[^/]+/factors/[^/]+/?$'
+        status|lt: 400
+    condition: selection
+level: informational

@@ -1,0 +1,33 @@
+title: Coupon for half price or more, forever or for two years or more
+id: 521345cd-a738-57b5-9cb7-124c12d946d9
+status: experimental
+description: Detects a coupon or promotion code created with 50% to 99% off for the life of a subscription (duration forever), or repeating for 24 months or more (duration_in_months), which is forever in all but name. A permanent deep discount quietly costs money every month; 100% coupons are reported by HUNT-019.
+references:
+    - https://docs.stripe.com/billing/subscriptions/coupons
+    - https://attack.mitre.org/techniques/T1657/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.impact
+    - attack.t1657
+logsource:
+    product: stripe
+    service: events
+detection:
+    selection:
+        type:
+            - coupon.created
+            - promotion_code.created
+        percent_off|gte: 50
+        percent_off|lt: 100
+    forever:
+        duration: forever
+    years:
+        duration: repeating
+        duration_in_months|gte: 24
+    sandbox:
+        livemode: false
+    condition: selection and (forever or years) and not sandbox
+falsepositives:
+    - A lifetime deal or partner discount the team made on purpose
+level: medium

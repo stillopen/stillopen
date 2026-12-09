@@ -1,0 +1,138 @@
+title: Script injection strings in a request
+id: d2905fab-db63-59cf-b51d-5085a9ff251d
+status: experimental
+description: 'Detects cross-site scripting probes that HUNT-014 does not look for: event handlers (onerror=, onload=), javascript: addresses, svg, img, iframe and body tags, and alert( or prompt( calls, plain or URL-encoded, in the path or query string. The decoded address (cs-uri-stem-decoded, cs-uri-query-decoded) is read too, so overlong UTF-8 forms, %uXXXX and encoding repeated up to three times are caught.'
+references:
+    - https://portswigger.net/web-security/cross-site-scripting
+    - https://attack.mitre.org/techniques/T1190/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.initial-access
+    - attack.t1190
+    - attack.execution
+    - attack.t1059.007
+logsource:
+    category: webserver
+detection:
+    selection_path:
+        cs-uri-stem|contains:
+            - 'javascript:'
+            - javascript%3a
+            - onerror=
+            - onerror%3d
+            - onload=
+            - onload%3d
+            - onmouseover=
+            - onmouseover%3d
+            - onfocus=
+            - onfocus%3d
+            - ontoggle=
+            - ontoggle%3d
+            - '<svg'
+            - '%3csvg'
+            - '<img'
+            - '%3cimg'
+            - '<iframe'
+            - '%3ciframe'
+            - '<body'
+            - '%3cbody'
+            - alert(
+            - alert%28
+            - prompt(
+            - prompt%28
+            - document.cookie
+            - document.domain
+            - fromcharcode(
+    selection_query:
+        cs-uri-query|contains:
+            - 'javascript:'
+            - javascript%3a
+            - onerror=
+            - onerror%3d
+            - onload=
+            - onload%3d
+            - onmouseover=
+            - onmouseover%3d
+            - onfocus=
+            - onfocus%3d
+            - ontoggle=
+            - ontoggle%3d
+            - '<svg'
+            - '%3csvg'
+            - '<img'
+            - '%3cimg'
+            - '<iframe'
+            - '%3ciframe'
+            - '<body'
+            - '%3cbody'
+            - alert(
+            - alert%28
+            - prompt(
+            - prompt%28
+            - document.cookie
+            - document.domain
+            - fromcharcode(
+    selection_decoded_path:
+        cs-uri-stem-decoded|contains:
+            - 'javascript:'
+            - javascript%3a
+            - onerror=
+            - onerror%3d
+            - onload=
+            - onload%3d
+            - onmouseover=
+            - onmouseover%3d
+            - onfocus=
+            - onfocus%3d
+            - ontoggle=
+            - ontoggle%3d
+            - '<svg'
+            - '%3csvg'
+            - '<img'
+            - '%3cimg'
+            - '<iframe'
+            - '%3ciframe'
+            - '<body'
+            - '%3cbody'
+            - alert(
+            - alert%28
+            - prompt(
+            - prompt%28
+            - document.cookie
+            - document.domain
+            - fromcharcode(
+    selection_decoded_query:
+        cs-uri-query-decoded|contains:
+            - 'javascript:'
+            - javascript%3a
+            - onerror=
+            - onerror%3d
+            - onload=
+            - onload%3d
+            - onmouseover=
+            - onmouseover%3d
+            - onfocus=
+            - onfocus%3d
+            - ontoggle=
+            - ontoggle%3d
+            - '<svg'
+            - '%3csvg'
+            - '<img'
+            - '%3cimg'
+            - '<iframe'
+            - '%3ciframe'
+            - '<body'
+            - '%3cbody'
+            - alert(
+            - alert%28
+            - prompt(
+            - prompt%28
+            - document.cookie
+            - document.domain
+            - fromcharcode(
+    condition: '1 of selection_*'
+falsepositives:
+    - Search boxes or support forms where people paste code
+    - Links with an onload parameter of their own
+level: low

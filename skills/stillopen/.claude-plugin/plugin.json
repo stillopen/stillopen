@@ -1,0 +1,10 @@
+{
+  "name": "stillopen",
+  "version": "0.1.0-dev",
+  "description": "Audit a SaaS codebase for the paywall, payment, webhook, auth, database and CI flaws generic scanners miss, hunt its logs for signs of use, and write one offline HTML report.",
+  "author": {
+    "name": "stillopen maintainers"
+  },
+  "license": "MIT",
+  "keywords": ["security", "audit", "saas", "stripe", "supabase", "sigma", "threat-hunting"]
+}

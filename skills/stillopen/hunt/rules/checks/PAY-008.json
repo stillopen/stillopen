@@ -1,0 +1,35 @@
+{
+  "match": [
+    {
+      "event": "entitlement_changed",
+      "payment_verified": false,
+      "plan": "pro",
+      "route": "/api/billing/confirm",
+      "timestamp": "2026-12-02T12:00:00Z",
+      "user_id": "u-1"
+    }
+  ],
+  "no_match": [
+    {
+      "event": "entitlement_changed",
+      "payment_verified": true,
+      "plan": "pro",
+      "timestamp": "2026-12-02T12:01:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "entitlement_changed",
+      "plan": "pro",
+      "timestamp": "2026-12-02T12:02:00Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "plan_viewed",
+      "payment_verified": false,
+      "timestamp": "2026-12-02T12:03:00Z",
+      "user_id": "u-4"
+    }
+  ],
+  "placeholders": {},
+  "source": "app"
+}

@@ -1,0 +1,36 @@
+{
+  "match": [
+    {
+      "route": "/api/reports/q4",
+      "status": 200,
+      "time": "2026-12-02T14:30:00Z",
+      "user_plan": "free"
+    }
+  ],
+  "no_match": [
+    {
+      "route": "/api/reports/q4",
+      "status": 403,
+      "time": "2026-12-02T14:30:00Z",
+      "user_plan": "free"
+    },
+    {
+      "route": "/api/reports",
+      "status": 200,
+      "time": "2026-12-02T14:31:00Z",
+      "user_plan": "free"
+    },
+    {
+      "route": "/api/reports/q4",
+      "status": 200,
+      "time": "2026-12-02T14:32:00Z",
+      "user_plan": "pro"
+    }
+  ],
+  "placeholders": {
+    "paid_item_routes": [
+      "/api/reports/*"
+    ]
+  },
+  "source": "app"
+}

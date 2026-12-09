@@ -1,0 +1,23 @@
+{
+  "plain": {
+    "headline": "A release tag was deleted and made again on GitHub",
+    "meaning": "A tag was deleted and a tag with the same name was created within a day. That is how a released version is swapped for other code while its name stays the same.",
+    "next": "Compare the commit the tag points to now with the one you released. If they differ and nobody on your team moved it, put it back and tell the people who install that version."
+  },
+  "tests": {
+    "source": "github-events",
+    "placeholders": {},
+    "match": [
+      {"actor": {"id": 5521, "login": "outsider_example"}, "created_at": "2026-12-05T10:00:00Z", "id": "44012350000", "payload": {"pusher_type": "user", "ref": "v1.4.2", "ref_type": "tag"}, "public": false, "repo": {"id": 9911, "name": "owner_example/app"}, "type": "DeleteEvent"},
+      {"actor": {"id": 5521, "login": "outsider_example"}, "created_at": "2026-12-05T10:10:00Z", "id": "44012350001", "payload": {"pusher_type": "user", "ref": "v1.4.2", "ref_type": "tag"}, "public": false, "repo": {"id": 9911, "name": "owner_example/app"}, "type": "CreateEvent"}
+    ],
+    "no_match": [
+      {"actor": {"id": 5521, "login": "teammate_example"}, "created_at": "2026-12-05T10:00:00Z", "id": "44012350002", "payload": {"pusher_type": "user", "ref": "v1.4.1", "ref_type": "tag"}, "public": false, "repo": {"id": 9911, "name": "owner_example/app"}, "type": "DeleteEvent"},
+      {"actor": {"id": 5521, "login": "teammate_example"}, "created_at": "2026-12-05T10:10:00Z", "id": "44012350003", "payload": {"pusher_type": "user", "ref": "v1.4.3", "ref_type": "tag"}, "public": false, "repo": {"id": 9911, "name": "owner_example/app"}, "type": "CreateEvent"},
+      {"actor": {"id": 5521, "login": "teammate_example"}, "created_at": "2026-12-05T11:00:00Z", "id": "44012350004", "payload": {"pusher_type": "user", "ref": "v2.0.0-rc.1", "ref_type": "tag"}, "public": false, "repo": {"id": 9911, "name": "owner_example/app"}, "type": "CreateEvent"},
+      {"actor": {"id": 5521, "login": "teammate_example"}, "created_at": "2026-12-05T12:00:00Z", "id": "44012350005", "payload": {"pusher_type": "user", "ref": "v2.0.0-rc.1", "ref_type": "tag"}, "public": false, "repo": {"id": 9911, "name": "owner_example/app"}, "type": "DeleteEvent"},
+      {"actor": {"id": 5521, "login": "teammate_example"}, "created_at": "2026-12-15T10:00:00Z", "id": "44012350006", "payload": {"pusher_type": "user", "ref": "v1.3.0", "ref_type": "tag"}, "public": false, "repo": {"id": 9911, "name": "owner_example/app"}, "type": "DeleteEvent"},
+      {"actor": {"id": 5521, "login": "teammate_example"}, "created_at": "2026-12-18T10:00:00Z", "id": "44012350007", "payload": {"pusher_type": "user", "ref": "v1.3.0", "ref_type": "tag"}, "public": false, "repo": {"id": 9911, "name": "owner_example/app"}, "type": "CreateEvent"}
+    ]
+  }
+}

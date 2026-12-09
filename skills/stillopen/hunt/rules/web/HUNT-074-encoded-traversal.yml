@@ -1,0 +1,63 @@
+title: Encoded path traversal in a request
+id: 06260ade-0615-50b0-abcc-37db6e602efc
+status: experimental
+description: 'Detects path traversal hidden by double URL encoding (..%252f), overlong UTF-8 (..%c0%af), Unicode forms or backslashes (..%5c, or a raw ..\ that nginx logs as ..\x5C) in the path or query string. These forms are made to slip past filters that look for ../, which HUNT-014 finds. The decoded address (cs-uri-stem-decoded, cs-uri-query-decoded) is read too, so overlong UTF-8 forms, %uXXXX and encoding repeated up to three times are caught.'
+references:
+    - https://owasp.org/www-community/attacks/Path_Traversal
+    - https://attack.mitre.org/techniques/T1190/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.initial-access
+    - attack.t1190
+logsource:
+    category: webserver
+detection:
+    selection_path:
+        cs-uri-stem|contains:
+            - ..%252f
+            - ..%255c
+            - '%252e%252e'
+            - ..%5c
+            - '..\\'
+            - ..%c0%af
+            - ..%c1%9c
+            - '%c0%ae%c0%ae'
+            - '%e0%80%ae'
+            - '%uff0e%uff0e'
+            - ..%u2215
+            - ..%u2216
+    selection_query:
+        cs-uri-query|contains:
+            - ..%252f
+            - ..%255c
+            - '%252e%252e'
+            - ..%5c
+            - '..\\'
+            - ..%c0%af
+            - ..%c1%9c
+            - '%c0%ae%c0%ae'
+            - '%e0%80%ae'
+            - '%uff0e%uff0e'
+            - ..%u2215
+            - ..%u2216
+    decoded_path:
+        cs-uri-stem-decoded|contains:
+            - '../'
+            - '..\\'
+    plain_path:
+        cs-uri-stem|contains:
+            - '../'
+            - '..\\'
+    decoded_query:
+        cs-uri-query-decoded|contains:
+            - '../'
+            - '..\\'
+    plain_query:
+        cs-uri-query|contains:
+            - '../'
+            - '..\\'
+    condition: '1 of selection_* or (decoded_path and not plain_path) or (decoded_query and not plain_query)'
+falsepositives:
+    - Clients that encode an address twice by mistake
+level: low

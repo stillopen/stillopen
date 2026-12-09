@@ -1,0 +1,32 @@
+{
+  "match": [
+    {
+      "document": "threads/t-118",
+      "event": "firestore_write",
+      "time": "2026-12-02T10:00:00Z",
+      "user": "user-77",
+      "writer_is_owner": false,
+      "writer_is_staff": false
+    }
+  ],
+  "no_match": [
+    {
+      "document": "threads/t-118",
+      "event": "firestore_write",
+      "time": "2026-12-02T10:01:00Z",
+      "user": "user-12",
+      "writer_is_owner": true,
+      "writer_is_staff": false
+    },
+    {
+      "document": "threads/t-118",
+      "event": "firestore_write",
+      "time": "2026-12-02T10:02:00Z",
+      "user": "staff-2",
+      "writer_is_owner": false,
+      "writer_is_staff": true
+    }
+  ],
+  "placeholders": {},
+  "source": "app"
+}

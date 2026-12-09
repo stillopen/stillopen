@@ -1,0 +1,29 @@
+title: Next.js middleware bypass header (CVE-2025-29927)
+id: db34f53f-ddb2-51cd-932a-6179462fe7db
+status: experimental
+description: Detects a request carrying the x-middleware-subrequest header (found as the JSON key with its colon, in any case, so an address or referrer that only names the header does not count), which Next.js before 12.3.5, 13.5.9, 14.2.25 and 15.2.3 trusted to skip middleware, and with it the sign-in checks many apps put there. Reads app logs that record request headers under req.headers, as pino-http does; access logs carry no headers. Requests from the server itself (loopback) are left out.
+references:
+    - https://github.com/vercel/next.js/security/advisories/GHSA-f82v-jwr5-mffw
+    - https://nvd.nist.gov/vuln/detail/CVE-2025-29927
+    - https://github.com/pinojs/pino-http
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.initial-access
+    - attack.t1190
+logsource:
+    product: webapp
+detection:
+    headers_logged:
+        req.headers.host|exists: true
+    bypass_header:
+        - '"x-middleware-subrequest":'
+    from_loopback:
+        req.remoteAddress|cidr:
+            - 127.0.0.0/8
+            - '::1/128'
+    condition: headers_logged and bypass_header and not from_loopback
+falsepositives:
+    - Requests the app's own middleware makes back to the app from an address other than loopback
+    - 'Logs that keep headers somewhere other than req.headers: the rule then cannot see them'
+level: medium

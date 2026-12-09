@@ -1,0 +1,23 @@
+{
+  "plain": {
+    "headline": "Someone downloaded the full map of your GraphQL API",
+    "meaning": "A request asked your GraphQL API to describe every type, field and action it has. People map an API this way before probing it.",
+    "next": "Turn introspection off in production unless the API is meant to be public, and check the same address's other requests."
+  },
+  "tests": {
+    "source": "vercel-requests",
+    "placeholders": {},
+    "match": [
+      {"data": {"clientIp": "203.0.113.50", "domain": "app.acme.example", "httpStatus": 200, "requestMethod": "GET", "requestPath": "/api/graphql?query=%7B__schema%7Btypes%7Bname%7D%7D%7D", "timestamp": "2026-12-05T10:00:00.000Z", "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)"}, "type": "request"},
+      {"data": {"clientIp": "203.0.113.50", "domain": "app.acme.example", "httpStatus": 200, "requestMethod": "GET", "requestPath": "/graphql?operationName=IntrospectionQuery&query=query%20IntrospectionQuery%20%7B__schema%7BqueryType%7Bname%7D%7D%7D", "timestamp": "2026-12-05T10:00:05.000Z", "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)"}, "type": "request"},
+      {"data": {"clientIp": "203.0.113.50", "domain": "app.acme.example", "httpStatus": 200, "requestMethod": "GET", "requestPath": "/graphql/v1?query=%7B__schema%7Btypes%7Bname%7D%7D%7D", "timestamp": "2026-12-05T10:00:10.000Z", "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)"}, "type": "request"},
+      {"data": {"clientIp": "203.0.113.50", "domain": "app.acme.example", "httpStatus": 200, "requestMethod": "GET", "requestPath": "/graphql?query=%7B%5F%5Ftype(name:%22User%22)%7Bfields%7Bname%7D%7D%7D", "timestamp": "2026-12-05T10:00:15.000Z", "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)"}, "type": "request"}
+    ],
+    "no_match": [
+      {"data": {"clientIp": "198.51.100.7", "domain": "app.acme.example", "httpStatus": 200, "requestMethod": "GET", "requestPath": "/api/graphql?query=%7Bviewer%7Bid%20__typename%7D%7D", "timestamp": "2026-12-05T10:00:00.000Z", "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)"}, "type": "request"},
+      {"data": {"clientIp": "198.51.100.7", "domain": "app.acme.example", "httpStatus": 200, "requestMethod": "GET", "requestPath": "/docs/api?section=__schema", "timestamp": "2026-12-05T10:00:05.000Z", "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)"}, "type": "request"},
+      {"data": {"clientIp": "203.0.113.50", "domain": "app.acme.example", "httpStatus": 400, "requestMethod": "GET", "requestPath": "/graphql?query=%7B__schema%7Btypes%7Bname%7D%7D%7D", "timestamp": "2026-12-05T10:00:10.000Z", "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)"}, "type": "request"},
+      {"data": {"clientIp": "203.0.113.50", "domain": "app.acme.example", "httpStatus": 404, "requestMethod": "GET", "requestPath": "/graphql?query=%7B__schema%7Btypes%7Bname%7D%7D%7D", "timestamp": "2026-12-05T10:00:15.000Z", "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)"}, "type": "request"}
+    ]
+  }
+}

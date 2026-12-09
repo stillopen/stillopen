@@ -1,0 +1,14 @@
+{
+  "match": [
+    "192.0.2.80 - - [02/Dec/2026:10:00:00 +0000] \"GET /api/unsubscribe?u=42 HTTP/1.1\" 302 0 \"-\" \"Slackbot-LinkExpanding 1.0\"",
+    "192.0.2.81 - - [02/Dec/2026:10:00:05 +0000] \"GET /api/reports/r-1/archive HTTP/1.1\" 200 31 \"-\" \"facebookexternalhit/1.1\"",
+    "192.0.2.82 - - [02/Dec/2026:10:00:10 +0000] \"GET /api/unsubscribe?u=43 HTTP/1.1\" 302 0 \"-\" \"Mozilla/5.0 (compatible; Googlebot/2.1)\""
+  ],
+  "no_match": [
+    "192.0.2.80 - - [02/Dec/2026:10:00:15 +0000] \"GET /api/unsubscribe?u=42 HTTP/1.1\" 302 0 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_6)\"",
+    "192.0.2.80 - - [02/Dec/2026:10:00:20 +0000] \"POST /api/unsubscribe HTTP/1.1\" 200 21 \"-\" \"Slackbot-LinkExpanding 1.0\"",
+    "192.0.2.82 - - [02/Dec/2026:10:00:25 +0000] \"GET /pricing HTTP/1.1\" 200 4096 \"-\" \"Mozilla/5.0 (compatible; Googlebot/2.1)\""
+  ],
+  "placeholders": {},
+  "source": "webserver"
+}

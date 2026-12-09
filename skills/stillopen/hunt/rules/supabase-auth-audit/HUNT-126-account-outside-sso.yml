@@ -1,0 +1,28 @@
+title: Account outside single sign-on in a domain that uses it
+id: ad8553b4-6336-5aed-8e2e-8668d568d3e4
+status: experimental
+description: Detects a sign-in (login) by an account whose email ends in one of sso_email_domains but that is not a single sign-on account (actor_via_sso false), from Supabase's auth audit log. Write each domain with its @ (@acme.example). The flag says whether the account itself was made through single sign-on, not how this sign-in happened, so any way in counts, a password, a link or Google. Such a shadow account in the company's domain gets in without its identity provider, its second factor and its offboarding. An account known only by its phone has no email and is left out.
+references:
+    - https://supabase.com/docs/guides/auth/audit-logs
+    - https://supabase.com/docs/guides/auth/enterprise-sso/auth-sso-saml
+    - https://attack.mitre.org/techniques/T1078/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.initial-access
+    - attack.defense-evasion
+    - attack.t1078
+logsource:
+    product: supabase
+    service: auth_audit
+detection:
+    selection:
+        action: login
+        via_sso: false
+    sso_domain:
+        actor_email|expand|endswith: '%sso_email_domains%'
+    condition: selection and sso_domain
+falsepositives:
+    - A break-glass admin account kept outside single sign-on on purpose
+    - An account made before single sign-on was set up for the domain
+level: medium

@@ -1,0 +1,30 @@
+title: Vercel deployment protection changed or bypassed
+id: d576953e-a746-53de-ac85-ec47215a4121
+status: experimental
+description: Detects changes to a project's password protection or Vercel Authentication, the team's default protection, protection turned off, and new bypasses for automation or a shared address. A bypass, or protection turned off, opens preview and production deployments that were private.
+references:
+    - https://vercel.com/docs/activity-log
+    - https://vercel.com/docs/deployment-protection
+    - https://attack.mitre.org/techniques/T1562/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.defense-evasion
+    - attack.t1562
+logsource:
+    product: vercel
+    service: activity
+detection:
+    selection:
+        type:
+            - project-password-protection
+            - project-sso-protection
+            - password-protection-disabled
+            - default-password-protection
+            - project-automation-bypass
+            - alias-protection-bypass-created
+    condition: selection
+falsepositives:
+    - 'Protection turned on: the change''s direction is in the event''s text, not its type'
+    - A bypass the team created for its own end-to-end tests
+level: medium

@@ -1,0 +1,12 @@
+{
+  "match": [
+    "198.51.100.20 - - [02/Dec/2026:16:01:00 +0000] \"GET /rest/v1/profiles?select=id,plan&apikey=sbx0123456789abcdef HTTP/1.1\" 200 512 \"-\" \"node\""
+  ],
+  "no_match": [
+    "198.51.100.20 - - [02/Dec/2026:16:02:00 +0000] \"GET /rest/v1/profiles?select=id,plan HTTP/1.1\" 200 512 \"-\" \"node\"",
+    "198.51.100.21 - - [02/Dec/2026:16:03:00 +0000] \"GET /auth/verify?token=abcdef0123456789 HTTP/1.1\" 200 512 \"-\" \"node\"",
+    "198.51.100.22 - - [02/Dec/2026:16:04:00 +0000] \"GET /search?q=password=reset HTTP/1.1\" 200 512 \"-\" \"node\""
+  ],
+  "placeholders": {},
+  "source": "webserver"
+}

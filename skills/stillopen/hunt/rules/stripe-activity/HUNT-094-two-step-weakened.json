@@ -1,0 +1,19 @@
+{
+  "plain": {
+    "headline": "Two-step sign-in was weakened on your Stripe account",
+    "meaning": "A second sign-in step was removed or reset for a user, or the rule that everyone needs one was switched off.",
+    "next": "Confirm it with the user or admin who made the change. If nobody did, turn the requirement back on, reset that user's password and review recent payouts and keys."
+  },
+  "tests": {
+    "source": "stripe-activity",
+    "placeholders": {},
+    "match": [
+      {"actor": {"type": "user", "user": {"email": "ops@acme.example"}}, "context": "acct_1Example", "created": "2026-12-05T10:00:00.000Z", "details": {"type": "user"}, "id": "accact_00305", "livemode": true, "object": "v2.iam.activity_log", "request": null, "type": "user_two_step_authentication_method_removed"},
+      {"actor": {"type": "user", "user": {"email": "ops@acme.example"}}, "context": "acct_1Example", "created": "2026-12-05T10:01:00.000Z", "details": {"type": "account"}, "id": "accact_00306", "livemode": true, "object": "v2.iam.activity_log", "request": null, "type": "two_step_authentication_mandate_disabled"}
+    ],
+    "no_match": [
+      {"actor": {"type": "user", "user": {"email": "ops@acme.example"}}, "context": "acct_1Example", "created": "2026-12-05T10:00:00.000Z", "details": {"type": "user"}, "id": "accact_00307", "livemode": true, "object": "v2.iam.activity_log", "request": null, "type": "user_two_step_authentication_method_added"},
+      {"actor": {"type": "user", "user": {"email": "ops@acme.example"}}, "context": "acct_1Example", "created": "2026-12-05T10:01:00.000Z", "details": {"type": "account"}, "id": "accact_00308", "livemode": true, "object": "v2.iam.activity_log", "request": null, "type": "two_step_authentication_mandate_enabled"}
+    ]
+  }
+}

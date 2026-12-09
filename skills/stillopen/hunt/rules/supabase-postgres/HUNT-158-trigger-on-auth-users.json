@@ -1,0 +1,20 @@
+{
+  "plain": {
+    "headline": "A database hook was added to your user accounts table",
+    "meaning": "Someone created a trigger on auth.users, Supabase's own user table. It runs on every sign-up or account change and sees the whole row, password hash included.",
+    "next": "Read the function it runs. Keep it if it only fills your own tables (as a profiles trigger does); drop it if it sends data anywhere else or you did not add it."
+  },
+  "tests": {
+    "source": "supabase-postgres",
+    "placeholders": {},
+    "match": [
+      {"type": "log-entry", "data": {"id": "11ed673d-3037-5ff8-b7ef-c4d4d8dd36c7", "timestamp": 1796551200000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "statement: create trigger on_auth_user_created after insert on auth.users for each row execute procedure public.handle_new_user();", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.24", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}},
+      {"type": "log-entry", "data": {"id": "3d2a0fa1-38bd-5674-88a7-50792e4575a6", "timestamp": 1796551260000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "statement: CREATE OR REPLACE TRIGGER copy_users AFTER UPDATE ON \"auth\".\"users\" FOR EACH ROW EXECUTE FUNCTION public.copy_user();", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "198.51.100.31", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}}
+    ],
+    "no_match": [
+      {"type": "log-entry", "data": {"id": "f0d177f6-d9de-5fc0-94a6-66be5ed12d2e", "timestamp": 1796551200000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "statement: create trigger on_profile after insert on public.users for each row execute function public.f();", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.24", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}},
+      {"type": "log-entry", "data": {"id": "edf5ddc3-0287-515d-a60d-f6f812832f4a", "timestamp": 1796551260000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "statement: CREATE TRIGGER on_auth_user_created AFTER INSERT ON auth.users FOR EACH ROW EXECUTE FUNCTION auth.sync();", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "supabase_auth_admin", "parsed.database_name": "postgres", "parsed.connection_from": "192.0.2.5", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}},
+      {"type": "log-entry", "data": {"id": "003502bd-97e7-5c0e-b784-456e6ac3a9f3", "timestamp": 1796551320000000, "source": "postgres_logs", "severity_text": "ERROR", "event_message": "must be owner of table users", "log_attributes": {"parsed.error_severity": "ERROR", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.24", "parsed.sql_state_code": "42501", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend", "parsed.query": "create trigger t after insert on auth.users for each row execute procedure public.f()"}}}
+    ]
+  }
+}

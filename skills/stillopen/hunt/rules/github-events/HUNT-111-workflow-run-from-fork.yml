@@ -1,0 +1,27 @@
+title: Workflow started by workflow_run after a fork's run
+id: 825e98b0-c114-5add-8e31-739bf29ee9ee
+status: experimental
+description: Detects a workflow run on the workflow_run event whose head repository is a fork, or is gone. Such a run has the base repository's secrets and permissions while it handles what the fork's run produced; a workflow that downloads that run's artifacts or checks out its code hands them to the fork's author.
+references:
+    - https://docs.github.com/en/rest/actions/workflow-runs
+    - https://attack.mitre.org/techniques/T1195/002/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.initial-access
+    - attack.t1195.002
+logsource:
+    product: github
+    service: events
+detection:
+    selection:
+        record: workflow_run
+        run_event: workflow_run
+    from_fork:
+        from_fork: true
+    fork_deleted:
+        head_repository: null
+    condition: selection and (from_fork or fork_deleted)
+falsepositives:
+    - Workflows that only report a fork's results without running or unpacking what it produced
+level: medium

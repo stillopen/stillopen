@@ -1,0 +1,28 @@
+title: Vercel project transfer or domain move out of the team
+id: 4818cf65-005b-59dc-9e80-d312a56b2b8b
+status: experimental
+description: Detects a request to transfer a project to another team, a completed move out, or a domain moved out of the team. Moving the project or the domain away is how a takeover keeps the site.
+references:
+    - https://vercel.com/docs/activity-log
+    - https://attack.mitre.org/techniques/T1531/
+    - https://attack.mitre.org/techniques/T1584/001/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.impact
+    - attack.t1531
+    - attack.resource-development
+    - attack.t1584.001
+logsource:
+    product: vercel
+    service: activity
+detection:
+    selection:
+        type:
+            - project-transfer-request-created
+            - project-move-out-success
+            - domain-move-out
+    condition: selection
+falsepositives:
+    - A planned move to another team the owners control
+level: high

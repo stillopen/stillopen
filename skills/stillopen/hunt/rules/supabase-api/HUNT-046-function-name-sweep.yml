@@ -1,0 +1,98 @@
+title: One address tries many edge function names that do not exist
+id: 37c03229-6ee0-593e-810e-1efe432ba2c8
+status: experimental
+description: Detects one address asking the API gateway for 10 or more different edge function names (/functions/v1/<name>) answered 404 within 10 minutes, someone looking for edge functions to call. Only the name counts, so one function's own 404s on its sub-routes are left out. Names are counted with and without a trailing slash by two helper rules, so /functions/v1/a and /functions/v1/a/ are never two names; the count of ten is set on those helpers (HUNT-046#2 and HUNT-046#3 in thresholds). It reads the gateway's logs because function logs carry no client address.
+references:
+    - https://supabase.com/docs/guides/observability/log-field-reference
+    - https://supabase.com/docs/guides/functions
+    - https://attack.mitre.org/techniques/T1595/003/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.reconnaissance
+    - attack.t1595.003
+correlation:
+    type: event_count
+    rules:
+        - stillopen_function_names_missing
+        - stillopen_function_names_missing_slash
+    group-by:
+        - client_ip
+    timespan: 10m
+    condition:
+        gte: 1
+falsepositives:
+    - An old app version calling functions you have renamed or removed (it repeats a few names, so it rarely reaches ten)
+level: medium
+---
+title: Many edge function names not found
+id: 1d226b76-7618-5b3b-9edb-ad41c99906db
+name: stillopen_function_names_missing
+status: experimental
+description: Helper for the rule above, 10 or more different function names answered 404 for one address in 10 minutes.
+author: stillopen
+date: 2026-12-07
+correlation:
+    type: value_count
+    rules:
+        - stillopen_function_not_found
+    group-by:
+        - client_ip
+    timespan: 10m
+    condition:
+        gte: 10
+        field: path
+---
+title: Many edge function names with a trailing slash not found
+id: 4434424b-d5d6-54ff-8bda-a87093a1fa84
+name: stillopen_function_names_missing_slash
+status: experimental
+description: Helper for the rule above, the same count for names written with a trailing slash.
+author: stillopen
+date: 2026-12-07
+correlation:
+    type: value_count
+    rules:
+        - stillopen_function_not_found_slash
+    group-by:
+        - client_ip
+    timespan: 10m
+    condition:
+        gte: 10
+        field: path
+---
+title: Edge function not found
+id: 7e97c4a4-0061-5045-8789-d8468970da5c
+name: stillopen_function_not_found
+status: experimental
+description: A request for an edge function name, with nothing after it, that answered 404.
+author: stillopen
+date: 2026-12-07
+logsource:
+    product: supabase
+    service: api_gateway
+detection:
+    selection:
+        api: functions
+        status: 404
+        path|re: '^/functions/v1/[^/]+$'
+    condition: selection
+level: informational
+---
+title: Edge function not found, trailing slash
+id: e40d3d9f-5340-5f35-ae82-648eebe51eaa
+name: stillopen_function_not_found_slash
+status: experimental
+description: A request for an edge function name followed by a slash, with nothing after it, that answered 404.
+author: stillopen
+date: 2026-12-07
+logsource:
+    product: supabase
+    service: api_gateway
+detection:
+    selection:
+        api: functions
+        status: 404
+        path|re: '^/functions/v1/[^/]+/$'
+    condition: selection
+level: informational

@@ -1,0 +1,308 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "stillopen findings",
+  "description": "The merged report (root) and the fragments that check scripts, reasoning notes and probes write. Schema version 1.2.",
+  "$ref": "#/$defs/report",
+  "$defs": {
+    "severity": {"type": "string", "enum": ["critical", "high", "medium", "low", "info"]},
+    "confidence": {"type": "string", "enum": ["high", "medium", "low"]},
+    "kind": {"type": "string", "enum": ["code", "config", "reasoning", "probe"]},
+    "outcome": {"type": "string", "enum": ["passed", "failed", "not_applicable", "could_not_check"]},
+    "check_id": {"type": "string", "pattern": "^[A-Z]+-[0-9]{3}$"},
+    "strings": {"type": "array", "items": {"type": "string"}},
+    "nullable_string": {"type": ["string", "null"]},
+    "location": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "path", "line", "snippet", "snippet_start"],
+      "properties": {
+        "source": {"type": "string", "enum": ["file", "config", "http"]},
+        "path": {"type": "string", "minLength": 1},
+        "line": {"type": ["integer", "null"]},
+        "snippet": {"type": "string"},
+        "snippet_start": {"type": "integer"}
+      }
+    },
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "text", "location", "searched", "mentions", "verdict", "event"],
+      "properties": {
+        "kind": {"type": "string", "enum": ["entry", "setting", "flaw", "missing", "request", "impact", "note"]},
+        "text": {"type": "string", "minLength": 1},
+        "location": {"anyOf": [{"$ref": "#/$defs/location"}, {"type": "null"}]},
+        "searched": {"$ref": "#/$defs/strings"},
+        "mentions": {"type": "array", "items": {"type": "integer"}},
+        "verdict": {"type": ["string", "null"], "enum": ["safe", "unsafe", null]},
+        "event": {"$ref": "#/$defs/nullable_string"}
+      }
+    },
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "check_id", "title", "headline", "risk", "fix_prompt", "severity", "confidence",
+                   "category", "kind", "confirmed_live", "files", "trace", "exploit_path", "broken_step",
+                   "impact", "should", "actually", "fix", "detection", "cwe", "asvs", "references"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[A-Z]+-[0-9]{3}-[0-9a-f]{8}$"},
+        "check_id": {"$ref": "#/$defs/check_id"},
+        "title": {"type": "string", "minLength": 1},
+        "headline": {"type": "string", "minLength": 1, "maxLength": 80},
+        "risk": {"type": "string", "minLength": 1},
+        "fix_prompt": {"type": "string", "minLength": 1},
+        "severity": {"$ref": "#/$defs/severity"},
+        "confidence": {"$ref": "#/$defs/confidence"},
+        "category": {"type": "string", "minLength": 1},
+        "kind": {"$ref": "#/$defs/kind"},
+        "confirmed_live": {"type": "boolean"},
+        "observed_live": {"type": "boolean", "default": false},
+        "files": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/location"}},
+        "trace": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/step"}},
+        "exploit_path": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+        "broken_step": {"type": "integer"},
+        "impact": {"type": "string", "minLength": 1},
+        "should": {"type": "string", "minLength": 1},
+        "actually": {"type": "string", "minLength": 1},
+        "fix": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["explanation", "diff"],
+          "properties": {"explanation": {"type": "string"}, "diff": {"type": "string"}}
+        },
+        "detection": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["log_signals", "sigma_rule"],
+          "properties": {"log_signals": {"$ref": "#/$defs/strings"}, "sigma_rule": {"type": "string"}}
+        },
+        "cwe": {"type": "array", "items": {"type": "integer"}},
+        "asvs": {"$ref": "#/$defs/strings"},
+        "references": {"$ref": "#/$defs/strings"},
+        "hunt": {"$ref": "#/$defs/finding_hunt"}
+      }
+    },
+    "finding_hunt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "rule", "hits", "first", "last", "window", "reason", "sources"],
+      "properties": {
+        "status": {"type": "string", "enum": ["signs", "none_seen", "blind", "not_run", "no_logs"]},
+        "rule": {"type": "string", "minLength": 1},
+        "hits": {"type": "integer"},
+        "first": {"$ref": "#/$defs/nullable_string"},
+        "last": {"$ref": "#/$defs/nullable_string"},
+        "window": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["from", "to"],
+          "properties": {"from": {"$ref": "#/$defs/nullable_string"}, "to": {"$ref": "#/$defs/nullable_string"}}
+        },
+        "reason": {"type": "string"},
+        "sources": {"$ref": "#/$defs/strings"}
+      }
+    },
+    "hunt_report": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["window", "sources", "files_not_read", "rules", "hits", "summary", "warnings", "truncated",
+                   "pseudonyms"],
+      "properties": {
+        "window": {"type": "object"},
+        "sources": {"type": "array", "items": {"type": "object"}},
+        "files_not_read": {"type": "array", "items": {"type": "object"}},
+        "rules": {"type": "array", "items": {"type": "object"}},
+        "hits": {"type": "array", "items": {"type": "object"}},
+        "summary": {"type": "object"},
+        "warnings": {"$ref": "#/$defs/strings"},
+        "truncated": {"type": "object", "additionalProperties": {"type": "integer"}},
+        "pseudonyms": {"type": "boolean"}
+      }
+    },
+    "event": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "at", "source", "action", "text", "check_id", "status", "duration_ms", "url"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[a-z_][a-z0-9_]*:[0-9]+$"},
+        "at": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$"},
+        "source": {"type": "string", "enum": ["scan", "code", "config", "probe", "reasoning", "logs"]},
+        "action": {"type": "string", "enum": ["scan.start", "recon", "snapshot.load", "check.run",
+                                              "notes.verify", "probe.approve", "probe.request", "merge",
+                                              "collect.approve", "collect.run", "hunt.start", "hunt.read",
+                                              "hunt.rules", "hunt.done"]},
+        "text": {"type": "string", "minLength": 1},
+        "check_id": {"$ref": "#/$defs/nullable_string"},
+        "status": {"$ref": "#/$defs/nullable_string"},
+        "duration_ms": {"type": ["integer", "null"]},
+        "url": {"$ref": "#/$defs/nullable_string"}
+      }
+    },
+    "check_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "outcome", "reason", "findings"],
+      "properties": {
+        "id": {"$ref": "#/$defs/check_id"},
+        "outcome": {"$ref": "#/$defs/outcome"},
+        "reason": {"type": "string"},
+        "findings": {"type": "array", "items": {"$ref": "#/$defs/finding"}}
+      }
+    },
+    "fragment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tool", "schema_version", "producer", "checks", "meta"],
+      "properties": {
+        "tool": {"const": "stillopen"},
+        "schema_version": {"const": "1.2"},
+        "producer": {"type": "string", "enum": ["run_checks", "reasoned", "probe"]},
+        "checks": {"type": "array", "items": {"$ref": "#/$defs/check_result"}},
+        "meta": {"type": "object"}
+      }
+    },
+    "coverage_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "category", "kinds", "severity", "worst", "outcome", "reason",
+                   "passed_note", "findings"],
+      "properties": {
+        "id": {"$ref": "#/$defs/check_id"},
+        "title": {"type": "string"},
+        "category": {"type": "string"},
+        "kinds": {"type": "array", "items": {"$ref": "#/$defs/kind"}},
+        "severity": {"$ref": "#/$defs/severity"},
+        "worst": {"type": ["string", "null"], "enum": ["critical", "high", "medium", "low", "info", null]},
+        "outcome": {"$ref": "#/$defs/outcome"},
+        "reason": {"type": "string"},
+        "passed_note": {"type": "string"},
+        "findings": {"type": "integer"}
+      }
+    },
+    "scan_route": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "file", "line", "reason"],
+      "properties": {
+        "path": {"type": "string"},
+        "file": {"type": "string"},
+        "line": {"type": "integer"},
+        "reason": {"type": "string"},
+        "asked": {"type": "boolean"}
+      }
+    },
+    "app_wide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["what", "file", "line", "state", "reason"],
+      "properties": {
+        "what": {"type": "string"},
+        "file": {"type": "string"},
+        "line": {"type": "integer"},
+        "state": {"type": "string", "enum": ["reads", "writes", "unresolved"]},
+        "reason": {"type": "string"}
+      }
+    },
+    "run": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["app_name", "generated_at", "stack", "languages", "providers_read", "probes",
+                   "probe_targets", "reasoning", "files_scanned", "activity"],
+      "properties": {
+        "app_name": {"type": "string", "minLength": 1},
+        "generated_at": {"type": "string"},
+        "stack": {"$ref": "#/$defs/strings"},
+        "languages": {"$ref": "#/$defs/strings"},
+        "providers_read": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "source"],
+            "properties": {
+              "name": {"type": "string"},
+              "source": {"type": "string", "enum": ["cli", "mcp", "fixture"]}
+            }
+          }
+        },
+        "probes": {"$ref": "#/$defs/strings"},
+        "probe_targets": {"$ref": "#/$defs/strings"},
+        "reasoning": {"type": "boolean"},
+        "files_scanned": {"type": "integer"},
+        "activity": {"type": "array", "items": {"$ref": "#/$defs/event"}},
+        "scan": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["routes"],
+          "properties": {
+            "routes": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["reads", "asked", "writes", "unresolved"],
+              "properties": {
+                "reads": {"type": "integer"},
+                "asked": {"type": "integer"},
+                "writes": {"type": "array", "items": {"$ref": "#/$defs/scan_route"}},
+                "unresolved": {"type": "array", "items": {"$ref": "#/$defs/scan_route"}},
+                "refused": {"type": "array", "items": {"$ref": "#/$defs/scan_route"}},
+                "shadowed": {"type": "array", "items": {"$ref": "#/$defs/scan_route"}},
+                "app_wide": {"type": "array", "items": {"$ref": "#/$defs/app_wide"}}
+              }
+            }
+          }
+        },
+        "leads": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["route", "path", "file", "line", "same", "paid_only", "finding"],
+            "properties": {
+              "route": {"type": "string"},
+              "path": {"type": "string"},
+              "file": {"type": "string"},
+              "line": {"type": "integer"},
+              "same": {"$ref": "#/$defs/strings"},
+              "paid_only": {"$ref": "#/$defs/strings"},
+              "finding": {"$ref": "#/$defs/nullable_string"}
+            }
+          }
+        }
+      }
+    },
+    "report": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tool", "version", "schema_version", "run", "coverage", "findings",
+                   "hidden_low_confidence"],
+      "properties": {
+        "tool": {"const": "stillopen"},
+        "version": {"type": "string"},
+        "schema_version": {"const": "1.2"},
+        "run": {"$ref": "#/$defs/run"},
+        "coverage": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["total", "counts", "checks"],
+          "properties": {
+            "total": {"type": "integer"},
+            "counts": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["passed", "failed", "not_applicable", "could_not_check"],
+              "properties": {
+                "passed": {"type": "integer"},
+                "failed": {"type": "integer"},
+                "not_applicable": {"type": "integer"},
+                "could_not_check": {"type": "integer"}
+              }
+            },
+            "checks": {"type": "array", "items": {"$ref": "#/$defs/coverage_entry"}}
+          }
+        },
+        "findings": {"type": "array", "items": {"$ref": "#/$defs/finding"}},
+        "hidden_low_confidence": {"type": "integer"},
+        "hunt": {"$ref": "#/$defs/hunt_report"}
+      }
+    }
+  }
+}

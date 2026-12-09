@@ -1,0 +1,19 @@
+{
+  "plain": {
+    "headline": "Your site's firewall was loosened or changed",
+    "meaning": "Someone created a firewall bypass, turned off attack mode or changed the firewall rules in Vercel. Traffic the firewall used to stop may now reach your app.",
+    "next": "Check the change in the Vercel firewall settings. Remove bypasses nobody on your team made, and turn attack mode back on if an attack is still going on."
+  },
+  "tests": {
+    "source": "vercel-activity",
+    "placeholders": {},
+    "match": [
+      {"createdAt": 1796464800000, "id": "uev_00022", "principal": {"email": "intruder.example@acme.example", "type": "user", "username": "intruder_example"}, "principalId": "usr_int001", "text": "intruder_example created a firewall bypass for 203.0.113.0/24", "tokenId": "tkn_int001", "type": "firewall-bypass-created", "userId": "usr_int001", "viaIds": []},
+      {"createdAt": 1796464860000, "id": "uev_00023", "principal": {"email": "intruder.example@acme.example", "type": "user", "username": "intruder_example"}, "principalId": "usr_int001", "text": "intruder_example disabled Attack Challenge Mode", "tokenId": "tkn_int001", "type": "attack-mode-disabled", "userId": "usr_int001", "viaIds": []}
+    ],
+    "no_match": [
+      {"createdAt": 1796464800000, "id": "uev_00024", "principal": {"email": "owner.example@acme.example", "type": "user", "username": "owner_example"}, "principalId": "usr_own001", "text": "owner_example enabled Attack Challenge Mode", "tokenId": "tkn_own001", "type": "attack-mode-enabled", "userId": "usr_own001", "viaIds": []},
+      {"createdAt": 1796464860000, "id": "uev_00025", "principal": {"email": "owner.example@acme.example", "type": "user", "username": "owner_example"}, "principalId": "usr_own001", "text": "owner_example deployed acme-web", "tokenId": "tkn_own001", "type": "deployment", "userId": "usr_own001", "viaIds": []}
+    ]
+  }
+}

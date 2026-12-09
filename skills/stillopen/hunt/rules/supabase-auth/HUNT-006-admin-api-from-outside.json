@@ -1,0 +1,18 @@
+{
+  "plain": {
+    "headline": "Admin user controls were used from an unknown address",
+    "meaning": "Your auth admin functions (create, change or delete users) were called from an address that is not one of your servers. Only your server's secret key can do that.",
+    "next": "Treat the service key as leaked: rotate it in Supabase, check which users were created or changed, and add the address to your server list if it is yours."
+  },
+  "tests": {
+    "source": "supabase-auth",
+    "placeholders": {"server_egress_ips": ["198.51.100.0/24"]},
+    "match": [
+      {"method": "GET", "path": "/admin/users", "remote_addr": "203.0.113.50", "status": 200, "timestamp": "2026-12-02T10:03:00Z"}
+    ],
+    "no_match": [
+      {"method": "GET", "path": "/admin/users", "remote_addr": "198.51.100.12", "status": 200, "timestamp": "2026-12-02T10:03:00Z"},
+      {"method": "GET", "path": "/user", "remote_addr": "203.0.113.50", "status": 200, "timestamp": "2026-12-02T10:03:01Z"}
+    ]
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "match": [
+    {
+      "credentials": true,
+      "event": "cors_request",
+      "origin": "https://reports-viewer.evil.example",
+      "path": "/billing/plan",
+      "time": "2026-12-02T10:00:00Z"
+    }
+  ],
+  "no_match": [
+    {
+      "credentials": true,
+      "event": "cors_request",
+      "origin": "https://app.acme-insights.example",
+      "path": "/billing/plan",
+      "time": "2026-12-02T10:01:00Z"
+    },
+    {
+      "credentials": false,
+      "event": "cors_request",
+      "origin": "https://reports-viewer.evil.example",
+      "path": "/billing/plan",
+      "time": "2026-12-02T10:02:00Z"
+    }
+  ],
+  "placeholders": {
+    "app_origins": [
+      "https://app.acme-insights.example"
+    ]
+  },
+  "source": "app"
+}

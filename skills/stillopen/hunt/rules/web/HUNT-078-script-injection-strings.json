@@ -1,0 +1,25 @@
+{
+  "plain": {
+    "headline": "Someone tried to plant scripts through your web addresses",
+    "meaning": "Requests carried HTML or JavaScript meant to run in visitors' browsers if a page prints it back as it came.",
+    "next": "Open one of those addresses and check the page shows the code as text rather than running it. React and similar frameworks escape it by default; raw HTML output does not."
+  },
+  "tests": {
+    "source": "webserver",
+    "placeholders": {},
+    "match": [
+      "203.0.113.50 - - [05/Dec/2026:10:00:00 +0000] \"GET /search?q=%3Csvg%20onload%3Dalert(1)%3E HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)\"",
+      "203.0.113.50 - - [05/Dec/2026:10:00:05 +0000] \"GET /login?next=javascript:alert(document.domain) HTTP/1.1\" 302 512 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)\"",
+      "203.0.113.50 - - [05/Dec/2026:10:00:10 +0000] \"GET /profile?name=%3Cimg%20src%3Dx%20onerror%3Dprompt(1)%3E HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)\"",
+      "203.0.113.50 - - [05/Dec/2026:11:50:00 +0000] \"GET /search?q=%3Csvg%20onload%3Dalert%281%29%3E HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0\"",
+      "203.0.113.50 - - [05/Dec/2026:11:51:00 +0000] \"GET /search?q=%253Csvg%2520onload%253Dalert%25281%2529%253E HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0\"",
+      "203.0.113.50 - - [05/Dec/2026:11:52:00 +0000] \"GET /search?q=%c0%bcsvg%c0%a0onload%c0%bdalert%c0%a81%c0%a9%c0%be HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0\""
+    ],
+    "no_match": [
+      "198.51.100.7 - - [05/Dec/2026:10:00:00 +0000] \"GET /blog/javascript-tips HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)\"",
+      "198.51.100.7 - - [05/Dec/2026:10:00:05 +0000] \"GET /search?q=image+onboarding HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)\"",
+      "198.51.100.7 - - [05/Dec/2026:10:00:10 +0000] \"GET /static/logo.svg HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)\"",
+      "203.0.113.50 - - [05/Dec/2026:11:53:00 +0000] \"GET /search?q=svg+icons HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0\""
+    ]
+  }
+}

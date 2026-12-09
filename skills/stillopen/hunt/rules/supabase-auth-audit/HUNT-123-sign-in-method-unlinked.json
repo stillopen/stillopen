@@ -1,0 +1,19 @@
+{
+  "plain": {
+    "headline": "A sign-in method was removed from an account",
+    "meaning": "A way of signing in, such as Google or GitHub, was unlinked from an account. Someone who took an account over removes the owner's way back in.",
+    "next": "If the account's owner did not do this, sign the account out everywhere and help them link it again."
+  },
+  "tests": {
+    "source": "supabase-auth-audit",
+    "placeholders": {},
+    "match": [
+      {"data": {"event_message": "{\"auth_audit_event\": {\"action\": \"identity_unlinked\", \"actor_id\": \"1648c687-f0b6-5440-82ac-6ef192477f20\", \"actor_name\": \"\", \"actor_username\": \"linked@acme.example\", \"actor_via_sso\": false, \"audit_log_id\": \"5d2320fa-64c8-5be9-8b3c-b63398aecc90\", \"created_at\": \"2026-12-06T10:00:00Z\", \"ip_address\": \"\", \"log_type\": \"account\", \"request_id\": \"3a823ee2-5ad0\", \"traits\": {\"provider\": \"google\"}, \"user_agent\": \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15\"}, \"level\": \"info\", \"msg\": \"audit_event\", \"time\": \"2026-12-06T10:00:00Z\"}", "id": "bb578f87-ded2-54a6-9b02-c41e4dae6a75", "source": "auth_audit_logs", "timestamp": 1796551200000000}, "type": "log-entry"}
+    ],
+    "no_match": [
+      {"data": {"event_message": "{\"auth_audit_event\": {\"action\": \"user_modified\", \"actor_id\": \"1648c687-f0b6-5440-82ac-6ef192477f20\", \"actor_name\": \"\", \"actor_username\": \"linked@acme.example\", \"actor_via_sso\": false, \"audit_log_id\": \"66572894-401f-5461-8e16-fb14ca208845\", \"created_at\": \"2026-12-06T10:00:00Z\", \"ip_address\": \"\", \"log_type\": \"user\", \"request_id\": \"2fd86cf2-0d33\", \"traits\": {\"provider\": \"email\"}, \"user_agent\": \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15\"}, \"level\": \"info\", \"msg\": \"audit_event\", \"time\": \"2026-12-06T10:00:00Z\"}", "id": "b178b367-0bbb-5d0f-a4c7-f7a2c41fee14", "source": "auth_audit_logs", "timestamp": 1796551200000000}, "type": "log-entry"},
+      {"data": {"event_message": "{\"auth_audit_event\": {\"action\": \"login\", \"actor_id\": \"1648c687-f0b6-5440-82ac-6ef192477f20\", \"actor_name\": \"\", \"actor_username\": \"linked@acme.example\", \"actor_via_sso\": false, \"audit_log_id\": \"901c9daf-0647-5b74-baa3-78f0680bc9f9\", \"created_at\": \"2026-12-06T10:01:00Z\", \"ip_address\": \"\", \"log_type\": \"account\", \"request_id\": \"c4b290ea-756b\", \"traits\": {\"provider\": \"google\"}, \"user_agent\": \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15\"}, \"level\": \"info\", \"msg\": \"audit_event\", \"time\": \"2026-12-06T10:01:00Z\"}", "id": "fbc072dd-34d4-5d58-9fdf-f44220161be6", "source": "auth_audit_logs", "timestamp": 1796551260000000}, "type": "log-entry"},
+      {"data": {"event_message": "{\"auth_audit_event\": {\"action\": \"logout\", \"actor_id\": \"1648c687-f0b6-5440-82ac-6ef192477f20\", \"actor_name\": \"\", \"actor_username\": \"linked@acme.example\", \"actor_via_sso\": false, \"audit_log_id\": \"d448e353-963d-5cef-a167-8d1b8b936756\", \"created_at\": \"2026-12-06T10:02:00Z\", \"ip_address\": \"\", \"log_type\": \"account\", \"request_id\": \"12749f99-14d4\", \"traits\": {\"provider\": \"email\"}, \"user_agent\": \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15\"}, \"level\": \"info\", \"msg\": \"audit_event\", \"time\": \"2026-12-06T10:02:00Z\"}", "id": "c45547b9-a026-5d9e-811e-946827334571", "source": "auth_audit_logs", "timestamp": 1796551320000000}, "type": "log-entry"}
+    ]
+  }
+}

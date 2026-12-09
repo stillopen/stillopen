@@ -1,0 +1,20 @@
+{
+  "plain": {
+    "headline": "A table was emptied in one go",
+    "meaning": "pgAudit recorded a TRUNCATE, which removes every row of a table at once. Supabase only logs this when pgAudit is on.",
+    "next": "Check that it came from a script you know. If not, restore the table from a backup or point-in-time recovery and change the database password."
+  },
+  "tests": {
+    "source": "supabase-postgres",
+    "placeholders": {},
+    "match": [
+      {"type": "log-entry", "data": {"id": "1c51b929-0578-524f-9772-a20cce61a4b2", "timestamp": 1796551200000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "AUDIT: SESSION,4,1,WRITE,TRUNCATE TABLE,,,TRUNCATE public.invoices,<not logged>", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.24", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}},
+      {"type": "log-entry", "data": {"id": "7031250c-e88e-5510-b9cc-85d5ba755fd3", "timestamp": 1796551320000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "AUDIT: SESSION,4,1,WRITE,TRUNCATE TABLE,,,\"truncate table public.orders, public.order_items cascade\",<not logged>", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.24", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}}
+    ],
+    "no_match": [
+      {"type": "log-entry", "data": {"id": "a8b7b0e1-6cd1-563c-8167-aeabf7bdfea0", "timestamp": 1796551200000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "AUDIT: SESSION,4,1,WRITE,DELETE,,,DELETE FROM public.invoices WHERE id = 42,<not logged>", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.24", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}},
+      {"type": "log-entry", "data": {"id": "d3160e13-7985-54a0-8f61-07398f72aac5", "timestamp": 1796551260000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "AUDIT: SESSION,4,1,WRITE,TRUNCATE TABLE,,,TRUNCATE auth.flow_state,<not logged>", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "supabase_auth_admin", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.24", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}},
+      {"type": "log-entry", "data": {"id": "e251fcfc-2552-5e3b-ae78-3959bf136a5e", "timestamp": 1796551320000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "statement: COMMENT ON TABLE public.invoices IS 'never TRUNCATE';", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.24", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}}
+    ]
+  }
+}

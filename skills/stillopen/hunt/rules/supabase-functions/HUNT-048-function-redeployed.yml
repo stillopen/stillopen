@@ -1,0 +1,43 @@
+title: Edge function served by a new version
+id: e9648f9e-4990-5b97-ae09-11231fc999aa
+status: experimental
+description: Detects requests to one edge function answered by two or more versions within a day, which happens when it is deployed. The logs cannot tell your own deploys from anyone else's, so this is context to compare with your deploy history; an unplanned version means someone with access to your Supabase account changed the code.
+references:
+    - https://supabase.com/docs/guides/observability/log-field-reference
+    - https://supabase.com/docs/guides/functions/deploy
+    - https://attack.mitre.org/techniques/T1648/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.execution
+    - attack.t1648
+correlation:
+    type: value_count
+    rules:
+        - stillopen_function_request_version
+    group-by:
+        - function_name
+    timespan: 1d
+    condition:
+        gte: 2
+        field: version
+falsepositives:
+    - Every deploy of your own
+level: informational
+---
+title: Edge function request with its version
+id: 5b0a0d7a-b9bf-5836-9933-0aae54396bf4
+name: stillopen_function_request_version
+status: experimental
+description: A request to a Supabase edge function, with the version that answered it.
+author: stillopen
+date: 2026-12-07
+logsource:
+    product: supabase
+    service: functions
+detection:
+    selection:
+        log_type: request
+        version|exists: true
+    condition: selection
+level: informational

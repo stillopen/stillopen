@@ -1,0 +1,35 @@
+title: Extension that reaches other servers turned on
+id: d0b8ad5f-3be6-5376-a4ef-40845da7b39d
+status: experimental
+description: Detects CREATE EXTENSION for dblink, pg_net, http, postgres_fdw or wrappers (Supabase's foreign data wrappers for services such as Stripe, S3 or other databases). Each lets SQL connect or send requests to other servers, a way for data to leave the database without passing through your app. Only the statement line counts (line_kind statement), so a refused attempt, logged again as an error, counts once. Statements by Supabase's own service roles (their migrations) are left out.
+references:
+    - https://supabase.com/docs/guides/database/postgres/postgres-log-config
+    - https://supabase.com/docs/guides/database/extensions/pg_net
+    - https://supabase.com/docs/guides/database/extensions/wrappers/overview
+    - https://attack.mitre.org/techniques/T1048/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.exfiltration
+    - attack.t1048
+logsource:
+    product: supabase
+    service: postgres
+detection:
+    statement_line:
+        line_kind: statement
+    selection:
+        statement|re|i: '\bcreate(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+extension(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+(?:if(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+not(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+exists(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+)?"?(?:dblink|pg_net|http|postgres_fdw|wrappers)\b'
+    platform:
+        user_name:
+            - supabase_admin
+            - supabase_auth_admin
+            - supabase_storage_admin
+            - supabase_realtime_admin
+            - supabase_functions_admin
+            - supabase_replication_admin
+    condition: statement_line and selection and not platform
+falsepositives:
+    - Turning on Database Webhooks or a scheduled job that calls a URL, which need pg_net
+    - A planned link to another database or service
+level: medium

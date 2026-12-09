@@ -1,0 +1,62 @@
+{
+  "match": [
+    {
+      "amount": "NaN",
+      "event": "credits_spent",
+      "timestamp": "2026-12-02T12:00:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "order_placed",
+      "price": "Infinity",
+      "timestamp": "2026-12-02T12:01:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "cart_updated",
+      "quantity": "-inf",
+      "timestamp": "2026-12-02T12:02:00Z",
+      "user_id": "u-3"
+    },
+    {
+      "credits": "nan",
+      "event": "credits_granted",
+      "timestamp": "2026-12-02T12:03:00Z",
+      "user_id": "u-4"
+    }
+  ],
+  "no_match": [
+    {
+      "amount": 12.5,
+      "event": "credits_spent",
+      "timestamp": "2026-12-02T12:00:00Z",
+      "user_id": "u-5"
+    },
+    {
+      "amount": "12.50",
+      "event": "credits_spent",
+      "timestamp": "2026-12-02T12:01:00Z",
+      "user_id": "u-6"
+    },
+    {
+      "event": "order_placed",
+      "price": 0,
+      "timestamp": "2026-12-02T12:02:00Z",
+      "user_id": "u-7"
+    },
+    {
+      "event": "profile_updated",
+      "nickname": "nan",
+      "timestamp": "2026-12-02T12:03:00Z",
+      "user_id": "u-8"
+    },
+    {
+      "event": "cart_updated",
+      "quantity": "infinite scroll",
+      "timestamp": "2026-12-02T12:04:00Z",
+      "user_id": "u-9"
+    }
+  ],
+  "placeholders": {},
+  "source": "app"
+}

@@ -1,0 +1,25 @@
+{
+  "plain": {
+    "headline": "A coupon giving half price or more for years was created",
+    "meaning": "A coupon or promotion code for 50% off or more, lasting for the whole subscription or for two years or more, was created. If you did not make it, someone else can act in your Stripe account.",
+    "next": "Check who created it in the Stripe dashboard. Delete it if it is not yours, and roll your Stripe secret key."
+  },
+  "tests": {
+    "source": "stripe-events",
+    "placeholders": {},
+    "match": [
+      {"api_version": "2026-11-18", "created": 1796464800, "data": {"object": {"duration": "forever", "id": "LIFETIME60", "object": "coupon", "percent_off": 60, "valid": true}}, "id": "evt_00275", "livemode": true, "object": "event", "pending_webhooks": 1, "request": {"id": "req_00276", "idempotency_key": null}, "type": "coupon.created"},
+      {"api_version": "2026-11-18", "created": 1796464860, "data": {"object": {"active": true, "code": "FRIENDS", "coupon": {"duration": "forever", "id": "HALF", "percent_off": 50}, "id": "promo_1", "max_redemptions": 100, "object": "promotion_code"}}, "id": "evt_00277", "livemode": true, "object": "event", "pending_webhooks": 1, "request": {"id": "req_00278", "idempotency_key": null}, "type": "promotion_code.created"},
+      {"api_version": "2026-11-18", "created": 1796465100, "data": {"object": {"duration": "repeating", "duration_in_months": 1200, "id": "CENTURY60", "object": "coupon", "percent_off": 60}}, "id": "evt_p3_century60", "livemode": true, "object": "event", "pending_webhooks": 1, "request": {"id": "req_p3_century60", "idempotency_key": null}, "type": "coupon.created"},
+      {"api_version": "2026-11-18", "created": 1796465160, "data": {"object": {"active": true, "code": "LONG50CODE", "coupon": {"duration": "repeating", "duration_in_months": 36, "id": "LONG50", "object": "coupon", "percent_off": 50}, "id": "promo_long50", "object": "promotion_code"}}, "id": "evt_p3_long50", "livemode": true, "object": "event", "pending_webhooks": 1, "request": {"id": "req_p3_long50", "idempotency_key": null}, "type": "promotion_code.created"}
+    ],
+    "no_match": [
+      {"api_version": "2026-11-18", "created": 1796465220, "data": {"object": {"duration": "repeating", "duration_in_months": 23, "id": "YEAR60", "object": "coupon", "percent_off": 60}}, "id": "evt_p3_year60", "livemode": true, "object": "event", "pending_webhooks": 1, "request": {"id": "req_p3_year60", "idempotency_key": null}, "type": "coupon.created"},
+      {"api_version": "2026-11-18", "created": 1796465280, "data": {"object": {"duration": "repeating", "duration_in_months": 1200, "id": "TESTYEARS", "object": "coupon", "percent_off": 60}}, "id": "evt_p3_testyears", "livemode": false, "object": "event", "pending_webhooks": 1, "request": {"id": "req_p3_testyears", "idempotency_key": null}, "type": "coupon.created"},
+      {"api_version": "2026-11-18", "created": 1796464800, "data": {"object": {"duration": "forever", "id": "FREE100", "object": "coupon", "percent_off": 100}}, "id": "evt_00279", "livemode": true, "object": "event", "pending_webhooks": 1, "request": {"id": "req_00280", "idempotency_key": null}, "type": "coupon.created"},
+      {"api_version": "2026-11-18", "created": 1796464860, "data": {"object": {"duration": "repeating", "duration_in_months": 3, "id": "LAUNCH60", "object": "coupon", "percent_off": 60}}, "id": "evt_00281", "livemode": true, "object": "event", "pending_webhooks": 1, "request": {"id": "req_00282", "idempotency_key": null}, "type": "coupon.created"},
+      {"api_version": "2026-11-18", "created": 1796464920, "data": {"object": {"duration": "forever", "id": "LOYAL20", "object": "coupon", "percent_off": 20}}, "id": "evt_00283", "livemode": true, "object": "event", "pending_webhooks": 1, "request": {"id": "req_00284", "idempotency_key": null}, "type": "coupon.created"},
+      {"api_version": "2026-11-18", "created": 1798192800, "data": {"object": {"duration": "forever", "id": "TEST60", "object": "coupon", "percent_off": 60}}, "id": "evt_09464", "livemode": false, "object": "event", "pending_webhooks": 1, "request": {"id": "req_09465", "idempotency_key": null}, "type": "coupon.created"}
+    ]
+  }
+}

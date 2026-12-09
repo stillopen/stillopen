@@ -1,0 +1,12 @@
+{
+  "match": [
+    "192.0.2.80 - - [02/Dec/2026:10:00:00 +0000] \"GET /_next/static/chunks/app/page-4f1c.js.map HTTP/1.1\" 200 88213 \"-\" \"curl/8.7.1\"",
+    "192.0.2.80 - - [02/Dec/2026:10:00:05 +0000] \"GET /.env.production HTTP/1.1\" 200 412 \"-\" \"curl/8.7.1\""
+  ],
+  "no_match": [
+    "192.0.2.80 - - [02/Dec/2026:10:00:10 +0000] \"GET /.git/config HTTP/1.1\" 404 120 \"-\" \"curl/8.7.1\"",
+    "192.0.2.80 - - [02/Dec/2026:10:00:15 +0000] \"GET /_next/static/chunks/app/page-4f1c.js HTTP/1.1\" 200 9120 \"-\" \"Mozilla/5.0\""
+  ],
+  "placeholders": {},
+  "source": "webserver"
+}

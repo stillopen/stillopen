@@ -1,0 +1,31 @@
+title: Environment variable added, changed or deleted
+id: a53f85f4-7d6d-51ec-b8c5-052f5b5239bc
+status: experimental
+description: Detects an environment variable added, edited or deleted in a Vercel project or among the team's shared variables. A changed key or service address can send payments or data elsewhere without a code change, and a variable such as NODE_OPTIONS can make the app load other code.
+references:
+    - https://vercel.com/docs/activity-log
+    - https://vercel.com/docs/environment-variables
+    - https://attack.mitre.org/techniques/T1098/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.persistence
+    - attack.t1098
+logsource:
+    product: vercel
+    service: activity
+detection:
+    selection:
+        type:
+            - env-variable-add
+            - env-variable-edit
+            - env-variable-delete
+    shared:
+        type|startswith: shared-env-variable-
+    shared_read:
+        type|startswith: shared-env-variable-read
+    condition: selection or (shared and not shared_read)
+falsepositives:
+    - Routine configuration changes by the team
+    - Integrations (databases, analytics) that set variables when connected
+level: low

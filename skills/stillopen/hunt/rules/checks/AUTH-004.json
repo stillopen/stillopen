@@ -1,0 +1,25 @@
+{
+  "match": [
+    {
+      "current_password_checked": false,
+      "event": "password_changed",
+      "time": "2026-12-02T10:00:00Z",
+      "user": "u1"
+    }
+  ],
+  "no_match": [
+    {
+      "current_password_checked": true,
+      "event": "password_changed",
+      "time": "2026-12-02T10:01:00Z",
+      "user": "u2"
+    },
+    {
+      "event": "password_reset_requested",
+      "time": "2026-12-02T10:02:00Z",
+      "user": "u3"
+    }
+  ],
+  "placeholders": {},
+  "source": "app"
+}

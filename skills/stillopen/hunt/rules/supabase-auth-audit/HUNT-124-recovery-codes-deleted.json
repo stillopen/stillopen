@@ -1,0 +1,19 @@
+{
+  "plain": {
+    "headline": "An account's recovery codes were deleted",
+    "meaning": "The codes that let a user back in after losing their second factor were deleted. Someone who took the account over gains from that.",
+    "next": "Ask the account's owner whether they did this. If not, sign the account out everywhere and reset its password and second factor."
+  },
+  "tests": {
+    "source": "supabase-auth-audit",
+    "placeholders": {},
+    "match": [
+      {"data": {"event_message": "{\"auth_audit_event\": {\"action\": \"recovery_codes_deleted\", \"actor_id\": \"6bb1f28c-7a04-54e7-aee7-2c03f98abdf1\", \"actor_name\": \"\", \"actor_username\": \"coded@acme.example\", \"actor_via_sso\": false, \"audit_log_id\": \"db3dd91e-0b7b-5751-a6f9-46b70c43756a\", \"created_at\": \"2026-12-06T10:00:00Z\", \"ip_address\": \"\", \"log_type\": \"factor\", \"request_id\": \"25a03561-40b8\", \"traits\": {\"provider\": \"email\"}, \"user_agent\": \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15\"}, \"level\": \"info\", \"msg\": \"audit_event\", \"time\": \"2026-12-06T10:00:00Z\"}", "id": "94addcb6-3d80-5623-a1a8-f01214a15449", "source": "auth_audit_logs", "timestamp": 1796551200000000}, "type": "log-entry"}
+    ],
+    "no_match": [
+      {"data": {"event_message": "{\"auth_audit_event\": {\"action\": \"generate_recovery_codes\", \"actor_id\": \"6bb1f28c-7a04-54e7-aee7-2c03f98abdf1\", \"actor_name\": \"\", \"actor_username\": \"coded@acme.example\", \"actor_via_sso\": false, \"audit_log_id\": \"53fdc4b9-7ba6-5dd1-803e-3ef476544d07\", \"created_at\": \"2026-12-06T10:00:00Z\", \"ip_address\": \"\", \"log_type\": \"user\", \"request_id\": \"c913edba-ecbe\", \"traits\": {\"provider\": \"email\"}, \"user_agent\": \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15\"}, \"level\": \"info\", \"msg\": \"audit_event\", \"time\": \"2026-12-06T10:00:00Z\"}", "id": "cc4674de-0154-5ef8-ae0f-7005de2ec318", "source": "auth_audit_logs", "timestamp": 1796551200000000}, "type": "log-entry"},
+      {"data": {"event_message": "{\"auth_audit_event\": {\"action\": \"factor_updated\", \"actor_id\": \"6bb1f28c-7a04-54e7-aee7-2c03f98abdf1\", \"actor_name\": \"\", \"actor_username\": \"coded@acme.example\", \"actor_via_sso\": false, \"audit_log_id\": \"d8830049-0b90-56a0-8d66-0a93e4f9034c\", \"created_at\": \"2026-12-06T10:01:00Z\", \"ip_address\": \"\", \"log_type\": \"factor\", \"request_id\": \"0043d2a3-7a0c\", \"traits\": {\"provider\": \"email\"}, \"user_agent\": \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15\"}, \"level\": \"info\", \"msg\": \"audit_event\", \"time\": \"2026-12-06T10:01:00Z\"}", "id": "4728b47a-890a-5244-8cd0-0eb5fb7c48e0", "source": "auth_audit_logs", "timestamp": 1796551260000000}, "type": "log-entry"},
+      {"data": {"event_message": "{\"auth_audit_event\": {\"action\": \"mfa_code_login\", \"actor_id\": \"6bb1f28c-7a04-54e7-aee7-2c03f98abdf1\", \"actor_name\": \"\", \"actor_username\": \"coded@acme.example\", \"actor_via_sso\": false, \"audit_log_id\": \"929dbc07-f2e0-5b45-9069-29f8190ef1b2\", \"created_at\": \"2026-12-06T10:02:00Z\", \"ip_address\": \"\", \"log_type\": \"account\", \"request_id\": \"931b46ed-a8e6\", \"traits\": {\"provider\": \"email\"}, \"user_agent\": \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15\"}, \"level\": \"info\", \"msg\": \"audit_event\", \"time\": \"2026-12-06T10:02:00Z\"}", "id": "63c2462a-285b-587b-a784-5d248a978c14", "source": "auth_audit_logs", "timestamp": 1796551320000000}, "type": "log-entry"}
+    ]
+  }
+}

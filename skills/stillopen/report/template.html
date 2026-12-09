@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="{{CSP}}">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>{{TITLE}}</title>
+<style>{{STYLE}}</style>
+</head>
+<body>
+<p class="vx-print-only" id="print-head"></p>
+<button class="vx-skip" type="button" id="skip">Skip to content</button>
+<header class="topbar" id="topbar" hidden></header>
+<main class="door" id="door" aria-labelledby="door-title" hidden></main>
+<main class="path path-plain" id="path-plain" hidden>
+<section class="plain-page" id="view-plain-home" aria-label="What to fix"></section>
+<section class="plain-page" id="view-plain-all" aria-label="All problems" hidden></section>
+<section class="plain-page" id="view-plain-checked" aria-label="Checked" hidden></section>
+</main>
+<main class="path path-security" id="path-security" hidden>
+<nav class="vx-side" id="sec-nav" aria-label="Security pages"></nav>
+<div class="vx-sec-body">
+<section class="vx-sec-page view" id="view-overview" aria-label="Overview"></section>
+<section class="vx-sec-page view" id="view-findings" aria-label="Findings" hidden></section>
+<section class="vx-sec-page view" id="view-logs" aria-label="Log hunt" hidden></section>
+<section class="vx-sec-page view" id="view-checks" aria-label="Checks" hidden></section>
+<section class="vx-sec-page view" id="view-explorer" aria-label="Explorer" hidden></section>
+<section class="vx-sec-page view" id="view-rules" aria-label="Rules" hidden></section>
+</div>
+</main>
+<footer class="foot" id="foot"></footer>
+<div class="tooltip" id="tip" role="tooltip" hidden></div>
+<noscript><p class="noscript">This report draws itself with JavaScript, which is switched off. The same data is in findings.json.</p></noscript>
+<script type="application/json" id="report-data">{{REPORT_JSON}}</script>
+<script type="application/json" id="view-data">{{VIEW_JSON}}</script>
+<script>{{SCRIPT}}</script>
+</body>
+</html>

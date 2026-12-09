@@ -1,0 +1,19 @@
+{
+  "plain": {
+    "headline": "A fork's pull request set off a workflow that can see your secrets",
+    "meaning": "A workflow ran on workflow_run after a run from a fork. It runs with your repository's secrets; if it uses the fork's artifacts or code, the fork's author can reach them.",
+    "next": "Read the workflow file. If it downloads artifacts or checks out code from the triggering run, treat them as untrusted input and keep them away from secrets."
+  },
+  "tests": {
+    "source": "github-events",
+    "placeholders": {},
+    "match": [
+      {"actor": {"login": "outsider_example"}, "conclusion": "success", "created_at": "2026-12-05T10:00:00Z", "event": "workflow_run", "head_branch": "patch-1", "head_repository": {"full_name": "outsider_example/app"}, "id": 30438008, "name": "Deploy preview", "path": ".github/workflows/preview.yml", "repository": {"full_name": "owner_example/app"}, "run_attempt": 1, "run_number": 12, "run_started_at": "2026-12-05T10:00:00Z", "status": "completed", "triggering_actor": {"login": "outsider_example"}, "workflow_id": 161335},
+      {"actor": {"login": "outsider_example"}, "conclusion": "success", "created_at": "2026-12-05T10:01:00Z", "event": "workflow_run", "head_branch": "patch-2", "id": 30438009, "name": "Deploy preview", "path": ".github/workflows/preview.yml", "repository": {"full_name": "owner_example/app"}, "run_attempt": 1, "run_number": 12, "run_started_at": "2026-12-05T10:01:00Z", "status": "completed", "triggering_actor": {"login": "outsider_example"}, "workflow_id": 161335}
+    ],
+    "no_match": [
+      {"actor": {"login": "teammate_example"}, "conclusion": "success", "created_at": "2026-12-05T10:00:00Z", "event": "workflow_run", "head_branch": "main", "head_repository": {"full_name": "owner_example/app"}, "id": 30438010, "name": "Deploy preview", "path": ".github/workflows/preview.yml", "repository": {"full_name": "owner_example/app"}, "run_attempt": 1, "run_number": 12, "run_started_at": "2026-12-05T10:00:00Z", "status": "completed", "triggering_actor": {"login": "teammate_example"}, "workflow_id": 161335},
+      {"actor": {"login": "outsider_example"}, "conclusion": "success", "created_at": "2026-12-05T10:01:00Z", "event": "pull_request", "head_branch": "patch-1", "head_repository": {"full_name": "outsider_example/app"}, "id": 30438011, "name": "CI", "path": ".github/workflows/ci.yml", "repository": {"full_name": "owner_example/app"}, "run_attempt": 1, "run_number": 12, "run_started_at": "2026-12-05T10:01:00Z", "status": "completed", "triggering_actor": {"login": "outsider_example"}, "workflow_id": 161335}
+    ]
+  }
+}

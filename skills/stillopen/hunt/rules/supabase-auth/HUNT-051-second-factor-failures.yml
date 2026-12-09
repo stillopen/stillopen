@@ -1,0 +1,43 @@
+title: Many wrong second-factor codes from one address
+id: 4d7994c7-d2d1-532e-afd9-d6a93941ffcc
+status: experimental
+description: Detects 5 or more refused second-factor checks (POST /factors/<id>/verify) from one address within 10 minutes. The second factor is only asked after the password, so whoever is guessing already has the password.
+references:
+    - https://supabase.com/docs/guides/auth/auth-mfa
+    - https://supabase.com/docs/guides/auth/debugging/error-codes
+    - https://attack.mitre.org/techniques/T1110/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.credential-access
+    - attack.t1110
+correlation:
+    type: event_count
+    rules:
+        - stillopen_auth_second_factor_refused
+    group-by:
+        - client_ip
+    timespan: 10m
+    condition:
+        gte: 5
+falsepositives:
+    - A user whose phone clock is wrong, trying code after code
+level: high
+---
+title: Second-factor check refused
+id: a662f3f2-d4dd-5ce8-9a17-ebe3518b0900
+name: stillopen_auth_second_factor_refused
+status: experimental
+description: A second-factor check that Supabase Auth refused.
+author: stillopen
+date: 2026-12-07
+logsource:
+    product: supabase
+    service: auth
+detection:
+    selection:
+        path|startswith: /factors/
+        path|endswith: /verify
+        status|gte: 400
+    condition: selection
+level: informational

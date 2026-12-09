@@ -1,0 +1,38 @@
+title: Logical replication set up for whole schemas or every table
+id: b76f5d68-dd25-57f2-9378-54f29b1ef867
+status: experimental
+description: Detects CREATE PUBLICATION ... FOR ALL TABLES or FOR TABLES IN SCHEMA, and CREATE SUBSCRIPTION. A publication lets anyone with a replication login copy every change to those tables as it happens, a quiet way to take all data. Supabase Realtime's own publication (supabase_realtime) is left out. Only the statement line counts (line_kind statement), so a refused attempt, logged again as an error, counts once. Statements by Supabase's own service roles (their migrations) are left out.
+references:
+    - https://supabase.com/docs/guides/database/postgres/postgres-log-config
+    - https://www.postgresql.org/docs/current/sql-createpublication.html
+    - https://supabase.com/docs/guides/database/postgres/setup-replication-external
+    - https://attack.mitre.org/techniques/T1020/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.exfiltration
+    - attack.t1020
+logsource:
+    product: supabase
+    service: postgres
+detection:
+    statement_line:
+        line_kind: statement
+    selection:
+        statement|re|i:
+            - '\bcreate(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+publication(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+(?:"(?:[^"]|"")*"|[\w$]+)(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+for(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+(?:all(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+tables|tables(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+in(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+schema)\b'
+            - '\bcreate(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+subscription\b'
+    realtime:
+        statement|re|i: '\bcreate(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+publication(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+"?supabase_realtime'
+    platform:
+        user_name:
+            - supabase_admin
+            - supabase_auth_admin
+            - supabase_storage_admin
+            - supabase_realtime_admin
+            - supabase_functions_admin
+            - supabase_replication_admin
+    condition: statement_line and selection and not realtime and not platform
+falsepositives:
+    - Replication to a data warehouse or a read replica that you set up on purpose
+level: medium

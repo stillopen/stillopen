@@ -1,0 +1,25 @@
+title: Sign-in method unlinked from an account
+id: fae867e4-37e8-5dd2-be14-b856b47ab299
+status: experimental
+description: Detects a sign-in method (an identity such as Google or GitHub) unlinked from an account (identity_unlinked), from Supabase's auth audit log. Someone who took over an account removes the owner's own way of signing in, so the owner cannot get back in that way.
+references:
+    - https://supabase.com/docs/guides/auth/audit-logs
+    - https://supabase.com/docs/guides/auth/auth-identity-linking
+    - https://attack.mitre.org/techniques/T1531/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.impact
+    - attack.t1531
+    - attack.persistence
+    - attack.t1098
+logsource:
+    product: supabase
+    service: auth_audit
+detection:
+    selection:
+        action: identity_unlinked
+    condition: selection
+falsepositives:
+    - A user tidying up the accounts linked to their sign-in
+level: low

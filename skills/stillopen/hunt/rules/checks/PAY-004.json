@@ -1,0 +1,27 @@
+{
+  "match": [
+    {
+      "environment": "SANDBOX",
+      "event": "store_purchase",
+      "granted": true,
+      "product": "pro_monthly",
+      "time": "2026-12-02T11:00:00Z"
+    }
+  ],
+  "no_match": [
+    {
+      "environment": "PRODUCTION",
+      "event": "store_purchase",
+      "granted": true,
+      "time": "2026-12-02T11:01:00Z"
+    },
+    {
+      "environment": "SANDBOX",
+      "event": "store_purchase",
+      "granted": false,
+      "time": "2026-12-02T11:02:00Z"
+    }
+  ],
+  "placeholders": {},
+  "source": "app"
+}

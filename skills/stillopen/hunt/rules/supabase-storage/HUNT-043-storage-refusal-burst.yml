@@ -1,0 +1,44 @@
+title: One address gets many storage refusals
+id: b3be46c3-50ef-5a4e-8a70-45647efd98d3
+status: experimental
+description: Detects 50 or more storage requests from one address answered with a 4xx status within 10 minutes. Ordinary internet scanners rarely know a project's storage paths, so this is usually someone guessing file names in your buckets. Public URLs (/object/public/) are left out, since a page full of missing avatars or images refuses every viewer that way.
+references:
+    - https://supabase.com/docs/guides/observability/log-field-reference
+    - https://supabase.com/docs/guides/storage/debugging/error-codes
+    - https://attack.mitre.org/techniques/T1595/003/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.reconnaissance
+    - attack.t1595.003
+correlation:
+    type: event_count
+    rules:
+        - stillopen_storage_refused
+    group-by:
+        - client_ip
+    timespan: 10m
+    condition:
+        gte: 50
+falsepositives:
+    - A page with many broken file links, or signed links that expired while a page stayed open
+level: medium
+---
+title: Storage request refused
+id: fb7a561d-3a92-593a-82a3-bdc48fc9b2d7
+name: stillopen_storage_refused
+status: experimental
+description: A Supabase Storage request, other than a public URL, answered with a 4xx status.
+author: stillopen
+date: 2026-12-07
+logsource:
+    product: supabase
+    service: storage
+detection:
+    selection:
+        status|gte: 400
+        status|lt: 500
+    public_url:
+        access: public
+    condition: selection and not public_url
+level: informational

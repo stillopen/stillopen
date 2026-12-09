@@ -1,0 +1,39 @@
+title: Rights outside the public schema given to the API roles
+id: 3bb121c4-316d-5faf-9542-8ca1e8f8feed
+status: experimental
+description: Detects GRANT, or ALTER DEFAULT PRIVILEGES ... GRANT, to anon, authenticated or PUBLIC that names a schema other than public, or an object in one, anywhere in its object or schema list (such as auth, vault or your own private schema), and ALTER DEFAULT PRIVILEGES with no IN SCHEMA, which covers every schema. Supabase keeps those closed to the roles your app's visitors use; a grant like this is how user emails or secrets become readable with the public key. The grant and the schema are matched separately, so a batch holding one grant to an API role and another statement naming a private schema can match too. Only the statement line counts (line_kind statement), so a refused attempt, logged again as an error, counts once. Statements by Supabase's own service roles (their migrations) are left out.
+references:
+    - https://supabase.com/docs/guides/database/postgres/postgres-log-config
+    - https://supabase.com/docs/guides/api/using-custom-schemas
+    - https://attack.mitre.org/techniques/T1098/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.persistence
+    - attack.privilege-escalation
+    - attack.t1098
+logsource:
+    product: supabase
+    service: postgres
+detection:
+    statement_line:
+        line_kind: statement
+    selection:
+        statement|re|i: '\bgrant\b[^;]{0,1000}?\bto(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+(?:(?:"(?:[^"]|"")*"|[\w$]+)(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)*,(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)*)*"?(?:anon|authenticated|public)\b"?'
+    other_schema:
+        statement|re|i:
+            - '\bon(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+(?:(?:table|sequence|function|procedure|routine|foreign(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+table)(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+)?(?:(?:"(?:[^"]|"")*"|[\w$]+)(?:(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)*\.(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)*(?:"(?:[^"]|"")*"|[\w$]+))?(?:(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)*\([^)]{0,500}\))?(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)*,(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)*)*"?(?:[a-oq-z_$][\w$]*|p(?:[a-tv-z0-9_$][\w$]*|u(?:[ac-z0-9_$][\w$]*|b(?:[a-km-z0-9_$][\w$]*|l(?:[a-hj-z0-9_$][\w$]*|i(?:[abd-z0-9_$][\w$]*|c[\w$]+)?)?)?)?)?)"?(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)*\.'
+            - '\b(?:on|in)(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+schema(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+(?:(?:"(?:[^"]|"")*"|[\w$]+)(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)*,(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)*)*"?(?:[a-oq-z_$][\w$]*|p(?:[a-tv-z0-9_$][\w$]*|u(?:[ac-z0-9_$][\w$]*|b(?:[a-km-z0-9_$][\w$]*|l(?:[a-hj-z0-9_$][\w$]*|i(?:[abd-z0-9_$][\w$]*|c[\w$]+)?)?)?)?)?)\b'
+            - '\balter(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+default(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+privileges(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+(?:for(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+(?:role|user)(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+(?:(?:"(?:[^"]|"")*"|[\w$]+)(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)*,(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)*)*(?:"(?:[^"]|"")*"|[\w$]+)(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+)?grant\b'
+    platform:
+        user_name:
+            - supabase_admin
+            - supabase_auth_admin
+            - supabase_storage_admin
+            - supabase_realtime_admin
+            - supabase_functions_admin
+            - supabase_replication_admin
+    condition: statement_line and selection and other_schema and not platform
+falsepositives:
+    - An app that serves a second schema through the API on purpose, whose grants look like this
+level: medium

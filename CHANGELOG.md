@@ -1,0 +1,65 @@
+# Changelog
+
+All notable changes are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+Version `0.1.0-dev`, the work towards the first release, 0.1.0. It needs Python 3.9 or later and nothing else.
+
+### Added
+
+- **Checks.** 57 checks in eleven areas read the code, migrations and workflows and, with your consent, the provider
+  settings and the domain's DNS records: logins and sessions, payments and checkout, messages from other services,
+  paid features, the database, abuse and limits, secret keys, website settings, build and deploy, how the app
+  behaves, and email and domain. Each check has CWE and OWASP ASVS 5.0 references, an exploit path, a fix ready to
+  paste into Claude, log signals and a Sigma rule validated with pySigma. The full list is in
+  [docs/checks.md](docs/checks.md).
+- **Reasoning.** A reasoning check in which Claude reads the code for what a pattern cannot see. A note that cites a
+  line that is not there, or that does not hold the quoted text, is rejected.
+- **Provider settings.** `snapshot.py` keeps only the Supabase, Stripe, Vercel, GitHub and DNS settings the checks
+  read, from read-only commands piped straight in, so secrets never reach the screen or the disk. `dnslookup.py`
+  reads the domain's records through one DNS-over-HTTPS resolver you approve, for the names the code holds.
+- **Live scan.** `probe.py scan` runs 12 read-only probes that ask the running app what the code says it allows, as
+  a visitor and as test accounts you sign in yourself. A finding a probe reproduces is marked confirmed live, with
+  the request as evidence; one where the scan only saw a difference is marked seen live. The probes cover redirect
+  allow lists, Supabase's public auth settings, the tables the public key can read, what the bundle gives away,
+  routes that answer someone signed out, trusted origins and security headers, rate limits a forged header resets,
+  mail and domain records, open redirects, preview deployments, paid data sent to a free account, and one account
+  reading another's records. See [the probes reference](skills/stillopen/references/probes.md).
+- **The scan's safety rule.** The scan sends only GET, HEAD and OPTIONS with no body, within a request budget,
+  never follows a redirect and stops on any server error. It asks only routes where no route-specific write was
+  found and every call was followed or matched a short, documented list of library calls of known effect. A route
+  that another route's pattern also fits is asked only when the framework's own order shows its handler answers
+  first. The HTTP client refuses every other route, whatever the probe, and the plan names each route left out and
+  why; you can ask one after reading its code with `--route PATH --allow-unresolved`. A production target needs a
+  yes that names the domain.
+- **Detections.** 205 Sigma rules: the rule of each of the 57 checks and a hunt pack of 148 rules over Supabase, web
+  requests, Vercel activity, Stripe events and activity, GitHub, and chains across events. Each pack rule ships with
+  events that must match and events that must not. [docs/detections.md](docs/detections.md) lists every rule with
+  its log sources, level, ATT&CK techniques and what it needs from you.
+- **The log hunt.** `collect.py` fetches logs with each provider's own CLI, read-only, after you agree to the plan
+  it prints. `hunt.py` runs the rules, and any of your own, over 14 log sources (Supabase, Vercel, Stripe, GitHub,
+  web servers and your app's own logs), in the spirit of Hayabusa: a coloured terminal timeline, a results summary
+  that says where to look first, CSV and JSONL timelines in five profiles including Timesketch's, rule filters, and
+  `metrics`, `logins`, `pivot`, `search` and `rules` to follow a lead. See [docs/hunt.md](docs/hunt.md).
+- **The report.** `audit.py` runs every check that applies and writes one offline HTML file with two ways in:
+  Plain, what to fix first in plain words, and Security, every finding with its code, trace, live evidence,
+  references, Sigma rule and log hits, with an evidence explorer that filters every hit and exports it to CSV. It
+  prints, follows your light or dark setting, and its content security policy blocks every network request.
+- **Safety and privacy.**
+  - Read only: the tool never edits code and never writes to a provider, and every provider command is read-only.
+  - Consent: Claude asks before each provider, each probe and each log collection.
+  - Secrets are redacted in everything the tool makes and shows. Test accounts come from environment variables
+    only, and requests are logged by the account's name, never its token. The raw logs `collect.py` saves are the
+    one exception, kept in a folder git ignores.
+  - The audit reads only files whose real path is inside the project, and refuses to write through a link.
+  - The scripts send nothing anywhere except to your own providers through your own CLIs, to the one DNS resolver
+    you approve and to the probe targets you approve.
+  - Code, comments, provider answers and logs are read as data, never as instructions. See
+    [SECURITY.md](SECURITY.md).
+- **Packaging.** `SKILL.md` with its reference files, a Claude Code plugin manifest and a marketplace, so the skill
+  installs with `/plugin`. It also works copied into `.claude/skills/` or uploaded to Claude.ai as a custom skill.
+- **Repository.** A demo app with every flaw planted (listed in [demo/PLANTED.md](demo/PLANTED.md)), its fixed twin
+  and three days of synthetic logs, the README, SECURITY.md, CONTRIBUTING.md, generated check and detection lists,
+  issue forms, and CI on Ubuntu and Windows.

@@ -1,0 +1,59 @@
+title: Many answers that show whether an account exists, for one address
+id: 4626764c-2ecf-5169-bcd7-2585da033abe
+status: experimental
+description: Detects 10 or more sign-up or one-time code requests from one address within 10 minutes that Supabase Auth answered in a way that shows whether an account exists. These are repeated sign-ups (user_repeated_signup, whose answer carries no identities), sign-ups refused as user_already_exists, email_exists or phone_exists, and one-time codes or magic links refused for unknown users (otp_disabled or signup_disabled). That is how lists of your users' emails are built. A refusal counts on the line that carries its status (4xx), so GoTrue's error line and request line for one refusal count once. Password recovery answers the same for every address, so it shows nothing here.
+references:
+    - https://supabase.com/docs/guides/auth/debugging/error-codes
+    - https://supabase.com/docs/reference/javascript/auth-signup
+    - https://attack.mitre.org/techniques/T1589/002/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.reconnaissance
+    - attack.t1589.002
+correlation:
+    type: event_count
+    rules:
+        - stillopen_auth_account_exists_answer
+    group-by:
+        - client_ip
+    timespan: 10m
+    condition:
+        gte: 10
+falsepositives:
+    - A sign-up form that retries on its own, or one person trying several old addresses to find their account
+level: medium
+---
+title: Auth answer that shows whether an account exists
+id: 24836bab-b2da-50e0-9e85-fd61aa03c5ef
+name: stillopen_auth_account_exists_answer
+status: experimental
+description: A sign-up or one-time code request answered in a way that shows whether the account exists.
+author: stillopen
+date: 2026-12-07
+logsource:
+    product: supabase
+    service: auth
+detection:
+    selection_repeated:
+        path: /signup
+        action: user_repeated_signup
+    selection_exists:
+        path: /signup
+        status|gte: 400
+        error|contains:
+            - user_already_exists
+            - email_exists
+            - phone_exists
+            - User already registered
+    selection_unknown:
+        path:
+            - /otp
+            - /magiclink
+        status|gte: 400
+        error|contains:
+            - otp_disabled
+            - signup_disabled
+            - Signups not allowed
+    condition: 1 of selection_*
+level: informational

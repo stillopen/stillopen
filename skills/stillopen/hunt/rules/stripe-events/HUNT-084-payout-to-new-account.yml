@@ -1,0 +1,59 @@
+title: Payout to a bank account added shortly before
+id: 1c76bac5-0984-598e-9aee-83235e43cd71
+status: experimental
+description: 'Detects a payout to a bank account or card within 72 hours of that destination being added: account.external_account.created, then payout.created with the same destination. If the account was not yours, the money is already on its way out.'
+references:
+    - https://docs.stripe.com/api/events/types
+    - https://attack.mitre.org/techniques/T1657/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.impact
+    - attack.t1657
+correlation:
+    type: temporal_ordered
+    rules:
+        - stillopen_stripe_destination_added
+        - stillopen_stripe_payout_created
+    group-by:
+        - destination
+    timespan: 72h
+falsepositives:
+    - The first scheduled payout after the team changed its own bank account
+level: high
+---
+title: Payout destination added
+id: 357acc6e-3157-5977-963d-85f1a17ac13c
+name: stillopen_stripe_destination_added
+status: experimental
+description: 'Helper for the rule above: a bank account or card added to receive payouts.'
+author: stillopen
+date: 2026-12-07
+logsource:
+    product: stripe
+    service: events
+detection:
+    selection:
+        type: account.external_account.created
+    sandbox:
+        livemode: false
+    condition: selection and not sandbox
+level: informational
+---
+title: Payout created
+id: e11cd733-cc8f-56f8-82fb-803b178ad3d3
+name: stillopen_stripe_payout_created
+status: experimental
+description: 'Helper for the rule above: a payout created.'
+author: stillopen
+date: 2026-12-07
+logsource:
+    product: stripe
+    service: events
+detection:
+    selection:
+        type: payout.created
+    sandbox:
+        livemode: false
+    condition: selection and not sandbox
+level: informational

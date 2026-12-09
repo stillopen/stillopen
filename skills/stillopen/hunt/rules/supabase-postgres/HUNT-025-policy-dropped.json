@@ -1,0 +1,21 @@
+{
+  "plain": {
+    "headline": "An access rule on a table was removed",
+    "meaning": "Someone ran DROP POLICY. Removing an ordinary policy takes access away, but removing a restrictive one widens it, so this matters most next to other changes to the same table.",
+    "next": "Check that a migration you know dropped the policy, and that the table's remaining policies still say who may read and change each row."
+  },
+  "tests": {
+    "source": "supabase-postgres",
+    "placeholders": {},
+    "match": [
+      {"type": "log-entry", "data": {"id": "97f71ca2-8eb5-537d-b1c9-919b489f0ffa", "timestamp": 1796551200000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "statement: DROP POLICY \"Only owners can read invoices\" ON public.invoices;", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.24", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}},
+      {"type": "log-entry", "data": {"id": "9fd96a9e-13f2-5791-9802-605ede4406c2", "timestamp": 1796551380000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "statement: drop policy if exists tenant_isolation on public.documents", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.24", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}}
+    ],
+    "no_match": [
+      {"type": "log-entry", "data": {"id": "a4eaa58b-692f-552d-ae5e-a3c7fb67b604", "timestamp": 1796551200000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "statement: CREATE POLICY \"Only owners can read invoices\" ON public.invoices FOR SELECT USING ((select auth.uid()) = owner_id);", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.24", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}},
+      {"type": "log-entry", "data": {"id": "47021a4e-db35-5cae-aa88-7a840439ad67", "timestamp": 1796551260000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "statement: ALTER POLICY \"Only owners can read invoices\" ON public.invoices RENAME TO \"Owners read invoices\";", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.24", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}},
+      {"type": "log-entry", "data": {"id": "b591d5a9-dd00-5112-b971-0d7b5996b56d", "timestamp": 1796551320000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "statement: DROP POLICY \"objects_select\" ON storage.objects;", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "supabase_storage_admin", "parsed.database_name": "postgres", "parsed.connection_from": "192.0.2.5", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}},
+      {"type": "log-entry", "data": {"id": "e558cfe9-c6b9-5d9a-80bb-fd8ff936a608", "timestamp": 1796551380000000, "source": "postgres_logs", "severity_text": "ERROR", "event_message": "must be owner of table invoices", "log_attributes": {"parsed.error_severity": "ERROR", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.24", "parsed.sql_state_code": "42501", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend", "parsed.query": "DROP POLICY \"Owners read\" ON public.invoices"}}}
+    ]
+  }
+}

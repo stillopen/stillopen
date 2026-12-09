@@ -1,0 +1,22 @@
+{
+  "plain": {
+    "headline": "Someone tried common attack tricks in your web addresses",
+    "meaning": "Web addresses contained strings used to break out of folders, inject database commands or plant scripts.",
+    "next": "Check whether any of those requests got a normal response; if so, look at that page's handling of input."
+  },
+  "tests": {
+    "source": "webserver",
+    "placeholders": {},
+    "match": [
+      "203.0.113.50 - - [02/Dec/2026:10:09:10 +0000] \"GET /download?file=..%2f..%2fetc%2fpasswd HTTP/1.1\" 400 512 \"-\" \"Mozilla/5.0\"",
+      "203.0.113.50 - - [02/Dec/2026:10:09:11 +0000] \"GET /items?id=1%20UNION%20SELECT%20password HTTP/1.1\" 500 512 \"-\" \"Mozilla/5.0\"",
+      "203.0.113.50 - - [05/Dec/2026:11:50:00 +0000] \"GET /download?file=%2E%2E%2F%2E%2E%2Fetc%2Fpasswd HTTP/1.1\" 400 512 \"-\" \"Mozilla/5.0\"",
+      "203.0.113.50 - - [05/Dec/2026:11:51:00 +0000] \"GET /download?file=%252E%252E%252F%252E%252E%252Fetc%252Fpasswd HTTP/1.1\" 400 512 \"-\" \"Mozilla/5.0\"",
+      "203.0.113.50 - - [05/Dec/2026:11:52:00 +0000] \"GET /download?file=%c0%ae%c0%ae%c0%af%c0%ae%c0%ae%c0%afetc%c0%afpasswd HTTP/1.1\" 400 512 \"-\" \"Mozilla/5.0\""
+    ],
+    "no_match": [
+      "198.51.100.7 - - [02/Dec/2026:10:09:10 +0000] \"GET /download?file=report.pdf HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0\"",
+      "203.0.113.50 - - [05/Dec/2026:11:53:00 +0000] \"GET /download?file=report.pdf HTTP/1.1\" 400 512 \"-\" \"Mozilla/5.0\""
+    ]
+  }
+}

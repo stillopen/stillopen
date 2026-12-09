@@ -1,0 +1,21 @@
+{
+  "plain": {
+    "headline": "A database function that runs with its owner's rights was added",
+    "meaning": "A function was created or changed with SECURITY DEFINER, so it runs with its owner's rights and skips the caller's access rules. In a schema the API serves, anyone with the public key can call it unless EXECUTE is revoked.",
+    "next": "Check that the function was meant to be like this, that it sets search_path and that it checks who is calling. If it should not be public, revoke EXECUTE from anon and authenticated or move it to a schema the API does not serve."
+  },
+  "tests": {
+    "source": "supabase-postgres",
+    "placeholders": {},
+    "match": [
+      {"type": "log-entry", "data": {"id": "f7586259-a9ec-55b1-b9c6-219e47456d91", "timestamp": 1796551200000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "statement: CREATE OR REPLACE FUNCTION public.grant_credits(amount int) RETURNS void LANGUAGE plpgsql SECURITY DEFINER AS $$\nbegin\n  update public.wallets set credits = credits + amount;\nend;\n$$;", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.24", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}},
+      {"type": "log-entry", "data": {"id": "0b24f7ab-5119-5406-b69c-a6b20a7f3c30", "timestamp": 1796551380000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "statement: alter function public.lookup_email(text) security definer;", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "198.51.100.31", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}}
+    ],
+    "no_match": [
+      {"type": "log-entry", "data": {"id": "cdb88135-ff52-5652-9a44-0a39a5826ffe", "timestamp": 1796551200000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "statement: CREATE FUNCTION public.total(a int, b int) RETURNS int LANGUAGE sql SECURITY INVOKER AS $$ select a + b $$;", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.24", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}},
+      {"type": "log-entry", "data": {"id": "19e1b282-050d-5af3-9d8c-b41ce90bac3c", "timestamp": 1796551260000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "statement: ALTER FUNCTION public.lookup_email(text) SECURITY INVOKER;", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.24", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}},
+      {"type": "log-entry", "data": {"id": "ce6e5103-7cc8-5011-a5b2-59d21f88fbcd", "timestamp": 1796551320000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "statement: CREATE OR REPLACE FUNCTION storage.search(prefix text) RETURNS SETOF text LANGUAGE plpgsql SECURITY DEFINER AS $$ begin return; end; $$;", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "supabase_storage_admin", "parsed.database_name": "postgres", "parsed.connection_from": "192.0.2.5", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}},
+      {"type": "log-entry", "data": {"id": "41602aa9-c605-5820-925b-ab5a91716562", "timestamp": 1796551380000000, "source": "postgres_logs", "severity_text": "ERROR", "event_message": "must be owner of function lookup_email", "log_attributes": {"parsed.error_severity": "ERROR", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.24", "parsed.sql_state_code": "42501", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend", "parsed.query": "ALTER FUNCTION public.lookup_email(text) SECURITY DEFINER"}}}
+    ]
+  }
+}

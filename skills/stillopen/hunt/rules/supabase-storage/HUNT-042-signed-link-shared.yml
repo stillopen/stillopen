@@ -1,0 +1,49 @@
+title: One signed file link used from three or more addresses
+id: f9b6facf-bf95-52fe-87ff-0632b67f8702
+status: experimental
+description: Detects one signed storage link (the same token, kept as a hash) used from three or more client addresses within a day. A signed link works for anyone who holds it, so a link that has spread can leak a private file. Apps also sign long-lived links on purpose for images many people see, such as avatars, so this is a lead, not an alert; image transformations (/render/image/sign/), which such pages use, are left out.
+references:
+    - https://supabase.com/docs/guides/observability/log-field-reference
+    - https://supabase.com/docs/reference/javascript/storage-from-createsignedurl
+    - https://attack.mitre.org/techniques/T1550/001/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.defense-evasion
+    - attack.t1550.001
+    - attack.collection
+    - attack.t1530
+correlation:
+    type: value_count
+    rules:
+        - stillopen_storage_signed_link_used
+    group-by:
+        - signed_link
+    timespan: 24h
+    condition:
+        gte: 3
+        field: client_ip
+falsepositives:
+    - A link shared on purpose with several people, or a long-lived signed link to an image many people see
+    - Chat and mail apps that fetch a preview of a pasted link from their own servers
+level: low
+---
+title: Signed storage link used
+id: 1fecb15d-053b-5424-a938-be3f372c009e
+name: stillopen_storage_signed_link_used
+status: experimental
+description: A file read through a signed Supabase Storage link, not through an image transformation.
+author: stillopen
+date: 2026-12-07
+logsource:
+    product: supabase
+    service: storage
+detection:
+    selection:
+        method: GET
+        access: sign
+        signed_link|exists: true
+    transformation:
+        path|contains: /render/image/
+    condition: selection and not transformation
+level: informational

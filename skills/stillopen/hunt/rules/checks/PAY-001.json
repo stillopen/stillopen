@@ -1,0 +1,67 @@
+{
+  "match": [
+    {
+      "created": 1764684600,
+      "data": {
+        "object": {
+          "customer": "cus_1",
+          "id": "sub_cheap1",
+          "items": {
+            "data": [
+              {
+                "price": {
+                  "id": "price_cheap"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "id": "evt_cheap1",
+      "livemode": true,
+      "object": "event",
+      "type": "customer.subscription.created"
+    }
+  ],
+  "no_match": [
+    {
+      "created": 1764684600,
+      "data": {
+        "object": {
+          "customer": "cus_1",
+          "id": "sub_pro1",
+          "items": {
+            "data": [
+              {
+                "price": {
+                  "id": "price_pro_monthly"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "id": "evt_pro1",
+      "livemode": true,
+      "object": "event",
+      "type": "customer.subscription.created"
+    },
+    {
+      "created": 1764684601,
+      "data": {
+        "object": {
+          "id": "ch_1"
+        }
+      },
+      "id": "evt_ch1",
+      "object": "event",
+      "type": "charge.succeeded"
+    }
+  ],
+  "placeholders": {
+    "approved_price_ids": [
+      "price_pro_monthly"
+    ]
+  },
+  "source": "stripe-events"
+}

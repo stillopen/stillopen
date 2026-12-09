@@ -1,0 +1,64 @@
+{
+  "source": "supabase-auth",
+  "placeholders": {},
+  "match": [
+    {
+      "method": "POST",
+      "path": "/signup",
+      "remote_addr": "203.0.113.70",
+      "status": 200,
+      "timestamp": "2026-12-02T10:00:00Z"
+    },
+    {
+      "method": "POST",
+      "path": "/token?grant_type=password",
+      "remote_addr": "203.0.113.70",
+      "status": 200,
+      "timestamp": "2026-12-02T10:00:30Z"
+    }
+  ],
+  "no_match": [
+    {
+      "method": "POST",
+      "path": "/signup",
+      "remote_addr": "198.51.100.71",
+      "status": 200,
+      "timestamp": "2026-12-02T11:00:00Z"
+    },
+    {
+      "method": "POST",
+      "path": "/token?grant_type=password",
+      "remote_addr": "198.51.100.71",
+      "status": 200,
+      "timestamp": "2026-12-02T11:03:00Z"
+    },
+    {
+      "method": "POST",
+      "path": "/signup",
+      "remote_addr": "198.51.100.72",
+      "status": 200,
+      "timestamp": "2026-12-02T12:00:00Z"
+    },
+    {
+      "method": "POST",
+      "path": "/token?grant_type=password",
+      "remote_addr": "198.51.100.73",
+      "status": 200,
+      "timestamp": "2026-12-02T12:00:20Z"
+    },
+    {
+      "method": "POST",
+      "path": "/signup",
+      "remote_addr": "198.51.100.74",
+      "status": 200,
+      "timestamp": "2026-12-02T13:00:00Z"
+    },
+    {
+      "method": "POST",
+      "path": "/token?grant_type=password",
+      "remote_addr": "198.51.100.74",
+      "status": 400,
+      "timestamp": "2026-12-02T13:00:15Z"
+    }
+  ]
+}

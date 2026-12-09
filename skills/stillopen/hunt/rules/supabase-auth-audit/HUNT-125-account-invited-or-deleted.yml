@@ -1,0 +1,30 @@
+title: Account invited or deleted by an admin
+id: 7e0409fe-0851-5630-8e90-9e9bf15414e8
+status: experimental
+description: Detects an account invited (user_invited) or deleted (user_deleted), from Supabase's auth audit log. Both are done through the admin functions, which need the service-role key or an admin's session; an invite to an address you do not know, or a deletion nobody asked for, means someone else holds that access. HUNT-054 reports bursts of deletions in the request logs.
+references:
+    - https://supabase.com/docs/guides/auth/audit-logs
+    - https://supabase.com/docs/reference/javascript/auth-admin-inviteuserbyemail
+    - https://supabase.com/docs/reference/javascript/auth-admin-deleteuser
+    - https://attack.mitre.org/techniques/T1136/
+    - https://attack.mitre.org/techniques/T1531/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.persistence
+    - attack.t1136
+    - attack.impact
+    - attack.t1531
+logsource:
+    product: supabase
+    service: auth_audit
+detection:
+    selection:
+        action:
+            - user_invited
+            - user_deleted
+    condition: selection
+falsepositives:
+    - Invites and deletions your team made on purpose
+    - An app that deletes accounts on request through the admin functions, which gives one hit per deletion
+level: low

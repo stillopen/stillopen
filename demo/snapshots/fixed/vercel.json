@@ -1,0 +1,14 @@
+{
+  "provider": "vercel",
+  "source": "fixture",
+  "collected_at": "2026-12-04T00:00:00Z",
+  "operations": ["project settings, recorded for the demo"],
+  "items": {
+    "project": {
+      "name": "acme-insights",
+      "framework": "nextjs",
+      "ssoProtection": {"deploymentType": "preview"},
+      "passwordProtection": null
+    }
+  }
+}

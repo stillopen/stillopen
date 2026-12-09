@@ -1,0 +1,41 @@
+title: Many sign-ups from one address
+id: cc45cb58-9ce7-54b6-ac02-7e38282b1082
+status: experimental
+description: Detects 20 or more sign-ups from one address within an hour, the shape of fake accounts made to abuse free plans, trials or referral credits.
+references:
+    - https://attack.mitre.org/techniques/T1585/
+author: stillopen
+date: 2026-12-04
+tags:
+    - attack.resource-development
+    - attack.t1585
+correlation:
+    type: event_count
+    rules:
+        - stillopen_signup
+    group-by:
+        - client_ip
+    timespan: 1h
+    condition:
+        gte: 20
+falsepositives:
+    - A class, office or event signing up together on one network
+level: medium
+---
+title: Sign-up
+id: 2ba8ecb3-4767-5d17-ac7d-e6a540fd4214
+name: stillopen_signup
+status: experimental
+description: A new account created in Supabase Auth.
+author: stillopen
+date: 2026-12-04
+logsource:
+    product: supabase
+    service: auth
+detection:
+    selection:
+        path: /signup
+        method: POST
+        status: 200
+    condition: selection
+level: informational

@@ -1,0 +1,39 @@
+title: Storm of database statement timeouts
+id: 6e1a5e4a-c5ea-5545-a474-a850e6a21961
+status: experimental
+description: Detects 20 or more statements cancelled by the statement timeout (SQLSTATE 57014) within 5 minutes. Expensive queries sent on purpose through the API, such as deep filters or huge ranges, can tie up the database for every user; a missing index can do the same.
+references:
+    - https://supabase.com/docs/guides/database/postgres/postgres-log-config
+    - https://supabase.com/docs/guides/database/postgres/timeouts
+    - https://attack.mitre.org/techniques/T1499/003/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.impact
+    - attack.t1499.003
+correlation:
+    type: event_count
+    rules:
+        - stillopen_db_statement_timeout
+    timespan: 5m
+    condition:
+        gte: 20
+falsepositives:
+    - A slow query of your own under ordinary load, such as one missing an index after a data import
+level: medium
+---
+title: Statement cancelled by the statement timeout
+id: 69d9f817-c69a-554b-b4a4-43aab33448b9
+name: stillopen_db_statement_timeout
+status: experimental
+description: A statement Postgres cancelled because it ran past the statement timeout.
+author: stillopen
+date: 2026-12-07
+logsource:
+    product: supabase
+    service: postgres
+detection:
+    selection:
+        event_message|contains: canceling statement due to statement timeout
+    condition: selection
+level: informational

@@ -1,0 +1,69 @@
+title: Collaborator added, then a workflow run by someone outside the list
+id: 40aa15e7-3233-5277-9df6-36e58e469777
+status: experimental
+description: Detects a collaborator added to a repository followed within 3 days by a workflow run in the same repository started by a user not in github_expected_actors through an event that needs write access (push, workflow_dispatch, schedule, release, repository_dispatch, deployment). GitHub's events name the new member and the run's starter in different fields, which a correlation cannot join, so the chain is by repository.
+references:
+    - https://docs.github.com/en/rest/using-the-rest-api/github-event-types
+    - https://docs.github.com/en/rest/actions/workflow-runs
+    - https://attack.mitre.org/techniques/T1098/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.persistence
+    - attack.t1098
+    - attack.initial-access
+    - attack.t1195.002
+correlation:
+    type: temporal_ordered
+    rules:
+        - stillopen_chain_collaborator_added
+        - stillopen_chain_outsider_run
+    group-by:
+        - repo
+    timespan: 3d
+falsepositives:
+    - A new teammate's first run before the list is updated
+level: high
+---
+title: Collaborator added
+id: 23e5a4a8-c770-550b-9162-42377f665d2a
+name: stillopen_chain_collaborator_added
+status: experimental
+description: 'Helper for the rule above: a MemberEvent with the action added.'
+author: stillopen
+date: 2026-12-07
+logsource:
+    product: github
+    service: events
+detection:
+    selection:
+        record: event
+        type: MemberEvent
+        action: added
+    condition: selection
+level: informational
+---
+title: Workflow run started by someone outside the list
+id: c9902874-1f35-56fe-924d-bf098ebb1017
+name: stillopen_chain_outsider_run
+status: experimental
+description: 'Helper for the rule above: a workflow run started, through an event that needs write access, by someone not in github_expected_actors.'
+author: stillopen
+date: 2026-12-07
+logsource:
+    product: github
+    service: events
+detection:
+    run:
+        record: workflow_run
+        run_event:
+            - push
+            - workflow_dispatch
+            - schedule
+            - release
+            - repository_dispatch
+            - deployment
+    expected_starter:
+        triggering_actor|expand: '%github_expected_actors%'
+    condition: run and not expected_starter
+level: informational

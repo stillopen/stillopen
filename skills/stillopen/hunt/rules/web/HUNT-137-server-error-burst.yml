@@ -1,0 +1,38 @@
+title: Burst of server errors for one address
+id: 8a86fa32-5971-5c17-8c0f-db3ca23e8bdb
+status: experimental
+description: Detects 20 or more requests from one address answered with a server error (status 500 or more) within 5 minutes. Someone fuzzing an app, sending input it does not expect, makes it fail like this, and the errors can show where a crash may become a way in. HUNT-045 counts errors per edge function.
+references:
+    - https://attack.mitre.org/techniques/T1595/002/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.reconnaissance
+    - attack.t1595.002
+correlation:
+    type: event_count
+    rules:
+        - stillopen_web_server_error
+    group-by:
+        - c-ip
+    timespan: 5m
+    condition:
+        gte: 20
+falsepositives:
+    - An outage that a busy client, such as a monitor, a CI job or an office, keeps calling
+level: low
+---
+title: Server error
+id: 0894aa3c-027a-58e1-b42c-a9cff2e4dc6c
+name: stillopen_web_server_error
+status: experimental
+description: A request answered with status 500 or more.
+author: stillopen
+date: 2026-12-07
+logsource:
+    category: webserver
+detection:
+    selection:
+        sc-status|gte: 500
+    condition: selection
+level: informational

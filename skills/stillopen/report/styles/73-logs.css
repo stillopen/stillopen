@@ -1,0 +1,48 @@
+/* Security Log hunt and Rules: the strip, the blocks, the rule tables and a rule's facts. */
+.vx-block { margin-top: 16px; }
+.vx-block > h2 { margin: 0 0 14px; font-weight: 500; }
+#lh-rule { scroll-margin-top: 80px; }
+
+.vx-strip { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 1px; background: var(--vx-line); }
+.vx-stat { display: flex; flex-direction: column; gap: 10px; padding: 16px 18px; background: var(--vx-panel); min-width: 0; }
+.vx-stat-wide { grid-column: span 2; }
+.vx-stat-n { font-family: var(--mono); font-size: 26px; font-weight: 500; letter-spacing: -0.02em; line-height: 1; }
+.vx-stat-when { font-size: 13px; letter-spacing: 0; line-height: 1.4; }
+.vx-gap { margin-top: 12px; }
+
+.vx-rule-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 12px; margin-bottom: 10px; }
+.vx-rule-head strong { font-weight: 500; font-size: 15px; }
+.vx-actions { display: flex; flex-wrap: wrap; gap: 18px; margin-top: 16px; }
+.vx-links { display: inline-flex; flex-direction: column; gap: 4px; }
+.vx-links a { color: var(--vx-ink); font-size: 13px; text-underline-offset: 3px; }
+.vx-table a.vx-mono { color: var(--vx-ink); white-space: nowrap; }
+.vx-table td.vx-mono { white-space: nowrap; }
+.vx-inline-link { margin-left: 12px; }
+.vx-rules-table td:nth-child(3) { min-width: 200px; }
+.vx-src.is-empty td { color: var(--vx-dim); }
+
+/* Where to look first: levels, busiest days and tactics side by side, then what was seen most across the width. */
+.vx-first { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; margin-top: 14px; background: var(--vx-line); }
+.vx-first-part { padding: 14px 16px 16px; background: var(--vx-panel); min-width: 0; }
+.vx-first-part > h3 { margin: 0 0 10px; font-weight: 500; }
+.vx-first-wide { grid-column: 1 / -1; }
+.vx-first-seen { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px 28px; }
+.vx-first-seen h4 { margin: 0 0 4px; font-weight: 500; }
+.vx-first-table { width: 100%; }
+/* A long value takes the room left and ends in an ellipsis; its whole text is in the title. */
+.vx-first-table td.vx-first-value { max-width: 0; width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.vx-first-tactic { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 140px; }
+
+.vx-facts { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 10px 18px; margin: 18px 0 0; font-size: 14px; }
+.vx-facts dt { padding-top: 3px; }
+.vx-facts dd { margin: 0; }
+
+@media (max-width: 900px) {
+  /* Two columns: pack the cells so none is left empty, and let the last one take its row. */
+  .vx-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-flow: dense; }
+  .vx-strip .vx-stat:last-child { grid-column: 1 / -1; }
+  .vx-first { grid-template-columns: minmax(0, 1fr); }
+  .vx-table { display: block; overflow-x: auto; }
+  .vx-facts { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .vx-facts dd + dt { margin-top: 8px; }
+}

@@ -1,0 +1,219 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "stillopen report view model",
+  "description": "What the report draws, prepared by lib/viewmodel.py from a merged report. Findings, checks and rules are referred to by id.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["view_version", "door", "counts", "plain", "signs", "logs", "rules", "coverage", "checked", "security", "hunt",
+               "leads"],
+  "properties": {
+    "view_version": {"const": 1},
+    "door": {
+      "type": "object", "additionalProperties": false, "required": ["headline", "sub", "app"],
+      "properties": {"headline": {"type": "string", "minLength": 1, "maxLength": 79},
+                     "sub": {"type": "string", "minLength": 1}, "app": {"type": "string"}}
+    },
+    "counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["severity", "areas", "found_by", "checks_by", "outcomes", "findings", "checks"],
+      "properties": {
+        "severity": {"type": "array", "items": {"$ref": "#/$defs/count"}},
+        "areas": {"type": "array", "items": {
+          "type": "object", "additionalProperties": false, "required": ["area", "name", "count"],
+          "properties": {"area": {"type": "string"}, "name": {"type": "string"}, "count": {"type": "integer"}}}},
+        "found_by": {"$ref": "#/$defs/kinds"},
+        "checks_by": {"$ref": "#/$defs/kinds"},
+        "outcomes": {
+          "type": "object", "additionalProperties": false,
+          "required": ["failed", "could_not_check", "passed", "not_applicable"],
+          "properties": {"failed": {"type": "integer"}, "could_not_check": {"type": "integer"},
+                         "passed": {"type": "integer"}, "not_applicable": {"type": "integer"}}},
+        "findings": {"type": "integer"},
+        "checks": {"type": "integer"}
+      }
+    },
+    "plain": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["case", "headline", "lede", "counts", "urgent", "first", "more", "copy_label", "cards",
+                   "not_covered"],
+      "properties": {
+        "case": {"enum": ["now", "soon", "worth", "none", "unchecked"]},
+        "headline": {"type": "string", "minLength": 1, "maxLength": 79},
+        "lede": {"type": "array", "minItems": 1, "items": {
+          "type": "object", "additionalProperties": false, "required": ["text", "hot"],
+          "properties": {"text": {"type": "string", "minLength": 1}, "hot": {"type": "boolean"}}}},
+        "counts": {"type": "array", "items": {"$ref": "#/$defs/count"}},
+        "urgent": {"type": "array", "items": {"type": "string"}},
+        "first": {"type": "array", "items": {"type": "string"}},
+        "more": {"type": "string"},
+        "copy_label": {"type": "string"},
+        "cards": {"type": "object", "additionalProperties": {
+          "type": "object", "required": ["urgency", "area", "place", "line", "signs", "logs", "sure", "evidence"],
+          "properties": {
+            "sure": {"enum": ["Strong evidence", "Likely", "Possible"]},
+            "evidence": {"type": "array", "items": {
+              "type": "object", "additionalProperties": false, "required": ["kind", "label"],
+              "properties": {"kind": {"enum": ["code", "settings", "reasoning", "seen_live", "confirmed_live", "logs"]},
+                             "label": {"type": "string", "minLength": 1}}}}}}},
+        "not_covered": {"type": "array", "items": {
+          "type": "object", "additionalProperties": false, "required": ["kind", "text"],
+          "properties": {"kind": {"enum": ["settings", "scan", "routes", "logs", "checks", "hidden"]},
+                         "text": {"type": "string", "minLength": 1},
+                         "details": {"type": "array", "items": {"type": "string", "minLength": 1}}}}}
+      }
+    },
+    "signs": {"type": "array", "items": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "check_id", "severity", "hits", "first", "last"],
+      "properties": {"id": {"type": "string"}, "check_id": {"type": "string"},
+                     "severity": {"enum": ["critical", "high", "medium", "low", "info"]},
+                     "hits": {"type": "integer"},
+                     "first": {"type": ["string", "null"]}, "last": {"type": ["string", "null"]}}}},
+    "logs": {
+      "type": "object",
+      "required": ["hunted", "buckets"],
+      "properties": {
+        "hunted": {"type": "boolean"},
+        "start": {"type": "string"}, "end": {"type": "string"}, "bucket_seconds": {"type": "integer", "minimum": 60},
+        "not_drawn": {"type": "integer", "minimum": 0},
+        "buckets": {"type": "array", "items": {
+          "type": "object", "additionalProperties": false, "required": ["start", "total", "levels"],
+          "properties": {"start": {"type": "string"}, "total": {"type": "integer"}, "levels": {"type": "object"}}}}
+      }
+    },
+    "rules": {"type": "array", "items": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "title", "level", "origin", "hits", "first", "last", "findings", "sources", "yaml", "file"],
+      "properties": {"id": {"type": "string"}, "title": {"type": "string"}, "level": {"type": "string"},
+                     "origin": {"type": "string"}, "hits": {"type": "integer"},
+                     "first": {"type": ["string", "null"]}, "last": {"type": ["string", "null"]},
+                     "findings": {"type": "array", "items": {"type": "string"}},
+                     "sources": {"type": "array", "items": {"type": "string"}},
+                     "yaml": {"type": "string"}, "file": {"type": "string"}}}},
+    "coverage": {"type": "array", "items": {
+      "type": "object", "additionalProperties": false, "required": ["area", "name", "counts", "checks"],
+      "properties": {"area": {"type": "string"}, "name": {"type": "string"}, "counts": {"type": "object"},
+                     "checks": {"type": "array", "items": {
+                       "type": "object", "additionalProperties": false, "required": ["id", "outcome", "text"],
+                       "properties": {"id": {"type": "string"},
+                                      "outcome": {"enum": ["failed", "could_not_check", "passed", "not_applicable"]},
+                                      "text": {"type": "string", "minLength": 1}}}}}}},
+    "security": {
+      "type": "object", "additionalProperties": false,
+      "required": ["headline", "sub", "top", "signs", "left_out", "confidence"],
+      "properties": {
+        "headline": {"type": "string", "minLength": 1, "maxLength": 79}, "sub": {"type": "string", "minLength": 1},
+        "left_out": {"type": "string"},
+        "top": {"type": "array", "maxItems": 8, "items": {"type": "string"}},
+        "signs": {"type": "integer", "minimum": 0},
+        "confidence": {"type": "array", "items": {
+          "type": "object", "additionalProperties": false, "required": ["confidence", "label", "count"],
+          "properties": {"confidence": {"enum": ["high", "medium", "low"]}, "label": {"type": "string"},
+                         "count": {"type": "integer", "minimum": 0}}}}
+      }
+    },
+    "hunt": {"anyOf": [
+      {"type": "object", "additionalProperties": false, "required": ["hunted", "note"],
+       "properties": {"hunted": {"const": false}, "note": {"type": "string", "minLength": 1}}},
+      {"type": "object", "additionalProperties": false,
+       "required": ["hunted", "note", "hits", "events", "matched", "rules_ran", "rules_not_run", "start", "end", "sources",
+                    "not_run", "blind", "files_not_read", "warnings", "pseudonyms", "detail"],
+       "properties": {
+         "hunted": {"const": true}, "note": {"type": "string", "minLength": 1},
+         "hits": {"type": "integer", "minimum": 0}, "events": {"type": "integer", "minimum": 0},
+         "matched": {"type": "integer", "minimum": 0}, "rules_ran": {"type": "integer", "minimum": 0},
+         "rules_not_run": {"type": "integer", "minimum": 0},
+         "start": {"type": ["string", "null"]}, "end": {"type": ["string", "null"]},
+         "sources": {"type": "array", "items": {
+           "type": "object", "additionalProperties": false,
+           "required": ["source", "label", "events", "first", "last", "files", "skipped", "partial"],
+           "properties": {"source": {"type": "string"}, "label": {"type": "string"}, "events": {"type": "integer"},
+                          "first": {"type": ["string", "null"]}, "last": {"type": ["string", "null"]},
+                          "files": {"type": "integer", "minimum": 0}, "skipped": {"type": "integer", "minimum": 0},
+                          "partial": {"type": "string"}}}},
+         "not_run": {"type": "array", "items": {
+           "type": "object", "additionalProperties": false, "required": ["id", "title", "reason"],
+           "properties": {"id": {"type": "string"}, "title": {"type": "string"}, "reason": {"type": "string"}}}},
+         "blind": {"type": "array", "items": {
+           "type": "object", "additionalProperties": false, "required": ["id", "title", "fields"],
+           "properties": {"id": {"type": "string"}, "title": {"type": "string"},
+                          "fields": {"type": "array", "items": {"type": "string"}}}}},
+         "files_not_read": {"type": "array", "items": {
+           "type": "object", "additionalProperties": false, "required": ["path", "reason"],
+           "properties": {"path": {"type": "string"}, "reason": {"type": "string"}}}},
+         "warnings": {"type": "array", "items": {"type": "string"}},
+         "pseudonyms": {"type": "boolean"},
+         "detail": {"anyOf": [{"type": "null"}, {
+           "type": "object", "additionalProperties": false,
+           "required": ["reduction", "levels", "busiest", "entities", "tactics"],
+           "properties": {
+             "reduction": {"type": "object", "additionalProperties": false,
+                           "required": ["events_with_hits", "events", "percent"],
+                           "properties": {"events_with_hits": {"type": "integer"}, "events": {"type": "integer"},
+                                          "percent": {"type": "number"}}},
+             "levels": {"type": "array", "items": {
+               "type": "object", "additionalProperties": false, "required": ["level", "hits", "rules"],
+               "properties": {"level": {"type": "string"}, "hits": {"type": "integer"}, "rules": {"type": "integer"}}}},
+             "busiest": {"type": "array", "items": {
+               "type": "object", "additionalProperties": false, "required": ["level", "day", "hits"],
+               "properties": {"level": {"type": "string"}, "day": {"type": "string"}, "hits": {"type": "integer"}}}},
+             "entities": {"type": "array", "items": {
+               "type": "object", "additionalProperties": false, "required": ["kind", "label", "items"],
+               "properties": {"kind": {"type": "string"}, "label": {"type": "string"},
+                              "items": {"type": "array", "items": {
+                                "type": "object", "additionalProperties": false, "required": ["value", "hits", "level"],
+                                "properties": {"value": {"type": "string"}, "hits": {"type": "integer"},
+                                               "level": {"type": "string"}}}}}}},
+             "tactics": {"type": "array", "items": {
+               "type": "object", "additionalProperties": false, "required": ["name", "hits", "rules"],
+               "properties": {"name": {"type": "string"}, "hits": {"type": "integer"}, "rules": {"type": "integer"}}}}
+           }}]}
+       }}
+    ]},
+    "checked": {
+      "type": "object", "additionalProperties": false, "required": ["headline", "lede", "counts", "tags", "limits"],
+      "properties": {
+        "headline": {"type": "string", "minLength": 1, "maxLength": 79},
+        "lede": {"type": "array", "items": {
+          "type": "object", "additionalProperties": false, "required": ["text", "hot"],
+          "properties": {"text": {"type": "string", "minLength": 1}, "hot": {"type": "boolean"}}}},
+        "counts": {"type": "array", "minItems": 4, "maxItems": 4, "items": {
+          "type": "object", "additionalProperties": false, "required": ["outcome", "label", "count"],
+          "properties": {"outcome": {"enum": ["failed", "could_not_check", "passed", "not_applicable"]},
+                         "label": {"type": "string", "minLength": 1}, "count": {"type": "integer", "minimum": 0}}}},
+        "tags": {"type": "object", "additionalProperties": false,
+                 "required": ["failed", "could_not_check", "passed", "not_applicable"],
+                 "properties": {"failed": {"type": "string"}, "could_not_check": {"type": "string"},
+                                "passed": {"type": "string"}, "not_applicable": {"type": "string"}}},
+        "limits": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}
+      }
+    },
+    "leads": {
+      "type": "object", "additionalProperties": false, "required": ["headline", "lede", "rows"],
+      "properties": {
+        "headline": {"type": "string", "minLength": 1, "maxLength": 79},
+        "lede": {"type": "string", "minLength": 1},
+        "rows": {"type": "array", "items": {
+          "type": "object", "additionalProperties": false,
+          "required": ["route", "path", "place", "same", "paid_only", "finding"],
+          "properties": {"route": {"type": "string"}, "path": {"type": "string"}, "place": {"type": "string"},
+                         "same": {"type": "string"}, "paid_only": {"type": "string"},
+                         "finding": {"type": ["string", "null"]}}}}
+      }
+    }
+  },
+  "$defs": {
+    "count": {
+      "type": "object", "additionalProperties": false, "required": ["severity", "label", "count"],
+      "properties": {"severity": {"enum": ["critical", "high", "medium", "low", "info"]},
+                     "label": {"type": "string"}, "count": {"type": "integer"}}
+    },
+    "kinds": {
+      "type": "object", "additionalProperties": false, "required": ["code", "config", "reasoning", "probe"],
+      "properties": {"code": {"type": "integer"}, "config": {"type": "integer"}, "reasoning": {"type": "integer"},
+                     "probe": {"type": "integer"}}
+    }
+  }
+}

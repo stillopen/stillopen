@@ -1,0 +1,20 @@
+{
+  "plain": {
+    "headline": "A new way to send out your logs or start builds was added",
+    "meaning": "A log drain, an outgoing notification or a deploy hook was created in Vercel. Drains and notifications send your logs and events to another address; a deploy hook lets anyone with its address start a build.",
+    "next": "Check where it sends data in the Vercel settings. Delete any drain or hook your team did not set up."
+  },
+  "tests": {
+    "source": "vercel-activity",
+    "placeholders": {},
+    "match": [
+      {"createdAt": 1796464800000, "id": "uev_00026", "principal": {"email": "intruder.example@acme.example", "type": "user", "username": "intruder_example"}, "principalId": "usr_int001", "text": "intruder_example created a log drain to collector.attacker.example", "tokenId": "tkn_int001", "type": "drain-created", "userId": "usr_int001", "viaIds": []},
+      {"createdAt": 1796464830000, "id": "uev_00027", "principal": {"email": "intruder.example@acme.example", "type": "user", "username": "intruder_example"}, "principalId": "usr_int001", "text": "intruder_example created a log drain", "tokenId": "tkn_int001", "type": "log-drain-created", "userId": "usr_int001", "viaIds": []},
+      {"createdAt": 1796464860000, "id": "uev_00028", "principal": {"email": "intruder.example@acme.example", "type": "user", "username": "intruder_example"}, "principalId": "usr_int001", "text": "intruder_example created deploy hook nightly for acme-web", "tokenId": "tkn_int001", "type": "deploy-hook-created", "userId": "usr_int001", "viaIds": []}
+    ],
+    "no_match": [
+      {"createdAt": 1796464800000, "id": "uev_00029", "principal": {"email": "owner.example@acme.example", "type": "user", "username": "owner_example"}, "principalId": "usr_own001", "text": "owner_example deleted a log drain", "tokenId": "tkn_own001", "type": "drain-deleted", "userId": "usr_own001", "viaIds": []},
+      {"createdAt": 1796464860000, "id": "uev_00030", "principal": {"email": "owner.example@acme.example", "type": "user", "username": "owner_example"}, "principalId": "usr_own001", "text": "owner_example installed an integration", "tokenId": "tkn_own001", "type": "integration-installed", "userId": "usr_own001", "viaIds": []}
+    ]
+  }
+}

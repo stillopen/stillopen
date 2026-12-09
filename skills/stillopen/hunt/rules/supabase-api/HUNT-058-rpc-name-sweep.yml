@@ -1,0 +1,42 @@
+title: One address tries many database function names that do not exist
+id: 15f299e8-2ebb-5df8-b994-160f46e23e63
+status: experimental
+description: Detects calls to 10 or more different database functions (/rest/v1/rpc/) answered 404 for one address within 10 minutes. PostgREST answers 404 when no such function exists, so this is someone looking for functions they can call. HUNT-011 counts failing calls of any kind.
+references:
+    - https://supabase.com/docs/guides/database/functions
+    - https://attack.mitre.org/techniques/T1595/003/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.reconnaissance
+    - attack.t1595.003
+correlation:
+    type: value_count
+    rules:
+        - stillopen_api_rpc_not_found
+    group-by:
+        - client_ip
+    timespan: 10m
+    condition:
+        gte: 10
+        field: rpc
+falsepositives:
+    - An old app version calling functions that were renamed or removed (it repeats a few names, so it rarely reaches ten)
+level: medium
+---
+title: Database function not found
+id: c4835875-9f39-5a38-9939-b8065dd0dc46
+name: stillopen_api_rpc_not_found
+status: experimental
+description: A call to a database function through the REST API that answered 404.
+author: stillopen
+date: 2026-12-07
+logsource:
+    product: supabase
+    service: api_gateway
+detection:
+    selection:
+        rpc|exists: true
+        status: 404
+    condition: selection
+level: informational

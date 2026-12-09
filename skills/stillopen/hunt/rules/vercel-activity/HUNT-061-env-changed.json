@@ -1,0 +1,20 @@
+{
+  "plain": {
+    "headline": "Your app's environment settings were changed",
+    "meaning": "An environment variable was added, edited or deleted in Vercel. These hold keys and addresses your app uses, so a change can send payments or data somewhere else.",
+    "next": "Confirm someone on your team made the change. If not, put the old value back, rotate the keys involved and check who else has access to the team."
+  },
+  "tests": {
+    "source": "vercel-activity",
+    "placeholders": {},
+    "match": [
+      {"createdAt": 1796464800000, "id": "uev_00007", "principal": {"email": "intruder.example@acme.example", "type": "user", "username": "intruder_example"}, "principalId": "usr_int001", "text": "intruder_example updated DATABASE_URL in acme-web", "tokenId": "tkn_int001", "type": "env-variable-edit", "userId": "usr_int001", "viaIds": []},
+      {"createdAt": 1796464860000, "id": "uev_00008", "principal": {"email": "owner.example@acme.example", "type": "user", "username": "owner_example"}, "principalId": "usr_own001", "text": "owner_example deleted a shared environment variable", "tokenId": "tkn_own001", "type": "shared-env-variable-delete", "userId": "usr_own001", "viaIds": []}
+    ],
+    "no_match": [
+      {"createdAt": 1796464800000, "id": "uev_00009", "principal": {"email": "owner.example@acme.example", "type": "user", "username": "owner_example"}, "principalId": "usr_own001", "text": "owner_example revealed DATABASE_URL in acme-web", "tokenId": "tkn_own001", "type": "env-variable-read", "userId": "usr_own001", "viaIds": []},
+      {"createdAt": 1796464830000, "id": "uev_00010", "principal": {"email": "owner.example@acme.example", "type": "user", "username": "owner_example"}, "principalId": "usr_own001", "text": "owner_example revealed a shared environment variable", "tokenId": "tkn_own001", "type": "shared-env-variable-read", "userId": "usr_own001", "viaIds": []},
+      {"createdAt": 1796464860000, "id": "uev_00011", "principal": {"email": "owner.example@acme.example", "type": "user", "username": "owner_example"}, "principalId": "usr_own001", "text": "owner_example deployed acme-web", "tokenId": "tkn_own001", "type": "deployment", "userId": "usr_own001", "viaIds": []}
+    ]
+  }
+}

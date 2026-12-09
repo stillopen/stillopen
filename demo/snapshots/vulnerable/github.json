@@ -1,0 +1,22 @@
+{
+  "provider": "github",
+  "source": "fixture",
+  "collected_at": "2026-12-04T00:00:00Z",
+  "operations": ["repository, default branch and branch rules, recorded for the demo"],
+  "items": {
+    "repository": {
+      "full_name": "acme-insights/app",
+      "private": true,
+      "default_branch": "main",
+      "security_and_analysis": {
+        "secret_scanning": {"status": "disabled"},
+        "secret_scanning_push_protection": {"status": "disabled"}
+      }
+    },
+    "default_branch": {
+      "name": "main",
+      "protected": false
+    },
+    "branch_rules": []
+  }
+}

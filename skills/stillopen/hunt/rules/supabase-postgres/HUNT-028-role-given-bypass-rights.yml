@@ -1,0 +1,37 @@
+title: Database role given superuser, bypass, replication or role-creation rights
+id: 72077cbb-6a66-5dcd-b232-e39b40af746e
+status: experimental
+description: Detects CREATE or ALTER ROLE (or USER, GROUP) with SUPERUSER, BYPASSRLS, CREATEROLE or REPLICATION. BYPASSRLS skips every policy, CREATEROLE lets the role make and change other roles, REPLICATION lets it stream every change out of the database, and SUPERUSER can do anything. Given to anon or authenticated, BYPASSRLS opens every table to the public. User mappings are left out. Only the statement line counts (line_kind statement), so a refused attempt, logged again as an error, counts once. Statements by Supabase's own service roles (their migrations) are left out.
+references:
+    - https://supabase.com/docs/guides/database/postgres/postgres-log-config
+    - https://www.postgresql.org/docs/current/sql-alterrole.html
+    - https://attack.mitre.org/techniques/T1098/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.persistence
+    - attack.privilege-escalation
+    - attack.t1098
+logsource:
+    product: supabase
+    service: postgres
+detection:
+    statement_line:
+        line_kind: statement
+    selection:
+        statement|re|i: '\b(?:create|alter)(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+(?:role|user|group)(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+[^;]{0,1000}?\b(?:superuser|bypassrls|createrole|replication)\b'
+    user_mapping:
+        statement|re|i: '\b(?:create|alter)(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+user(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+mapping\b'
+    platform:
+        user_name:
+            - supabase_admin
+            - supabase_auth_admin
+            - supabase_storage_admin
+            - supabase_realtime_admin
+            - supabase_functions_admin
+            - supabase_replication_admin
+    condition: statement_line and selection and not user_mapping and not platform
+falsepositives:
+    - A trusted job that must read every row, such as an analytics export, given BYPASSRLS on purpose
+    - A replication user made on purpose for a read replica or a data warehouse
+level: high

@@ -1,0 +1,32 @@
+title: Stripe API key created with no expiry or no address limit
+id: 358a8a94-7b86-5cab-91aa-45ec11aba7da
+status: experimental
+description: Detects a live Stripe API key created (api_key_created) with no expiry (api_key_expires false) or no list of addresses it may be used from (api_key_ip_allowlist false), from the Stripe activity log. Such a key works from anywhere for ever once it leaks. Publishable keys are public by design and left out; so are an entry that does not say either, and sandboxes. HUNT-092 reports every live key created.
+references:
+    - https://docs.stripe.com/activity-logs
+    - https://docs.stripe.com/api/v2/iam/activity-logs/object
+    - https://docs.stripe.com/keys-best-practices
+    - https://attack.mitre.org/techniques/T1098/001/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.persistence
+    - attack.t1098.001
+logsource:
+    product: stripe
+    service: activity
+detection:
+    selection:
+        type: api_key_created
+    no_expiry:
+        api_key_expires: false
+    no_address_list:
+        api_key_ip_allowlist: false
+    publishable:
+        api_key_type: publishable_key
+    sandbox:
+        livemode: false
+    condition: selection and (no_expiry or no_address_list) and not publishable and not sandbox
+falsepositives:
+    - Most keys are made this way; the rule is a reminder to set an expiry and the addresses of your servers
+level: low

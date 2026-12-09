@@ -1,0 +1,22 @@
+{
+  "plain": {
+    "headline": "Someone not on your list read your app's secret settings",
+    "meaning": "A Vercel user who is not on your list of expected people pulled or revealed your environment variables. Those usually hold your database, payment and signing keys.",
+    "next": "Find that user in your Vercel team. If you do not know them, remove them, rotate every key in those variables and check what the keys were used for."
+  },
+  "tests": {
+    "source": "vercel-activity",
+    "placeholders": {"vercel_expected_principals": ["owner_example", "usr_ci0001", "ops.lead@acme.example"]},
+    "match": [
+      {"createdAt": 1796464800000, "id": "uev_00001", "principal": {"email": "intruder.example@acme.example", "type": "user", "username": "intruder_example"}, "principalId": "usr_int001", "text": "intruder_example pulled environment variables for acme-web", "tokenId": "tkn_int001", "type": "env-variable-read:cli:env:pull", "userId": "usr_int001", "viaIds": []},
+      {"createdAt": 1796464860000, "id": "uev_00002", "principal": {"email": "intruder.example@acme.example", "type": "user", "username": "intruder_example"}, "principalId": "usr_int001", "text": "intruder_example revealed STRIPE_SECRET_KEY in acme-web", "tokenId": "tkn_int001", "type": "env-variable-read", "userId": "usr_int001", "viaIds": []}
+    ],
+    "no_match": [
+      {"createdAt": 1796464800000, "id": "uev_00003", "principal": {"email": "owner.example@acme.example", "type": "user", "username": "owner_example"}, "principalId": "usr_own001", "text": "owner_example pulled environment variables for acme-web", "tokenId": "tkn_own001", "type": "env-variable-read:cli:env:pull", "userId": "usr_own001", "viaIds": []},
+      {"createdAt": 1796464830000, "id": "uev_00004", "principal": {"type": "user"}, "principalId": "usr_ci0001", "text": "a deploy job pulled environment variables", "tokenId": "tkn_ci0001", "type": "env-variable-read:cli:env:pull", "userId": "usr_ci0001", "viaIds": []},
+      {"createdAt": 1796464860000, "id": "uev_00005", "principal": {"email": "intruder.example@acme.example", "type": "user", "username": "intruder_example"}, "principalId": "usr_int001", "text": "intruder_example added DEBUG to acme-web", "tokenId": "tkn_int001", "type": "env-variable-add", "userId": "usr_int001", "viaIds": []},
+      {"createdAt": 1796464890000, "id": "uev_00006", "principal": {"email": "intruder.example@acme.example", "type": "user", "username": "intruder_example"}, "principalId": "usr_int001", "text": "intruder_example deployed acme-web", "tokenId": "tkn_int001", "type": "deployment", "userId": "usr_int001", "viaIds": []},
+      {"createdAt": 1796464920000, "id": "uev_09100", "principal": {"email": "ops.lead@acme.example", "type": "user", "username": "ops_lead"}, "principalId": "usr_ops001", "text": "ops_lead pulled environment variables for acme-web", "tokenId": "tkn_ops001", "type": "env-variable-read:cli:env:pull", "userId": "usr_ops001", "viaIds": []}
+    ]
+  }
+}

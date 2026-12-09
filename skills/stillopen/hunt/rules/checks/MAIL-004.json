@@ -1,0 +1,30 @@
+{
+  "match": [
+    {
+      "event": "certificate_issued",
+      "issuer": "Unfamiliar Trust CA",
+      "domain": "app.acme-insights.example",
+      "time": "2026-12-02T10:00:00Z"
+    }
+  ],
+  "no_match": [
+    {
+      "event": "certificate_issued",
+      "issuer": "Let's Encrypt",
+      "domain": "app.acme-insights.example",
+      "time": "2026-12-02T10:01:00Z"
+    },
+    {
+      "event": "certificate_renewed",
+      "issuer": "Unfamiliar Trust CA",
+      "domain": "app.acme-insights.example",
+      "time": "2026-12-02T10:02:00Z"
+    }
+  ],
+  "placeholders": {
+    "certificate_authorities": [
+      "Let's Encrypt"
+    ]
+  },
+  "source": "app"
+}

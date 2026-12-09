@@ -1,0 +1,18 @@
+{
+  "plain": {
+    "headline": "Someone made a copy of your private code on GitHub",
+    "meaning": "A private repository was forked. The fork holds your code and its history under another account.",
+    "next": "Check who forked it. If they should not have the code, remove their access, which deletes their fork, and rotate any key that was ever committed."
+  },
+  "tests": {
+    "source": "github-events",
+    "placeholders": {},
+    "match": [
+      {"actor": {"id": 5521, "login": "outsider_example"}, "created_at": "2026-12-05T10:00:00Z", "id": "44012350012", "payload": {"forkee": {"full_name": "outsider_example/app", "private": true}}, "public": false, "repo": {"id": 9911, "name": "owner_example/app"}, "type": "ForkEvent"}
+    ],
+    "no_match": [
+      {"actor": {"id": 5521, "login": "outsider_example"}, "created_at": "2026-12-05T10:00:00Z", "id": "44012350013", "payload": {"forkee": {"full_name": "outsider_example/app", "private": false}}, "public": true, "repo": {"id": 9911, "name": "owner_example/app"}, "type": "ForkEvent"},
+      {"actor": {"id": 5521, "login": "outsider_example"}, "created_at": "2026-12-05T10:01:00Z", "id": "44012350014", "payload": {"action": "started"}, "public": false, "repo": {"id": 9911, "name": "owner_example/app"}, "type": "WatchEvent"}
+    ]
+  }
+}

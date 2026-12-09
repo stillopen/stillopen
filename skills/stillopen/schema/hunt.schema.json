@@ -1,0 +1,306 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "stillopen hunt result",
+  "description": "What hunt.py writes to hunt.json: the logs read, every rule and its status, and the hits.",
+  "$ref": "#/$defs/hunt",
+  "$defs": {
+    "time": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$"},
+    "nullable_time": {"anyOf": [{"$ref": "#/$defs/time"}, {"type": "null"}]},
+    "nullable_string": {"type": ["string", "null"]},
+    "level": {"type": "string", "enum": ["informational", "low", "medium", "high", "critical"]},
+    "event": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "at", "source", "action", "text", "check_id", "status", "duration_ms", "url"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[a-z_]+:[0-9]+$"},
+        "at": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$"},
+        "source": {"type": "string", "enum": ["logs"]},
+        "action": {"type": "string", "enum": ["collect.approve", "collect.run", "hunt.start", "hunt.read",
+                                               "hunt.rules", "hunt.done"]},
+        "text": {"type": "string", "minLength": 1},
+        "check_id": {"$ref": "#/$defs/nullable_string"},
+        "status": {"$ref": "#/$defs/nullable_string"},
+        "duration_ms": {"type": ["integer", "null"]},
+        "url": {"$ref": "#/$defs/nullable_string"}
+      }
+    },
+    "file": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "events", "skipped", "skipped_lines", "outside_window", "duplicates"],
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "events": {"type": "integer"},
+        "skipped": {"type": "integer"},
+        "skipped_lines": {"type": "array", "items": {"type": "string"}},
+        "outside_window": {"type": "integer"},
+        "duplicates": {"type": "integer", "minimum": 0}
+      }
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "label", "files", "events", "first", "last", "fields_seen", "collected"],
+      "properties": {
+        "source": {"type": "string", "enum": ["supabase-auth", "supabase-auth-audit", "supabase-api",
+                                              "supabase-postgres", "supabase-pooler",
+                                              "supabase-storage", "supabase-functions", "vercel-requests",
+                                              "vercel-activity", "stripe-events", "stripe-activity",
+                                              "github-events", "webserver", "app"]},
+        "label": {"type": "string", "minLength": 1},
+        "files": {"type": "array", "items": {"$ref": "#/$defs/file"}},
+        "events": {"type": "integer"},
+        "first": {"$ref": "#/$defs/nullable_time"},
+        "last": {"$ref": "#/$defs/nullable_time"},
+        "fields_seen": {"type": "array", "items": {"type": "string"}},
+        "collected": {"type": ["object", "null"]}
+      }
+    },
+    "plain": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["headline", "meaning", "next"],
+      "properties": {
+        "headline": {"type": "string", "minLength": 1, "maxLength": 80},
+        "meaning": {"type": "string", "minLength": 1},
+        "next": {"type": "string", "minLength": 1}
+      }
+    },
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "uuid", "title", "level", "origin", "check_id", "type", "sources", "status", "reason",
+                   "blind_fields", "hits", "plain", "description", "falsepositives"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "uuid": {"$ref": "#/$defs/nullable_string"},
+        "title": {"type": "string", "minLength": 1},
+        "level": {"$ref": "#/$defs/level"},
+        "origin": {"type": "string", "enum": ["check", "pack", "user"]},
+        "check_id": {"$ref": "#/$defs/nullable_string"},
+        "type": {"type": "string", "enum": ["detection", "event_count", "value_count", "temporal",
+                                            "temporal_ordered", "correlation"]},
+        "sources": {"type": "array", "items": {"type": "string"}},
+        "status": {"type": "string", "enum": ["ran", "not_run", "no_logs", "not_loaded"]},
+        "reason": {"type": "string"},
+        "blind_fields": {"type": "array", "items": {"type": "string"}},
+        "hits": {"type": "integer"},
+        "tags": {"type": "array", "items": {"type": "string"}},
+        "plain": {"anyOf": [{"$ref": "#/$defs/plain"}, {"type": "null"}]},
+        "description": {"type": "string"},
+        "falsepositives": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ref", "time", "source", "fields"],
+      "properties": {
+        "ref": {"type": "string", "minLength": 1},
+        "time": {"$ref": "#/$defs/time"},
+        "source": {"type": "string"},
+        "fields": {"type": "object"}
+      }
+    },
+    "hit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "rule", "title", "level", "origin", "check_id", "time", "first", "last", "source", "group",
+                   "count", "distinct", "summary", "events", "more_events"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^hit-[0-9]{4,}$"},
+        "rule": {"type": "string", "minLength": 1},
+        "title": {"type": "string", "minLength": 1},
+        "level": {"$ref": "#/$defs/level"},
+        "origin": {"type": "string", "enum": ["check", "pack", "user"]},
+        "check_id": {"$ref": "#/$defs/nullable_string"},
+        "time": {"$ref": "#/$defs/time"},
+        "first": {"$ref": "#/$defs/time"},
+        "last": {"$ref": "#/$defs/time"},
+        "source": {"type": "string"},
+        "group": {"type": "object", "additionalProperties": {"type": "string"}},
+        "count": {"type": "integer"},
+        "distinct": {"type": ["integer", "null"]},
+        "summary": {"type": "string", "minLength": 1},
+        "events": {"type": "array", "items": {"$ref": "#/$defs/evidence"}},
+        "more_events": {"type": "integer"},
+        "standing": {"type": "boolean"}
+      }
+    },
+    "hunt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "tool", "version", "window", "sources", "files_not_read", "rules", "hits",
+                   "summary", "warnings", "run"],
+      "properties": {
+        "schema_version": {"const": "1.0"},
+        "tool": {"const": "stillopen"},
+        "version": {"type": "string"},
+        "window": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["from", "to"],
+          "properties": {"from": {"$ref": "#/$defs/nullable_time"}, "to": {"$ref": "#/$defs/nullable_time"}}
+        },
+        "sources": {"type": "array", "items": {"$ref": "#/$defs/source"}},
+        "files_not_read": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "reason"],
+            "properties": {"path": {"type": "string"}, "reason": {"type": "string"}}
+          }
+        },
+        "rules": {"type": "array", "items": {"$ref": "#/$defs/rule"}},
+        "hits": {"type": "array", "items": {"$ref": "#/$defs/hit"}},
+        "summary": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["by_level", "hits", "events", "rules", "duplicates"],
+          "properties": {
+            "by_level": {"type": "object", "additionalProperties": {"type": "integer"}},
+            "hits": {"type": "integer"},
+            "events": {"type": "integer"},
+            "rules": {"type": "object", "additionalProperties": {"type": "integer"}},
+            "duplicates": {"type": "integer", "minimum": 0},
+            "read": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["sources", "first", "last"],
+              "properties": {
+                "sources": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["source", "label", "events", "first", "last", "files", "unreadable"],
+                    "properties": {
+                      "source": {"type": "string"}, "label": {"type": "string"}, "events": {"type": "integer"},
+                      "first": {"$ref": "#/$defs/nullable_time"}, "last": {"$ref": "#/$defs/nullable_time"},
+                      "files": {"type": "integer"}, "unreadable": {"type": "integer"}
+                    }
+                  }
+                },
+                "first": {"$ref": "#/$defs/nullable_time"},
+                "last": {"$ref": "#/$defs/nullable_time"}
+              }
+            },
+            "reduction": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["events_with_hits", "events", "percent"],
+              "properties": {"events_with_hits": {"type": "integer"}, "events": {"type": "integer"},
+                             "percent": {"type": "number"}}
+            },
+            "levels": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["level", "hits", "rules"],
+                "properties": {"level": {"$ref": "#/$defs/level"}, "hits": {"type": "integer"},
+                               "rules": {"type": "integer"}}
+              }
+            },
+            "top_rules": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["rule", "title", "hits"],
+                  "properties": {"rule": {"type": "string"}, "title": {"type": "string"}, "hits": {"type": "integer"}}
+                }
+              }
+            },
+            "busiest_days": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["day", "hits"],
+                "properties": {"day": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+                               "hits": {"type": "integer"}}
+              }
+            },
+            "entities": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["value", "hits", "level", "first", "last"],
+                  "properties": {"value": {"type": "string"}, "hits": {"type": "integer"},
+                                 "level": {"$ref": "#/$defs/level"}, "first": {"$ref": "#/$defs/time"},
+                                 "last": {"$ref": "#/$defs/time"}}
+                }
+              }
+            },
+            "attack": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["tactics", "techniques"],
+              "properties": {
+                "tactics": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["tactic", "name", "hits", "rules"],
+                    "properties": {"tactic": {"type": "string"}, "name": {"type": "string"},
+                                   "hits": {"type": "integer"}, "rules": {"type": "integer"}}
+                  }
+                },
+                "techniques": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["id", "url", "hits", "rules"],
+                    "properties": {"id": {"type": "string", "pattern": "^T[0-9]{4}(\\.[0-9]{3})?$"},
+                                   "url": {"type": "string"}, "hits": {"type": "integer"},
+                                   "rules": {"type": "integer"}}
+                  }
+                }
+              }
+            }
+          }
+        },
+        "warnings": {"type": "array", "items": {"type": "string"}},
+        "filters": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["left_out"],
+          "properties": {
+            "include_tags": {"type": "array", "items": {"type": "string"}},
+            "exclude_tags": {"type": "array", "items": {"type": "string"}},
+            "include_rules": {"type": "array", "items": {"type": "string"}},
+            "exclude_rules": {"type": "array", "items": {"type": "string"}},
+            "statuses": {"type": "array", "items": {"type": "string"}},
+            "enable_noisy": {"type": "boolean"},
+            "left_out": {"type": "integer"}
+          }
+        },
+        "run": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["activity"],
+          "properties": {
+            "activity": {"type": "array", "items": {"$ref": "#/$defs/event"}},
+            "timing": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["seconds", "workers", "events_per_second"],
+              "properties": {"seconds": {"type": "number"}, "workers": {"type": "integer"},
+                             "events_per_second": {"type": "integer"}}
+            }
+          }
+        }
+      }
+    }
+  }
+}

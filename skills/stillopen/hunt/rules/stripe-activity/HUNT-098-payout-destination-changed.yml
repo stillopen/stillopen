@@ -1,0 +1,29 @@
+title: Stripe payout destination added or changed
+id: 97ed8853-62b4-5542-b0c3-f562f0142b70
+status: experimental
+description: Detects a payout destination added or updated, from the Stripe activity log. This covers the account's own bank account, which events may not; thieves add their own destination before the next payout. Sandbox entries are left out.
+references:
+    - https://docs.stripe.com/activity-logs
+    - https://docs.stripe.com/api/v2/iam/activity-logs/object
+    - https://attack.mitre.org/techniques/T1657/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.impact
+    - attack.t1657
+    - attack.persistence
+    - attack.t1098
+logsource:
+    product: stripe
+    service: activity
+detection:
+    selection:
+        type:
+            - payout_destination_added
+            - payout_destination_updated
+    sandbox:
+        livemode: false
+    condition: selection and not sandbox
+falsepositives:
+    - The finance team changing the bank account
+level: high

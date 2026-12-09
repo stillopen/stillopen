@@ -1,0 +1,28 @@
+title: Stripe account email or account holder's contact details changed
+id: 979bfa42-4549-5af3-8989-19889a5cdaf9
+status: experimental
+description: Detects account.updated events that change the account's email, or the email or phone of the person behind an individual account. Someone taking over an account changes where Stripe sends its notices and codes. Changes to a company's representative arrive as person events, which this rule does not read. Test mode is left out.
+references:
+    - https://docs.stripe.com/api/events/types
+    - https://attack.mitre.org/techniques/T1098/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.persistence
+    - attack.t1098
+logsource:
+    product: stripe
+    service: events
+detection:
+    selection:
+        type: account.updated
+        previous_attributes:
+            - email
+            - individual.email
+            - individual.phone
+    sandbox:
+        livemode: false
+    condition: selection and not sandbox
+falsepositives:
+    - The owner or a connected seller changing their own contact details
+level: medium

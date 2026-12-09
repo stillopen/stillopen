@@ -1,0 +1,31 @@
+title: Rows changed or deleted without signing in
+id: 69d3eda2-04d7-5555-87df-c9205ef6c805
+status: experimental
+description: Detects a PATCH, PUT or DELETE on a table through the REST API made with the public key and no signed-in user (jwt_role anon) that was answered 2xx. Few apps let visitors change or delete rows without an account, so it is someone testing whether your access rules let them. PostgREST answers 204 even when the access rules let no row change, so this shows an attempt the API took, not proof that a row changed; check the table's policies. New rows (POST) are left out, since forms that need no account add them.
+references:
+    - https://docs.postgrest.org/en/stable/references/api/tables_views.html
+    - https://supabase.com/docs/guides/database/postgres/row-level-security
+    - https://attack.mitre.org/techniques/T1565/001/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.impact
+    - attack.t1565.001
+    - attack.t1485
+logsource:
+    product: supabase
+    service: api_gateway
+detection:
+    selection:
+        method:
+            - PATCH
+            - PUT
+            - DELETE
+        table|exists: true
+        jwt_role: anon
+        status|gte: 200
+        status|lt: 300
+    condition: selection
+falsepositives:
+    - An app that lets visitors without an account edit or delete shared rows, such as a guest list or a public board
+level: medium

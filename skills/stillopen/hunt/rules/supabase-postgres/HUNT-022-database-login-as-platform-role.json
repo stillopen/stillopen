@@ -1,0 +1,21 @@
+{
+  "plain": {
+    "headline": "Someone tried to log in to the database as a Supabase system account",
+    "meaning": "A database login was refused for an account that only Supabase's own services use, or that never logs in at all (anon, authenticated, service_role). Your app never connects this way, so someone is probing for a way in.",
+    "next": "Note the address and look for other database and pooler errors from it. Turn on network restrictions in the Supabase dashboard so only your own addresses can reach the database, and contact Supabase support if it goes on."
+  },
+  "tests": {
+    "source": "supabase-postgres",
+    "placeholders": {},
+    "match": [
+      {"type": "log-entry", "data": {"id": "d84b6502-a178-50fe-b3b0-00f803e9d652", "timestamp": 1796551200000000, "source": "postgres_logs", "severity_text": "FATAL", "event_message": "password authentication failed for user \"supabase_admin\"", "log_attributes": {"parsed.error_severity": "FATAL", "parsed.user_name": "supabase_admin", "parsed.database_name": "postgres", "parsed.connection_from": "198.51.100.9:51234", "parsed.sql_state_code": "28P01", "parsed.session_id": "6753b0c4.3220", "parsed.backend_type": "client backend"}}},
+      {"type": "log-entry", "data": {"id": "5f073e8d-2966-5b35-8043-e37b8fa757f5", "timestamp": 1796551500000000, "source": "postgres_logs", "severity_text": "FATAL", "event_message": "password authentication failed for user \"service_role\"", "log_attributes": {"parsed.error_severity": "FATAL", "parsed.user_name": "service_role", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.80", "parsed.sql_state_code": "28P01", "parsed.session_id": "6753b0c4.334c", "parsed.backend_type": "client backend"}}}
+    ],
+    "no_match": [
+      {"type": "log-entry", "data": {"id": "46908fd3-9cd9-50f8-9be0-a335a50de0d8", "timestamp": 1796551200000000, "source": "postgres_logs", "severity_text": "FATAL", "event_message": "password authentication failed for user \"postgres\"", "log_attributes": {"parsed.error_severity": "FATAL", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "198.51.100.9:51234", "parsed.sql_state_code": "28P01", "parsed.session_id": "6753b0c4.3220", "parsed.backend_type": "client backend"}}},
+      {"type": "log-entry", "data": {"id": "df1e1075-75fe-5a5a-a125-cbf4d1c8e9d0", "timestamp": 1796551260000000, "source": "postgres_logs", "severity_text": "FATAL", "event_message": "password authentication failed for user \"reporting_user\"", "log_attributes": {"parsed.error_severity": "FATAL", "parsed.user_name": "reporting_user", "parsed.database_name": "postgres", "parsed.connection_from": "198.51.100.9:51234", "parsed.sql_state_code": "28P01", "parsed.session_id": "6753b0c4.325c", "parsed.backend_type": "client backend"}}},
+      {"type": "log-entry", "data": {"id": "fd97c392-5099-57a7-bd61-42423d74cddf", "timestamp": 1796551320000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "statement: ALTER ROLE authenticator SET statement_timeout TO '8s';", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "supabase_admin", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.24", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}},
+      {"type": "log-entry", "data": {"id": "3b62b987-d22c-59e4-a46d-faef8528e70f", "timestamp": 1796551380000000, "source": "postgres_logs", "severity_text": "FATAL", "event_message": "role \"anon\" is not permitted to log in", "log_attributes": {"parsed.error_severity": "FATAL", "parsed.user_name": "anon", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.80:40112", "parsed.sql_state_code": "28000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}}
+    ]
+  }
+}

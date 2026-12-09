@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "stillopen recon",
+  "description": "The project map that recon.py writes before any check runs.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["languages", "frameworks", "providers", "tags", "routes", "webhooks", "migrations",
+               "workflows", "files_scanned", "files_skipped", "files_outside"],
+  "properties": {
+    "languages": {"$ref": "#/$defs/strings"},
+    "frameworks": {"$ref": "#/$defs/strings"},
+    "providers": {"$ref": "#/$defs/strings"},
+    "tags": {"$ref": "#/$defs/strings"},
+    "routes": {"type": "array", "items": {"$ref": "#/$defs/route"}},
+    "webhooks": {"$ref": "#/$defs/strings"},
+    "migrations": {"$ref": "#/$defs/strings"},
+    "workflows": {"$ref": "#/$defs/strings"},
+    "files_scanned": {"type": "integer"},
+    "files_skipped": {"$ref": "#/$defs/strings"},
+    "files_outside": {"$ref": "#/$defs/strings"}
+  },
+  "$defs": {
+    "strings": {"type": "array", "items": {"type": "string"}},
+    "route": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["framework", "router", "file", "path", "methods"],
+      "properties": {
+        "framework": {"type": "string", "enum": ["nextjs", "fastapi"]},
+        "router": {"type": "string", "enum": ["app", "pages", "fastapi"]},
+        "file": {"type": "string"},
+        "path": {"type": "string"},
+        "methods": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["method", "line"],
+            "properties": {"method": {"type": "string"}, "line": {"type": "integer"}}
+          }
+        }
+      }
+    }
+  }
+}

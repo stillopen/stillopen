@@ -1,0 +1,40 @@
+title: Many failing database function calls from one address
+id: 5b1e32c5-ecd7-55c4-824f-3992aa55d2c0
+status: experimental
+description: Detects 20 or more failing calls to database functions (/rest/v1/rpc/) from one address within 10 minutes, the shape of someone probing functions that are open to the public.
+references:
+    - https://supabase.com/docs/guides/database/functions
+author: stillopen
+date: 2026-12-04
+tags:
+    - attack.discovery
+    - attack.t1190
+correlation:
+    type: event_count
+    rules:
+        - stillopen_rpc_failed
+    group-by:
+        - client_ip
+    timespan: 10m
+    condition:
+        gte: 20
+falsepositives:
+    - A broken release calling a function with the wrong arguments
+level: medium
+---
+title: Failing database function call
+id: 86924977-4797-5ff4-8dab-6715961190a4
+name: stillopen_rpc_failed
+status: experimental
+description: A call to a database function through the REST API that failed.
+author: stillopen
+date: 2026-12-04
+logsource:
+    product: supabase
+    service: api_gateway
+detection:
+    selection:
+        rpc|exists: true
+        status|gte: 400
+    condition: selection
+level: informational

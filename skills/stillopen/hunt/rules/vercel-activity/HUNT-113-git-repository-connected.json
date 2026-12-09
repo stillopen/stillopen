@@ -1,0 +1,18 @@
+{
+  "plain": {
+    "headline": "A Vercel project was linked to a code repository",
+    "meaning": "A Git repository was connected to a Vercel project. Its code is what the project builds and puts on your domains.",
+    "next": "Check the project's Git settings show the repository you expect. If not, disconnect it, redeploy from your own repository and secure the account that made the change."
+  },
+  "tests": {
+    "source": "vercel-activity",
+    "placeholders": {},
+    "match": [
+      {"createdAt": 1796464800000, "id": "uev_05015", "principal": {"email": "intruder.example@acme.example", "type": "user", "username": "intruder_example"}, "principalId": "usr_int001", "text": "intruder_example connected outsider_example/app to acme-web", "tokenId": "tkn_int001", "type": "project-git-repository-connected", "userId": "usr_int001", "viaIds": []}
+    ],
+    "no_match": [
+      {"createdAt": 1796464800000, "id": "uev_05016", "principal": {"email": "owner.example@acme.example", "type": "user", "username": "owner_example"}, "principalId": "usr_own001", "text": "owner_example added www.acme.example", "tokenId": "tkn_own001", "type": "project-domain-add", "userId": "usr_own001", "viaIds": []},
+      {"createdAt": 1796464860000, "id": "uev_05017", "principal": {"email": "owner.example@acme.example", "type": "user", "username": "owner_example"}, "principalId": "usr_own001", "text": "owner_example deployed acme-web", "tokenId": "tkn_own001", "type": "deployment", "userId": "usr_own001", "viaIds": []}
+    ]
+  }
+}

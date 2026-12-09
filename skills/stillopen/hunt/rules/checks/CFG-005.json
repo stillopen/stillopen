@@ -1,0 +1,35 @@
+{
+  "match": [
+    {
+      "clientIp": "192.0.2.91",
+      "domain": "acme-insights-git-new-pricing-acme.vercel.app",
+      "httpStatus": 200,
+      "requestMethod": "GET",
+      "requestPath": "/api/reports",
+      "timestamp": "2026-12-02T10:00:00Z",
+      "userAgent": "curl/8.7.1"
+    }
+  ],
+  "no_match": [
+    {
+      "clientIp": "192.0.2.91",
+      "domain": "app.acme-insights.example",
+      "httpStatus": 200,
+      "requestMethod": "GET",
+      "requestPath": "/api/reports",
+      "timestamp": "2026-12-02T10:01:00Z",
+      "userAgent": "curl/8.7.1"
+    },
+    {
+      "clientIp": "192.0.2.91",
+      "domain": "acme-insights-git-new-pricing-acme.vercel.app",
+      "httpStatus": 401,
+      "requestMethod": "GET",
+      "requestPath": "/api/reports",
+      "timestamp": "2026-12-02T10:02:00Z",
+      "userAgent": "curl/8.7.1"
+    }
+  ],
+  "placeholders": {},
+  "source": "vercel-requests"
+}

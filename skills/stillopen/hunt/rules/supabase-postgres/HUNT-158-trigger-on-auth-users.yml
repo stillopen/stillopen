@@ -1,0 +1,33 @@
+title: Trigger created on auth.users
+id: 01df9a43-faf5-5890-b883-9f290dbb9223
+status: experimental
+description: Detects CREATE TRIGGER on auth.users by a role other than Supabase's own. Such a trigger sees every sign-up and account change, including password hashes and one-time tokens, so it can copy them anywhere; Supabase's guides also use one to fill a profiles table, which is why this is context, not an alert. Only the statement line counts (line_kind statement), so a refused attempt, logged again as an error, counts once. Statements by Supabase's own service roles (their migrations) are left out.
+references:
+    - https://supabase.com/docs/guides/database/postgres/postgres-log-config
+    - https://supabase.com/docs/guides/auth/managing-user-data
+    - https://attack.mitre.org/techniques/T1546/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.persistence
+    - attack.t1546
+logsource:
+    product: supabase
+    service: postgres
+detection:
+    statement_line:
+        line_kind: statement
+    selection:
+        statement|re|i: '\bcreate(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+(?:or(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+replace(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+)?(?:constraint(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+)?trigger(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+(?:"(?:[^"]|"")*"|[\w$]+)[^;]{0,1000}?\bon(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+"?auth"?(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)*\.(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)*"?users"?\b'
+    platform:
+        user_name:
+            - supabase_admin
+            - supabase_auth_admin
+            - supabase_storage_admin
+            - supabase_realtime_admin
+            - supabase_functions_admin
+            - supabase_replication_admin
+    condition: statement_line and selection and not platform
+falsepositives:
+    - A trigger that copies new users into a profiles table, as Supabase's guides show
+level: low

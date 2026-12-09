@@ -1,0 +1,30 @@
+{
+  "match": [
+    {
+      "event": "premium_access_granted",
+      "route": "/api/reports/r-1",
+      "time": "2026-12-02T10:00:00Z"
+    },
+    {
+      "event": "premium_access_granted",
+      "route": "/api/reports/r-2",
+      "time": "2026-12-02T10:01:00Z",
+      "user_plan": "unknown"
+    }
+  ],
+  "no_match": [
+    {
+      "event": "premium_access_granted",
+      "route": "/api/reports/r-3",
+      "time": "2026-12-02T10:02:00Z",
+      "user_plan": "pro"
+    },
+    {
+      "event": "page_view",
+      "route": "/pricing",
+      "time": "2026-12-02T10:03:00Z"
+    }
+  ],
+  "placeholders": {},
+  "source": "app"
+}

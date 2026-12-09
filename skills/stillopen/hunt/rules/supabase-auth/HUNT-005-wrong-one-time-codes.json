@@ -1,0 +1,46 @@
+{
+  "plain": {
+    "headline": "Someone kept guessing one-time codes",
+    "meaning": "10 or more one-time codes were wrong from one address in 10 minutes. Short codes can be guessed if nothing slows the guesses down.",
+    "next": "Check whether a code was accepted from that address afterwards, and make sure codes expire quickly and attempts are limited."
+  },
+  "tests": {
+    "source": "supabase-auth",
+    "placeholders": {},
+    "match": [
+      {"method": "POST", "path": "/verify", "remote_addr": "203.0.113.50", "status": 403, "timestamp": "2026-12-02T10:01:00Z"},
+      {"method": "POST", "path": "/verify", "remote_addr": "203.0.113.50", "status": 403, "timestamp": "2026-12-02T10:01:03Z"},
+      {"method": "POST", "path": "/verify", "remote_addr": "203.0.113.50", "status": 403, "timestamp": "2026-12-02T10:01:06Z"},
+      {"method": "POST", "path": "/verify", "remote_addr": "203.0.113.50", "status": 403, "timestamp": "2026-12-02T10:01:09Z"},
+      {"method": "POST", "path": "/verify", "remote_addr": "203.0.113.50", "status": 403, "timestamp": "2026-12-02T10:01:12Z"},
+      {"method": "POST", "path": "/verify", "remote_addr": "203.0.113.50", "status": 403, "timestamp": "2026-12-02T10:01:15Z"},
+      {"method": "POST", "path": "/verify", "remote_addr": "203.0.113.50", "status": 403, "timestamp": "2026-12-02T10:01:18Z"},
+      {"method": "POST", "path": "/verify", "remote_addr": "203.0.113.50", "status": 403, "timestamp": "2026-12-02T10:01:21Z"},
+      {"method": "POST", "path": "/verify", "remote_addr": "203.0.113.50", "status": 403, "timestamp": "2026-12-02T10:01:24Z"},
+      {"method": "POST", "path": "/verify", "remote_addr": "203.0.113.50", "status": 403, "timestamp": "2026-12-02T10:01:27Z"}
+    ],
+    "no_match": [
+      {"method": "POST", "path": "/verify", "remote_addr": "203.0.113.50", "status": 403, "timestamp": "2026-12-02T10:01:00Z"},
+      {"method": "POST", "path": "/verify", "remote_addr": "203.0.113.50", "status": 403, "timestamp": "2026-12-02T10:01:03Z"},
+      {"method": "POST", "path": "/verify", "remote_addr": "203.0.113.50", "status": 403, "timestamp": "2026-12-02T10:01:06Z"},
+      {"method": "POST", "path": "/verify", "remote_addr": "203.0.113.50", "status": 403, "timestamp": "2026-12-02T10:01:09Z"},
+      {"method": "POST", "path": "/verify", "remote_addr": "203.0.113.50", "status": 403, "timestamp": "2026-12-02T10:01:12Z"},
+      {"method": "POST", "path": "/verify", "remote_addr": "203.0.113.50", "status": 403, "timestamp": "2026-12-02T10:01:15Z"},
+      {"method": "POST", "path": "/verify", "remote_addr": "203.0.113.50", "status": 403, "timestamp": "2026-12-02T10:01:18Z"},
+      {"method": "POST", "path": "/verify", "remote_addr": "203.0.113.50", "status": 403, "timestamp": "2026-12-02T10:01:21Z"},
+      {"method": "POST", "path": "/verify", "remote_addr": "203.0.113.50", "status": 403, "timestamp": "2026-12-02T10:01:24Z"},
+      {"method": "POST", "path": "/verify", "remote_addr": "198.51.100.7", "status": 200, "timestamp": "2026-12-02T10:01:00Z"},
+      {"method": "POST", "path": "/verify", "remote_addr": "198.51.100.7", "status": 200, "timestamp": "2026-12-02T10:01:03Z"},
+      {"method": "POST", "path": "/verify", "remote_addr": "198.51.100.7", "status": 200, "timestamp": "2026-12-02T10:01:06Z"},
+      {"method": "POST", "path": "/verify", "remote_addr": "198.51.100.7", "status": 200, "timestamp": "2026-12-02T10:01:09Z"},
+      {"method": "POST", "path": "/verify", "remote_addr": "198.51.100.7", "status": 200, "timestamp": "2026-12-02T10:01:12Z"},
+      {"method": "POST", "path": "/verify", "remote_addr": "198.51.100.7", "status": 200, "timestamp": "2026-12-02T10:01:15Z"},
+      {"method": "POST", "path": "/verify", "remote_addr": "198.51.100.7", "status": 200, "timestamp": "2026-12-02T10:01:18Z"},
+      {"method": "POST", "path": "/verify", "remote_addr": "198.51.100.7", "status": 200, "timestamp": "2026-12-02T10:01:21Z"},
+      {"method": "POST", "path": "/verify", "remote_addr": "198.51.100.7", "status": 200, "timestamp": "2026-12-02T10:01:24Z"},
+      {"method": "POST", "path": "/verify", "remote_addr": "198.51.100.7", "status": 200, "timestamp": "2026-12-02T10:01:27Z"},
+      {"method": "POST", "path": "/verify", "remote_addr": "198.51.100.7", "status": 200, "timestamp": "2026-12-02T10:01:30Z"},
+      {"method": "POST", "path": "/verify", "remote_addr": "198.51.100.7", "status": 200, "timestamp": "2026-12-02T10:01:33Z"}
+    ]
+  }
+}

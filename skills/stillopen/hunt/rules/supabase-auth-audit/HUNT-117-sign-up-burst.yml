@@ -1,0 +1,39 @@
+title: Many sign-ups across the project in ten minutes
+id: 24f27299-78d7-508b-a70d-554983a5dfeb
+status: experimental
+description: Detects 20 or more accounts created (user_signedup) across the whole project within 10 minutes, from Supabase's auth audit log. Fake accounts are made in bulk to abuse free plans, trials or referral credits. Supabase Auth leaves the audit entry's address empty, so this counts the project; HUNT-003 counts sign-ups per address in the auth request logs.
+references:
+    - https://supabase.com/docs/guides/auth/audit-logs
+    - https://attack.mitre.org/techniques/T1585/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.resource-development
+    - attack.t1585
+correlation:
+    type: event_count
+    rules:
+        - stillopen_audit_signup
+    timespan: 10m
+    condition:
+        gte: 20
+falsepositives:
+    - A launch, an advertisement or a mention that brings many people at once
+    - A load test against your own project
+level: low
+---
+title: Account created
+id: d222e8b2-d8a7-5028-ad99-c0af971e25db
+name: stillopen_audit_signup
+status: experimental
+description: An account created in Supabase Auth, from its audit log.
+author: stillopen
+date: 2026-12-07
+logsource:
+    product: supabase
+    service: auth_audit
+detection:
+    selection:
+        action: user_signedup
+    condition: selection
+level: informational

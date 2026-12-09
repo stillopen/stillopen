@@ -1,0 +1,41 @@
+title: Coupon for a large fixed amount off created
+id: 6d45d4f2-2373-5912-b0e2-fbaa6ccfebcb
+status: experimental
+description: Detects a coupon or promotion code created with a fixed amount off (amount_off) of 100.00 or more in a currency where that is a large sum (the US, Canadian, Australian, New Zealand and Singapore dollar, the euro, the pound and the Swiss franc, written as 10,000 in their smallest unit), or 15,000 yen (Stripe writes yen without cents). That covers most plans' whole price. Other currencies are left out, since 100.00 of many of them (rupiah, forint, pesos, rupees) is a small amount; copy the rule with your currency and its threshold. Sandboxes are left out too. HUNT-019 and HUNT-089 report discounts given as a percentage. The amounts sit in the rule, since a Sigma placeholder cannot be a number.
+references:
+    - https://docs.stripe.com/billing/subscriptions/coupons
+    - https://docs.stripe.com/currencies#zero-decimal
+    - https://attack.mitre.org/techniques/T1657/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.impact
+    - attack.t1657
+logsource:
+    product: stripe
+    service: events
+detection:
+    selection:
+        type:
+            - coupon.created
+            - promotion_code.created
+    large_unit:
+        currency:
+            - usd
+            - eur
+            - gbp
+            - chf
+            - cad
+            - aud
+            - nzd
+            - sgd
+        amount_off|gte: 10000
+    yen:
+        currency: jpy
+        amount_off|gte: 15000
+    sandbox:
+        livemode: false
+    condition: selection and (large_unit or yen) and not sandbox
+falsepositives:
+    - A credit for a large customer or a partner, made on purpose
+level: medium

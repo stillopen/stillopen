@@ -1,0 +1,40 @@
+title: Key or access code sent in a web address
+id: 424e9c32-8ebd-56af-b884-a01696bafe6f
+status: experimental
+description: Detects a request whose query has a parameter named api_key, apikey or access_token, raw or decoded (cs-uri-query-decoded). A key in the address ends up in access logs, browser history, proxies and the Referer header sent to other sites. The value is already redacted in every output here, so only the parameter's name is read. Supabase's own API addresses are not read, since its realtime connection carries the public key this way by design.
+references:
+    - https://owasp.org/www-community/vulnerabilities/Information_exposure_through_query_strings_in_url
+    - https://cwe.mitre.org/data/definitions/598.html
+    - https://attack.mitre.org/techniques/T1552/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.credential-access
+    - attack.t1552
+logsource:
+    category: webserver
+detection:
+    selection_first:
+        cs-uri-query|startswith:
+            - api_key=
+            - apikey=
+            - access_token=
+    selection_later:
+        cs-uri-query|contains:
+            - '&api_key='
+            - '&apikey='
+            - '&access_token='
+    selection_decoded_first:
+        cs-uri-query-decoded|startswith:
+            - api_key=
+            - apikey=
+            - access_token=
+    selection_decoded_later:
+        cs-uri-query-decoded|contains:
+            - '&api_key='
+            - '&apikey='
+            - '&access_token='
+    condition: 1 of selection_*
+falsepositives:
+    - A third party's callback, or an old client of your own API, that puts its key in the address
+level: low

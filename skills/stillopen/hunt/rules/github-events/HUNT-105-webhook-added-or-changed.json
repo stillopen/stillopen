@@ -1,0 +1,18 @@
+{
+  "plain": {
+    "headline": "A notification hook was added or changed on your repository",
+    "meaning": "A repository hook that sends events to another server was added or last changed at this time. The pushes it receives can include code. Each hunt lists it again, at the time of its last change, for as long as it stands.",
+    "next": "Check the hook's host in the repository settings. Delete hooks nobody on your team set up."
+  },
+  "tests": {
+    "source": "github-events",
+    "placeholders": {},
+    "match": [
+      {"active": true, "config": {"content_type": "json", "insecure_ssl": "0", "url": "https://hooks.attacker.example/collect"}, "created_at": "2026-11-05T10:00:00Z", "events": ["push", "pull_request"], "id": 12340345, "name": "web", "type": "Repository", "updated_at": "2026-12-05T10:00:00Z", "url": "https://api.github.com/repos/owner_example/app/hooks/12340345"}
+    ],
+    "no_match": [
+      {"added_by": "owner_example", "created_at": "2026-12-05T10:00:00Z", "enabled": true, "id": 1346, "key": "ssh-ed25519 AAAAC3NzaExample346", "last_used": null, "read_only": true, "title": "vercel-read", "url": "https://api.github.com/repos/owner_example/app/keys/1346", "verified": true},
+      {"secrets": [{"created_at": "2026-09-06T10:00:00Z", "name": "NPM_TOKEN", "updated_at": "2026-09-06T10:00:00Z"}], "total_count": 1}
+    ]
+  }
+}

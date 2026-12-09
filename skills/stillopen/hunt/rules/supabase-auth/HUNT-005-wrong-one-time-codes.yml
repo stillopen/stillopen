@@ -1,0 +1,40 @@
+title: Many wrong one-time codes from one address
+id: 25e5a7fc-888c-5f3f-a2c0-8a75ef8ece98
+status: experimental
+description: Detects 10 or more refused one-time code checks from one address within 10 minutes, the shape of someone guessing short codes.
+references:
+    - https://attack.mitre.org/techniques/T1110/
+author: stillopen
+date: 2026-12-04
+tags:
+    - attack.credential-access
+    - attack.t1110
+correlation:
+    type: event_count
+    rules:
+        - stillopen_failed_code_check
+    group-by:
+        - client_ip
+    timespan: 10m
+    condition:
+        gte: 10
+falsepositives:
+    - A user mistyping codes from an old email several times
+level: high
+---
+title: Refused one-time code
+id: 4e84717b-23a8-5d22-ba4d-0fac82199b18
+name: stillopen_failed_code_check
+status: experimental
+description: A one-time code or email link check that Supabase Auth refused.
+author: stillopen
+date: 2026-12-04
+logsource:
+    product: supabase
+    service: auth
+detection:
+    selection:
+        path: /verify
+        status|gte: 400
+    condition: selection
+level: low

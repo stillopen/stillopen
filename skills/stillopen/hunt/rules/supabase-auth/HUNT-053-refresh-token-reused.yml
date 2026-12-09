@@ -1,0 +1,26 @@
+title: Refresh token used again after it was spent
+id: bec54343-0458-508b-8b20-fb83efafc39c
+status: experimental
+description: Detects Supabase Auth refusing a refresh token that was already used, outside the reuse interval (refresh_token_already_used). Supabase then ends the whole session. A stolen session looks like this when the thief and the owner both refresh, but so does an app that refreshes from two places at once.
+references:
+    - https://supabase.com/docs/guides/auth/sessions
+    - https://supabase.com/docs/guides/auth/debugging/error-codes
+    - https://attack.mitre.org/techniques/T1550/001/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.defense-evasion
+    - attack.t1550.001
+logsource:
+    product: supabase
+    service: auth
+detection:
+    selection:
+        error|contains:
+            - refresh_token_already_used
+            - 'Invalid Refresh Token: Already Used'
+    condition: selection
+falsepositives:
+    - Apps that refresh on the server and in the browser at once, common with server-side rendering
+    - Devices restored from a backup, and tabs left asleep for hours
+level: low

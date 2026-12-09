@@ -1,0 +1,42 @@
+title: One Stripe user signs in from five or more addresses in a day
+id: 27007a69-f7b2-533b-92d6-309ab4a36470
+status: experimental
+description: Detects sign-ins to the Stripe dashboard (user_access_started) by one user from 5 or more different addresses within a day, from the Stripe activity log. It is weaker than HUNT-129 on its own, but a password used by several people shows here first.
+references:
+    - https://docs.stripe.com/activity-logs
+    - https://docs.stripe.com/api/v2/iam/activity-logs/object
+    - https://attack.mitre.org/techniques/T1078/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.initial-access
+    - attack.t1078
+correlation:
+    type: value_count
+    rules:
+        - stillopen_stripe_sign_in_address
+    group-by:
+        - actor_email
+    timespan: 1d
+    condition:
+        gte: 5
+        field: client_ip
+falsepositives:
+    - A teammate moving between phone, office, home and a VPN on one day
+level: low
+---
+title: Stripe sign-in with its address
+id: 11fdb680-1b7c-5b58-91fc-ef2eeeb0b142
+name: stillopen_stripe_sign_in_address
+status: experimental
+description: A sign-in to the Stripe dashboard, with the address it came from.
+author: stillopen
+date: 2026-12-07
+logsource:
+    product: stripe
+    service: activity
+detection:
+    selection:
+        type: user_access_started
+    condition: selection
+level: informational

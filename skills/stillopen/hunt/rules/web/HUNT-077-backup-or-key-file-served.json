@@ -1,0 +1,24 @@
+{
+  "plain": {
+    "headline": "A backup or key file may have been downloaded from your site",
+    "meaning": "A request for a database dump, a backup or a key file got a normal answer. If your site shows its home page for every address, that answer may only be the home page.",
+    "next": "Open the address yourself. If the file is real, take it down, rotate every key and password it held and treat the data as leaked. If it is your home page, add the host to spa_catch_all_hosts or the page's size to spa_index_bytes."
+  },
+  "tests": {
+    "source": "webserver",
+    "placeholders": {"spa_catch_all_hosts": ["spa.acme.example"], "spa_index_bytes": ["1043"]},
+    "match": [
+      "203.0.113.50 - - [05/Dec/2026:10:00:00 +0000] \"GET /backup.sql HTTP/1.1\" 200 48213990 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)\"",
+      "203.0.113.50 - - [05/Dec/2026:10:00:05 +0000] \"GET /site-backup-2026-12-01.tar.gz HTTP/1.1\" 200 120400311 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)\"",
+      "203.0.113.50 - - [05/Dec/2026:10:00:10 +0000] \"GET /.aws/credentials HTTP/1.1\" 200 116 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)\""
+    ],
+    "no_match": [
+      "203.0.113.50 - - [05/Dec/2026:10:00:00 +0000] \"GET /backup.sql HTTP/1.1\" 404 512 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)\"",
+      "203.0.113.50 - - [05/Dec/2026:10:00:05 +0000] \"GET /.env HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)\"",
+      "198.51.100.7 - - [05/Dec/2026:10:00:10 +0000] \"GET /downloads/acme-desktop.zip HTTP/1.1\" 200 8800000 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)\"",
+      "198.51.100.7 - - [05/Dec/2026:10:00:15 +0000] \"GET /.well-known/security.txt HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)\"",
+      "203.0.113.50 - - [05/Dec/2026:10:00:20 +0000] \"GET /db.sql HTTP/1.1\" 200 1043 \"-\" \"Go-http-client/1.1\"",
+      "198.51.100.7 - - [05/Dec/2026:10:00:25 +0000] \"GET /docs/backup-guide.zip HTTP/1.1\" 200 20480 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)\""
+    ]
+  }
+}

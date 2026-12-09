@@ -1,0 +1,22 @@
+{
+  "plain": {
+    "headline": "Payout or money settings changed on a Stripe account",
+    "meaning": "Payouts were turned on, the payout schedule or bank details changed, or a new capability was requested. Account thieves change these to get money out faster.",
+    "next": "Check the change in the Stripe dashboard's settings and activity log. Undo it and change the Stripe passwords if your team did not make it."
+  },
+  "tests": {
+    "source": "stripe-events",
+    "placeholders": {},
+    "match": [
+      {"api_version": "2026-11-18", "created": 1796464800, "data": {"object": {"charges_enabled": true, "id": "acct_1Example", "object": "account", "payouts_enabled": true, "settings": {"payouts": {"schedule": {"interval": "daily"}}}}, "previous_attributes": {"settings": {"payouts": {"schedule": {"interval": "monthly"}}}}}, "id": "evt_00085", "livemode": true, "object": "event", "pending_webhooks": 1, "request": {"id": "req_00086", "idempotency_key": null}, "type": "account.updated"},
+      {"api_version": "2026-11-18", "created": 1796464860, "data": {"object": {"charges_enabled": true, "id": "acct_1Example", "object": "account", "payouts_enabled": true}, "previous_attributes": {"payouts_enabled": false}}, "id": "evt_00087", "livemode": true, "object": "event", "pending_webhooks": 1, "request": {"id": "req_00088", "idempotency_key": null}, "type": "account.updated"},
+      {"api_version": "2026-11-18", "created": 1796464920, "data": {"object": {"account": "acct_1Example", "id": "transfers", "object": "capability", "requested": true, "status": "pending"}, "previous_attributes": {"requested": false}}, "id": "evt_00089", "livemode": true, "object": "event", "pending_webhooks": 1, "request": {"id": "req_00090", "idempotency_key": null}, "type": "capability.updated"}
+    ],
+    "no_match": [
+      {"api_version": "2026-11-18", "created": 1796464800, "data": {"object": {"business_profile": {"url": "https://acme.example"}, "charges_enabled": true, "id": "acct_1Example", "object": "account", "payouts_enabled": true}, "previous_attributes": {"business_profile": {"url": "https://old.acme.example"}}}, "id": "evt_00091", "livemode": true, "object": "event", "pending_webhooks": 1, "request": {"id": "req_00092", "idempotency_key": null}, "type": "account.updated"},
+      {"api_version": "2026-11-18", "created": 1796464860, "data": {"object": {"charges_enabled": true, "id": "acct_1Example", "object": "account", "payouts_enabled": false}, "previous_attributes": {"payouts_enabled": true}}, "id": "evt_00093", "livemode": true, "object": "event", "pending_webhooks": 1, "request": {"id": "req_00094", "idempotency_key": null}, "type": "account.updated"},
+      {"api_version": "2026-11-18", "created": 1796464920, "data": {"object": {"account": "acct_1Example", "id": "card_payments", "object": "capability", "requested": true, "status": "active"}, "previous_attributes": {"status": "pending"}}, "id": "evt_00095", "livemode": true, "object": "event", "pending_webhooks": 1, "request": {"id": "req_00096", "idempotency_key": null}, "type": "capability.updated"},
+      {"api_version": "2026-11-18", "created": 1798192800, "data": {"object": {"charges_enabled": true, "id": "acct_1Example", "object": "account", "payouts_enabled": true, "settings": {"payouts": {"schedule": {"interval": "daily"}}}}, "previous_attributes": {"settings": {"payouts": {"schedule": {"interval": "monthly"}}}}}, "id": "evt_09406", "livemode": false, "object": "event", "pending_webhooks": 1, "request": {"id": "req_09407", "idempotency_key": null}, "type": "account.updated"}
+    ]
+  }
+}

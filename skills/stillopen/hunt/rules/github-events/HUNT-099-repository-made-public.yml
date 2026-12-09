@@ -1,0 +1,23 @@
+title: GitHub repository made public
+id: 9408e96d-3944-523b-a1d3-84875de07cf7
+status: experimental
+description: 'Detects a PublicEvent: the repository was switched from private to public. Its code, its history and any key ever committed are open to everyone, and bots scan newly public repositories for keys within minutes.'
+references:
+    - https://docs.github.com/en/rest/using-the-rest-api/github-event-types
+    - https://attack.mitre.org/techniques/T1567/001/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.exfiltration
+    - attack.t1567.001
+logsource:
+    product: github
+    service: events
+detection:
+    selection:
+        record: event
+        type: PublicEvent
+    condition: selection
+falsepositives:
+    - Open-sourcing the repository on purpose
+level: high

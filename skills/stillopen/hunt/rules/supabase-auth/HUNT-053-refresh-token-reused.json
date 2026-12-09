@@ -1,0 +1,20 @@
+{
+  "plain": {
+    "headline": "An old session was refreshed twice, which can mean it was stolen",
+    "meaning": "Supabase Auth refused a session refresh because it had already been used, and ended the session. A thief and the real user refreshing the same stolen session cause this; so does an app that refreshes from two places at once.",
+    "next": "If it repeats for one user, ask them to sign out everywhere and check their devices. If it happens to many users, look at how your app refreshes sessions on the server and in the browser."
+  },
+  "tests": {
+    "source": "supabase-auth",
+    "placeholders": {},
+    "match": [
+      {"type": "log-entry", "data": {"id": "796b3c4a-2f4c-584f-9152-db8d4a995d08", "timestamp": 1796551200000000, "event_message": "{\"component\": \"api\", \"error\": \"400: Invalid Refresh Token: Already Used\", \"error_code\": \"refresh_token_already_used\", \"level\": \"info\", \"method\": \"POST\", \"msg\": \"request completed\", \"path\": \"/token?grant_type=refresh_token\", \"referer\": \"https://app.acme.example\", \"remote_addr\": \"198.51.100.20\", \"status\": 400, \"time\": \"2026-12-06T10:00:00Z\"}"}},
+      {"type": "log-entry", "data": {"id": "8b14c602-7653-53d6-99de-f78faef7f332", "timestamp": 1796551260000000, "event_message": "{\"component\": \"api\", \"error\": \"400: Invalid Refresh Token: Already Used\", \"level\": \"info\", \"method\": \"POST\", \"msg\": \"request completed\", \"path\": \"/token?grant_type=refresh_token\", \"referer\": \"https://app.acme.example\", \"remote_addr\": \"203.0.113.21\", \"status\": 400, \"time\": \"2026-12-06T10:01:00Z\"}"}}
+    ],
+    "no_match": [
+      {"type": "log-entry", "data": {"id": "7dac89a2-d953-519c-8a4f-46228f491418", "timestamp": 1796551200000000, "event_message": "{\"component\": \"api\", \"level\": \"info\", \"method\": \"POST\", \"msg\": \"request completed\", \"path\": \"/token?grant_type=refresh_token\", \"referer\": \"https://app.acme.example\", \"remote_addr\": \"198.51.100.20\", \"status\": 200, \"time\": \"2026-12-06T10:00:00Z\"}"}},
+      {"type": "log-entry", "data": {"id": "b46b407c-18b4-5fa7-a66a-1ca60ee82127", "timestamp": 1796551260000000, "event_message": "{\"component\": \"api\", \"error\": \"400: Invalid Refresh Token: Refresh Token Not Found\", \"error_code\": \"refresh_token_not_found\", \"level\": \"info\", \"method\": \"POST\", \"msg\": \"request completed\", \"path\": \"/token?grant_type=refresh_token\", \"referer\": \"https://app.acme.example\", \"remote_addr\": \"198.51.100.20\", \"status\": 400, \"time\": \"2026-12-06T10:01:00Z\"}"}},
+      {"type": "log-entry", "data": {"id": "418ce871-e6d7-50e6-9860-b331e7307a75", "timestamp": 1796551320000000, "event_message": "{\"component\": \"api\", \"error\": \"403: Session from session_id claim in JWT does not exist\", \"error_code\": \"session_not_found\", \"level\": \"info\", \"method\": \"POST\", \"msg\": \"request completed\", \"path\": \"/token?grant_type=refresh_token\", \"referer\": \"https://app.acme.example\", \"remote_addr\": \"198.51.100.20\", \"status\": 403, \"time\": \"2026-12-06T10:02:00Z\"}"}}
+    ]
+  }
+}

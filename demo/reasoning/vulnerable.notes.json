@@ -1,0 +1,35 @@
+{
+  "checked": ["PW-001"],
+  "notes": [
+    {
+      "check_id": "PW-001",
+      "confidence": "high",
+      "files": [
+        {"path": "app/api/dashboard/route.ts", "line": 19, "expect": "forecast: latest?.body"},
+        {"path": "components/ForecastCard.tsx", "line": 10, "expect": "blur(6px)"}
+      ],
+      "headline": "Free users can read the Pro forecast",
+      "risk": "The weekly Pro forecast is sent to free accounts and only blurred on screen, so anyone signed in can read it.",
+      "fix_prompt": "Fix {check_id}: in {path}, send the forecast only when user.plan is \"pro\", and let ForecastCard show the upgrade prompt when it is missing.",
+      "should": "The dashboard API leaves the forecast out of the response for free users.",
+      "actually": "GET /api/dashboard returns the full Pro forecast to every signed-in user, and ForecastCard only blurs it with CSS.",
+      "exploit_path": [
+        "A free user signs in and opens the dashboard, where the forecast is blurred.",
+        "GET /api/dashboard returns the full report body as forecast, whatever the plan.",
+        "They read it in the network tab, or call the API with their own token.",
+        "They read every week's Pro forecast without paying."
+      ],
+      "broken_step": 2,
+      "impact": "The weekly Pro forecast, the product's main paid content, is free to anyone with an account.",
+      "trace": [
+        {"kind": "entry", "text": "The dashboard API answers every signed-in user", "path": "app/api/dashboard/route.ts", "line": 7, "expect": "if (!user)"},
+        {"kind": "flaw", "text": "It sends the Pro forecast whatever the plan", "path": "app/api/dashboard/route.ts", "line": 19, "expect": "forecast: latest?.body"},
+        {"kind": "missing", "text": "No plan check happens before the forecast is added", "searched": ["user.plan === \"pro\"", "requirePro()"]},
+        {"kind": "flaw", "text": "The page only blurs it with CSS", "path": "components/ForecastCard.tsx", "line": 10, "expect": "blur(6px)"},
+        {"kind": "impact", "text": "Anyone on the free plan can read it in the browser's network tab"}
+      ],
+      "fix_explanation": "Decide on the server: send the forecast only when the plan is pro, and let the card show the upgrade prompt when it is missing.",
+      "fix_diff": "--- a/app/api/dashboard/route.ts\n+++ b/app/api/dashboard/route.ts\n@@ -16,5 +16,5 @@\n   return NextResponse.json({\n     plan: user.plan,\n     headline: latest?.title ?? \"\",\n-    forecast: latest?.body ?? null,\n+    forecast: user.plan === \"pro\" ? latest?.body ?? null : null,\n   });"
+    }
+  ]
+}

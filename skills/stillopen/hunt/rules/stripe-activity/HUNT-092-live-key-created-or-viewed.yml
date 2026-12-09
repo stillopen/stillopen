@@ -1,0 +1,30 @@
+title: Live Stripe API key created or revealed
+id: 4babef14-996d-58f6-a056-47875d731d36
+status: experimental
+description: Detects a live-mode API key created or viewed, from the Stripe activity log. A live secret or restricted key can move money and read every customer, and keeps working after passwords change; someone who reached the dashboard takes one to keep access. Sandbox keys are left out.
+references:
+    - https://docs.stripe.com/activity-logs
+    - https://docs.stripe.com/api/v2/iam/activity-logs/object
+    - https://docs.stripe.com/keys
+    - https://attack.mitre.org/techniques/T1098/001/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.persistence
+    - attack.t1098.001
+    - attack.credential-access
+    - attack.t1552
+logsource:
+    product: stripe
+    service: activity
+detection:
+    selection:
+        type:
+            - api_key_created
+            - api_key_viewed
+    sandbox:
+        livemode: false
+    condition: selection and not sandbox
+falsepositives:
+    - Planned key rotation, or a new restricted key for an integration
+level: high

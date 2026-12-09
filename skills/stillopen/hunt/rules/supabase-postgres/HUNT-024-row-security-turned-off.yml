@@ -1,0 +1,33 @@
+title: Row-level security turned off on a table
+id: 61051e88-a213-559b-b549-8a18bad110c0
+status: experimental
+description: Detects ALTER TABLE ... DISABLE ROW LEVEL SECURITY, with comments allowed between the words. With it off, the table's policies stop applying, and anyone with the public key can read and change every row if the API serves the table. Supabase logs the statement as it runs (log_statement=ddl), whether or not it then works. Only the statement line counts (line_kind statement), so a refused attempt, logged again as an error, counts once. Statements by Supabase's own service roles (their migrations) are left out.
+references:
+    - https://supabase.com/docs/guides/database/postgres/postgres-log-config
+    - https://supabase.com/docs/guides/database/postgres/row-level-security
+    - https://attack.mitre.org/techniques/T1562/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.defense-evasion
+    - attack.t1562
+logsource:
+    product: supabase
+    service: postgres
+detection:
+    statement_line:
+        line_kind: statement
+    selection:
+        statement|re|i: '\bdisable(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+row(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+level(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+security\b'
+    platform:
+        user_name:
+            - supabase_admin
+            - supabase_auth_admin
+            - supabase_storage_admin
+            - supabase_realtime_admin
+            - supabase_functions_admin
+            - supabase_replication_admin
+    condition: statement_line and selection and not platform
+falsepositives:
+    - A table meant to be read by everyone, or a migration that turns security off briefly to load data
+level: high

@@ -1,0 +1,24 @@
+{
+  "plain": {
+    "headline": "A key was sent in a web address",
+    "meaning": "A request to your site carried a key or an access code in its address. Addresses are kept in logs, browser history and links shared with other sites, so the key may now sit in all of them.",
+    "next": "Find what sent it and move the key into a header. Rotate the key if it is a real one."
+  },
+  "tests": {
+    "source": "vercel-requests",
+    "placeholders": {},
+    "match": [
+      {"data": {"clientIp": "203.0.113.50", "domain": "app.acme.example", "httpStatus": 200, "requestMethod": "GET", "requestPath": "/api/export?api_key=Zq81Wx27Ab94Kd30", "timestamp": "2026-12-05T10:00:00.000Z", "userAgent": "python-requests/2.32.3"}, "type": "request"},
+      {"data": {"clientIp": "198.51.100.7", "domain": "app.acme.example", "httpStatus": 200, "requestMethod": "GET", "requestPath": "/download?format=csv&access_token=abc123def456", "timestamp": "2026-12-05T10:00:00.000Z", "userAgent": "python-requests/2.32.3"}, "type": "request"},
+      {"data": {"clientIp": "192.0.2.7", "domain": "app.acme.example", "httpStatus": 401, "requestMethod": "GET", "requestPath": "/v1/items?page=2&ApiKey=k3y", "timestamp": "2026-12-05T10:00:00.000Z", "userAgent": "python-requests/2.32.3"}, "type": "request"},
+      {"data": {"clientIp": "203.0.113.7", "domain": "app.acme.example", "httpStatus": 200, "requestMethod": "GET", "requestPath": "/x?%61pi_key=hidden", "timestamp": "2026-12-05T10:00:00.000Z", "userAgent": "python-requests/2.32.3"}, "type": "request"}
+    ],
+    "no_match": [
+      {"data": {"clientIp": "203.0.113.50", "domain": "app.acme.example", "httpStatus": 200, "requestMethod": "GET", "requestPath": "/docs/api_key-rotation", "timestamp": "2026-12-05T10:00:00.000Z", "userAgent": "python-requests/2.32.3"}, "type": "request"},
+      {"data": {"clientIp": "203.0.113.50", "domain": "app.acme.example", "httpStatus": 200, "requestMethod": "GET", "requestPath": "/search?q=api_key", "timestamp": "2026-12-05T10:00:00.000Z", "userAgent": "python-requests/2.32.3"}, "type": "request"},
+      {"data": {"clientIp": "203.0.113.50", "domain": "app.acme.example", "httpStatus": 200, "requestMethod": "GET", "requestPath": "/x?my_api_key=1", "timestamp": "2026-12-05T10:00:00.000Z", "userAgent": "python-requests/2.32.3"}, "type": "request"},
+      {"data": {"clientIp": "203.0.113.50", "domain": "app.acme.example", "httpStatus": 200, "requestMethod": "GET", "requestPath": "/x?keyboard=1&tokenizer=2", "timestamp": "2026-12-05T10:00:00.000Z", "userAgent": "python-requests/2.32.3"}, "type": "request"},
+      {"data": {"clientIp": "203.0.113.50", "domain": "app.acme.example", "httpStatus": 302, "requestMethod": "GET", "requestPath": "/auth/callback?code=abc&state=xyz", "timestamp": "2026-12-05T10:00:00.000Z", "userAgent": "python-requests/2.32.3"}, "type": "request"}
+    ]
+  }
+}

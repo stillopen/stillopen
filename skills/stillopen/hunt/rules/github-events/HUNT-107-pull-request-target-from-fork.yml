@@ -1,0 +1,27 @@
+title: Workflow run on pull_request_target from a fork
+id: 27a0aa87-0d87-544f-9fa8-6be7027888e3
+status: experimental
+description: Detects a workflow run on pull_request_target whose head repository is a fork, or is gone (a deleted fork). Such runs have the base repository's secrets and whatever write permissions the workflow asks for; repositories created since February 2023 give workflows a read-only token unless the workflow asks for more. If the workflow checks out and runs the pull request's code, the fork's author gets those secrets and permissions.
+references:
+    - https://docs.github.com/en/rest/actions/workflow-runs
+    - https://attack.mitre.org/techniques/T1195/002/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.initial-access
+    - attack.t1195.002
+logsource:
+    product: github
+    service: events
+detection:
+    selection:
+        record: workflow_run
+        run_event: pull_request_target
+    from_fork:
+        from_fork: true
+    fork_deleted:
+        head_repository: null
+    condition: selection and (from_fork or fork_deleted)
+falsepositives:
+    - Labelling or triage workflows that never run the pull request's code
+level: medium

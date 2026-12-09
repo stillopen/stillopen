@@ -1,0 +1,41 @@
+title: One account signs in 20 or more times in an hour
+id: 68f3fca1-b64d-574a-a776-5c6ae1ffaed8
+status: experimental
+description: Detects 20 or more sign-ins (login) to one account within an hour, from Supabase's auth audit log. A person signs in a few times a day and then keeps a session; a script working with a shared or stolen password signs in again and again. Session refreshes are not counted. The audit log has no address, so where the sign-ins came from is in the auth request logs (hunt.py logins).
+references:
+    - https://supabase.com/docs/guides/auth/audit-logs
+    - https://attack.mitre.org/techniques/T1078/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.initial-access
+    - attack.t1078
+correlation:
+    type: event_count
+    rules:
+        - stillopen_audit_login
+    group-by:
+        - actor_id
+    timespan: 1h
+    condition:
+        gte: 20
+falsepositives:
+    - A test account that automated tests or CI sign in to on every run
+    - An app that signs in again on each page load instead of keeping the session
+level: low
+---
+title: Sign-in that worked
+id: f8d2bcd2-73e3-5a1c-90cb-68a4971c447f
+name: stillopen_audit_login
+status: experimental
+description: A sign-in to Supabase Auth, from its audit log.
+author: stillopen
+date: 2026-12-07
+logsource:
+    product: supabase
+    service: auth_audit
+detection:
+    selection:
+        action: login
+    condition: selection
+level: informational

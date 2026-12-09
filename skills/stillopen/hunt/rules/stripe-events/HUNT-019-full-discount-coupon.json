@@ -1,0 +1,18 @@
+{
+  "plain": {
+    "headline": "A coupon for 100% off was created",
+    "meaning": "A coupon or promotion code that makes everything free was created in your Stripe account. If you did not make it, someone else has access.",
+    "next": "Check who created it in the Stripe dashboard, delete it if it is not yours, and rotate your Stripe secret key."
+  },
+  "tests": {
+    "source": "stripe-events",
+    "placeholders": {},
+    "match": [
+      {"created": 1796205600, "data": {"object": {"id": "FREE100", "object": "coupon", "percent_off": 100}}, "id": "evt_coupon_created_1", "livemode": true, "object": "event", "type": "coupon.created"},
+      {"created": 1796205605, "data": {"object": {"coupon": {"id": "FREE100", "percent_off": 100}, "id": "promo_1"}}, "id": "evt_promotion_code_created_2", "livemode": true, "object": "event", "type": "promotion_code.created"}
+    ],
+    "no_match": [
+      {"created": 1796205600, "data": {"object": {"id": "TENOFF", "object": "coupon", "percent_off": 10}}, "id": "evt_coupon_created_3", "livemode": true, "object": "event", "type": "coupon.created"}
+    ]
+  }
+}

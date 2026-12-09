@@ -1,0 +1,23 @@
+/* Security Checks: the outcome bar, the table of every check, how the report was made, and the activity for print. */
+.out-failed, .vx-ticks i.out-failed { background: var(--vx-ink); }
+.out-could_not_check, .vx-ticks i.out-could_not_check { background: var(--vx-mid); }
+.out-passed, .vx-ticks i.out-passed { background: var(--vx-dim); }
+.out-not_applicable, .vx-ticks i.out-not_applicable { background: var(--vx-cross); }
+
+.vx-checks-table td:nth-child(3) { min-width: 200px; }
+.vx-checks-table td:nth-child(7) { min-width: 260px; }
+.vx-check-result { display: flex; flex-direction: column; gap: 6px; color: var(--vx-mid); }
+.vx-check-row[data-outcome="failed"] .vx-check-result > span:first-child { color: var(--vx-ink); }
+.vx-check-row[data-outcome="not_applicable"] td { color: var(--vx-dim); }
+
+.print-only { display: none; }
+@media print { .print-only { display: block; } }
+.vx-check-result .vx-links a { font-size: 12px; overflow-wrap: anywhere; }
+/* The live scan's leads: a sentence, then the routes free and paid accounts got the same answer from. */
+#ck-leads .vx-note { max-width: 90ch; margin-top: 8px; }
+#ck-leads .vx-leads-table { margin-top: 16px; table-layout: fixed; }
+#ck-leads .vx-leads-table td, #ck-leads .vx-leads-table td.vx-mono { white-space: normal; overflow-wrap: anywhere; }
+#ck-leads .vx-leads-table th:nth-child(1) { width: 22%; }
+#ck-leads .vx-leads-table th:nth-child(2) { width: 22%; }
+#ck-leads .vx-leads-table th:nth-child(3) { width: 26%; }
+#ck-leads .vx-leads-table th:nth-child(4) { width: 16%; }

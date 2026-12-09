@@ -1,0 +1,62 @@
+title: Stripe API key created and deleted within ten minutes
+id: fdfa8772-8f92-5840-8d9f-7386cd47b3d5
+status: experimental
+description: Detects a live Stripe API key created (api_key_created) and then deleted (api_key_deleted) within 10 minutes, from the Stripe activity log. Someone who reached the dashboard can make a key, use it from elsewhere and delete it to leave less behind. Sandboxes are left out.
+references:
+    - https://docs.stripe.com/activity-logs
+    - https://docs.stripe.com/api/v2/iam/activity-logs/object
+    - https://attack.mitre.org/techniques/T1070/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.defense-evasion
+    - attack.t1070
+    - attack.persistence
+    - attack.t1098.001
+correlation:
+    type: temporal_ordered
+    rules:
+        - stillopen_stripe_key_made
+        - stillopen_stripe_key_removed
+    group-by:
+        - api_key_id
+    timespan: 10m
+falsepositives:
+    - A key made by mistake, or a rotation tested and undone
+level: low
+---
+title: Live Stripe key created
+id: 9b33a3a8-eaf4-5418-9a9c-e7747832e00c
+name: stillopen_stripe_key_made
+status: experimental
+description: A live Stripe API key created, from the activity log.
+author: stillopen
+date: 2026-12-07
+logsource:
+    product: stripe
+    service: activity
+detection:
+    selection:
+        type: api_key_created
+    sandbox:
+        livemode: false
+    condition: selection and not sandbox
+level: informational
+---
+title: Live Stripe key deleted
+id: dd33a0a6-2ede-5889-ac05-2f17d387c4ca
+name: stillopen_stripe_key_removed
+status: experimental
+description: A live Stripe API key deleted, from the activity log.
+author: stillopen
+date: 2026-12-07
+logsource:
+    product: stripe
+    service: activity
+detection:
+    selection:
+        type: api_key_deleted
+    sandbox:
+        livemode: false
+    condition: selection and not sandbox
+level: informational

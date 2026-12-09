@@ -1,0 +1,27 @@
+title: Vercel firewall bypassed, attack mode turned off or rules changed
+id: 9ebf0106-a8c1-5ba0-9f44-d001f832d977
+status: experimental
+description: Detects a firewall bypass created, Attack Challenge Mode turned off, or the firewall configuration modified. Someone who reached the team can let through the traffic the firewall was stopping.
+references:
+    - https://vercel.com/docs/activity-log
+    - https://vercel.com/docs/vercel-firewall
+    - https://attack.mitre.org/techniques/T1562/007/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.defense-evasion
+    - attack.t1562.007
+logsource:
+    product: vercel
+    service: activity
+detection:
+    selection:
+        type:
+            - firewall-bypass-created
+            - attack-mode-disabled
+            - firewall-config-modified
+    condition: selection
+falsepositives:
+    - Rule changes the team makes
+    - Attack mode turned off after an attack has ended
+level: medium

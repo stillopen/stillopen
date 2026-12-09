@@ -1,0 +1,29 @@
+title: Stripe Radar rule removed or disabled
+id: 6a76a0b3-e06c-5bd9-b5bb-8f1820932258
+status: experimental
+description: 'Detects a Radar rule removed or disabled, and other Radar protections or list entries removed or turned off (radar_*_removed, radar_*_disabled). Fraudsters with dashboard access switch off the rules that block them before using stolen cards. Sandbox entries are left out.'
+references:
+    - https://docs.stripe.com/activity-logs
+    - https://docs.stripe.com/api/v2/iam/activity-logs/object
+    - https://docs.stripe.com/radar/rules
+    - https://attack.mitre.org/techniques/T1562/001/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.defense-evasion
+    - attack.t1562.001
+logsource:
+    product: stripe
+    service: activity
+detection:
+    selection:
+        type:
+            - 'radar_*_removed'
+            - 'radar_*_disabled'
+    sandbox:
+        livemode: false
+    condition: selection and not sandbox
+falsepositives:
+    - Tuning rules that blocked genuine customers
+    - Cleaning up a block list
+level: medium

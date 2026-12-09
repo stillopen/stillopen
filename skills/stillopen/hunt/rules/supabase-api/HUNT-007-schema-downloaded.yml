@@ -1,0 +1,25 @@
+title: Database schema downloaded through the REST API
+id: e5bae802-c8ab-5908-8f0f-76a00d8bf269
+status: experimental
+description: Detects a successful GET of the REST API root, which lists every exposed table and column. Attackers fetch it first to see what they can read.
+references:
+    - https://supabase.com/docs/guides/api
+author: stillopen
+date: 2026-12-04
+tags:
+    - attack.discovery
+    - attack.t1526
+logsource:
+    product: supabase
+    service: api_gateway
+detection:
+    selection:
+        path:
+            - /rest/v1/
+            - /rest/v1
+        method: GET
+        status: 200
+    condition: selection
+falsepositives:
+    - Your own tools or database clients reading the schema
+level: low

@@ -1,0 +1,19 @@
+{
+  "plain": {
+    "headline": "A live Stripe key was created or looked at",
+    "meaning": "Someone created or revealed a live Stripe API key. It can take payments, refund them and read every customer, and it keeps working after passwords change.",
+    "next": "Check who it was in Stripe's activity log. If it was not planned, roll that key and every other key the same person could see."
+  },
+  "tests": {
+    "source": "stripe-activity",
+    "placeholders": {},
+    "match": [
+      {"actor": {"type": "user", "user": {"email": "ops@acme.example"}}, "context": "acct_1Example", "created": "2026-12-05T10:00:00.000Z", "details": {"type": "api"}, "id": "accact_00297", "livemode": true, "object": "v2.iam.activity_log", "related_object": {"id": "apikey_example_1", "type": "api_key"}, "request": null, "type": "api_key_created"},
+      {"actor": {"type": "user", "user": {"email": "ops@acme.example"}}, "context": "acct_1Example", "created": "2026-12-05T10:01:00.000Z", "details": {"type": "api"}, "id": "accact_00298", "livemode": true, "object": "v2.iam.activity_log", "related_object": {"id": "apikey_example_1", "type": "api_key"}, "request": null, "type": "api_key_viewed"}
+    ],
+    "no_match": [
+      {"actor": {"type": "user", "user": {"email": "ops@acme.example"}}, "context": "acct_1Example", "created": "2026-12-05T10:00:00.000Z", "details": {"type": "api"}, "id": "accact_00299", "livemode": false, "object": "v2.iam.activity_log", "related_object": {"id": "apikey_example_1", "type": "api_key"}, "request": null, "type": "api_key_created"},
+      {"actor": {"type": "user", "user": {"email": "ops@acme.example"}}, "context": "acct_1Example", "created": "2026-12-05T10:01:00.000Z", "details": {"type": "user"}, "id": "accact_00300", "livemode": true, "object": "v2.iam.activity_log", "request": null, "type": "user_invite_created"}
+    ]
+  }
+}

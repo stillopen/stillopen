@@ -1,0 +1,25 @@
+title: DNS record added or changed in Vercel
+id: b213075c-5521-5dac-97f1-e625d868a741
+status: experimental
+description: Detects DNS records added or updated for a domain whose DNS Vercel serves. A changed record can send visitors, email or domain checks to another server.
+references:
+    - https://vercel.com/docs/activity-log
+    - https://vercel.com/docs/domains
+    - https://attack.mitre.org/techniques/T1584/001/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.resource-development
+    - attack.t1584.001
+logsource:
+    product: vercel
+    service: activity
+detection:
+    selection:
+        type:
+            - dns-add
+            - dns-update
+    condition: selection
+falsepositives:
+    - Records the team adds for email, verification or new subdomains
+level: low

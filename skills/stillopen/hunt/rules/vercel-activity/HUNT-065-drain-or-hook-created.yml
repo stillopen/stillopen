@@ -1,0 +1,30 @@
+title: Log drain, webhook or deploy hook created in Vercel
+id: e09eabff-403a-5fa5-b3a0-d7eed7613789
+status: experimental
+description: Detects a log drain, a webhook or a deploy hook created. A drain or a webhook sends logs and deployment events, which can hold personal data and secrets, to an address of the creator's choosing, without anyone acting again (automated exfiltration); a deploy hook is a secret address that starts a build, a way back in that outlives a password change.
+references:
+    - https://vercel.com/docs/activity-log
+    - https://vercel.com/docs/drains
+    - https://attack.mitre.org/techniques/T1020/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.exfiltration
+    - attack.t1020
+    - attack.persistence
+    - attack.t1098
+logsource:
+    product: vercel
+    service: activity
+detection:
+    selection:
+        type:
+            - drain-created
+            - log-drain-created
+            - webhook-created
+            - deploy-hook-created
+    condition: selection
+falsepositives:
+    - Monitoring or logging services the team connects
+    - Deploy hooks made for a content management system
+level: medium

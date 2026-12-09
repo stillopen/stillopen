@@ -1,0 +1,48 @@
+{
+  "match": [
+    {
+      "count": 40,
+      "disposition": "none",
+      "dkim": "fail",
+      "event": "dmarc_record",
+      "header_from": "acme-insights.example",
+      "source_ip": "203.0.113.77",
+      "spf": "fail",
+      "time": "2026-12-02T10:00:00Z"
+    }
+  ],
+  "no_match": [
+    {
+      "count": 40,
+      "disposition": "reject",
+      "dkim": "fail",
+      "event": "dmarc_record",
+      "header_from": "acme-insights.example",
+      "source_ip": "203.0.113.77",
+      "spf": "fail",
+      "time": "2026-12-02T10:01:00Z"
+    },
+    {
+      "count": 40,
+      "disposition": "none",
+      "dkim": "pass",
+      "event": "dmarc_record",
+      "header_from": "acme-insights.example",
+      "source_ip": "198.51.100.25",
+      "spf": "fail",
+      "time": "2026-12-02T10:02:00Z"
+    },
+    {
+      "count": 40,
+      "disposition": "none",
+      "dkim": "fail",
+      "event": "dmarc_report",
+      "header_from": "acme-insights.example",
+      "source_ip": "203.0.113.77",
+      "spf": "fail",
+      "time": "2026-12-02T10:03:00Z"
+    }
+  ],
+  "placeholders": {},
+  "source": "app"
+}

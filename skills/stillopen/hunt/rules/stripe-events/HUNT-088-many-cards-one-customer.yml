@@ -1,0 +1,43 @@
+title: Many different cards attached to one customer
+id: 7234b0c8-b22b-577b-a5f0-7b720f2d5626
+status: experimental
+description: Detects 5 or more different cards (by fingerprint) attached to one Stripe customer within 24 hours. A real customer rarely adds more than one or two; a card tester cycles cards through one account.
+references:
+    - https://docs.stripe.com/disputes/prevention/card-testing
+    - https://attack.mitre.org/techniques/T1657/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.impact
+    - attack.t1657
+correlation:
+    type: value_count
+    rules:
+        - stillopen_stripe_card_attached
+    group-by:
+        - customer
+    timespan: 24h
+    condition:
+        gte: 5
+        field: card_fingerprint
+falsepositives:
+    - A business customer adding cards for several cost centres on one account
+level: high
+---
+title: Card attached to a customer
+id: 2033c728-f445-59ee-b12e-ba065efaa8d0
+name: stillopen_stripe_card_attached
+status: experimental
+description: 'Helper for the rule above: a payment method attached to a customer.'
+author: stillopen
+date: 2026-12-07
+logsource:
+    product: stripe
+    service: events
+detection:
+    selection:
+        type: payment_method.attached
+    sandbox:
+        livemode: false
+    condition: selection and not sandbox
+level: informational

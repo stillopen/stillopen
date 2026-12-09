@@ -1,0 +1,43 @@
+title: One account sent many reset or confirmation emails
+id: 97e1a37b-d678-5f78-b901-f58f403ebc27
+status: experimental
+description: Detects 10 or more password reset or confirmation emails (user_recovery_requested, user_confirmation_requested) sent for one account within an hour, from Supabase's auth audit log. Supabase sends at most one a minute to an address, so this many means someone is flooding the inbox, to bury a security notice or to wear its owner down. A magic link or email code sent to an existing account is logged as a recovery request too, so a normal sign-in rhythm (a few in an hour) stays below the threshold.
+references:
+    - https://supabase.com/docs/guides/auth/audit-logs
+    - https://attack.mitre.org/techniques/T1667/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.impact
+    - attack.t1667
+correlation:
+    type: event_count
+    rules:
+        - stillopen_audit_email_sent
+    group-by:
+        - actor_id
+    timespan: 1h
+    condition:
+        gte: 10
+falsepositives:
+    - Apps that sign in with magic links or email codes log each as a recovery request, so a user who asks for many in an hour shows here
+    - A user whose emails arrive late or land in spam, asking again and again
+level: low
+---
+title: Reset, sign-in or confirmation email asked for
+id: c75bc3c2-ca98-5e46-a530-6306b4d91035
+name: stillopen_audit_email_sent
+status: experimental
+description: A password reset, magic link, email code or confirmation email asked for an account, from Supabase's auth audit log.
+author: stillopen
+date: 2026-12-07
+logsource:
+    product: supabase
+    service: auth_audit
+detection:
+    selection:
+        action:
+            - user_recovery_requested
+            - user_confirmation_requested
+    condition: selection
+level: informational

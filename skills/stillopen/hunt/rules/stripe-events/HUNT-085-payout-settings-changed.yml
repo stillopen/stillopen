@@ -1,0 +1,38 @@
+title: Stripe payout settings or capabilities changed
+id: 38560757-7859-58d0-b481-ecc05a4ad43a
+status: experimental
+description: Detects account.updated events that turn payouts on or change payout settings (schedule, statement text) or external accounts, and a capability requested or withdrawn (capability.updated with requested changed). Someone taking over an account speeds up payouts or asks for new ways to move money. Changes of a capability's status alone, which Stripe makes itself, are left out.
+references:
+    - https://docs.stripe.com/api/events/types
+    - https://docs.stripe.com/connect/account-capabilities
+    - https://attack.mitre.org/techniques/T1657/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.impact
+    - attack.t1657
+    - attack.persistence
+    - attack.t1098
+logsource:
+    product: stripe
+    service: events
+detection:
+    payout_settings:
+        type: account.updated
+        previous_attributes:
+            - external_accounts
+            - settings.payouts
+    payouts_turned_on:
+        type: account.updated
+        previous_attributes: payouts_enabled
+        payouts_enabled: true
+    capability_request:
+        type: capability.updated
+        previous_attributes: requested
+    sandbox:
+        livemode: false
+    condition: (payout_settings or payouts_turned_on or capability_request) and not sandbox
+falsepositives:
+    - Stripe turning payouts on after verification
+    - The finance team changing the payout schedule
+level: medium

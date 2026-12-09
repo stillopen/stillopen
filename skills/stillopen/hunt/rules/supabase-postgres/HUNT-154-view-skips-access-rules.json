@@ -1,0 +1,21 @@
+{
+  "plain": {
+    "headline": "A public view skips your tables' access rules",
+    "meaning": "A view in the public schema reads its tables with its owner's rights, which skips their access rules. The API then serves every row the view selects to anyone with your public key.",
+    "next": "Recreate the view WITH (security_invoker = true), or revoke it from anon and authenticated, unless everything it shows is meant to be public."
+  },
+  "tests": {
+    "source": "supabase-postgres",
+    "placeholders": {},
+    "match": [
+      {"type": "log-entry", "data": {"id": "eeb51ed5-e778-5879-ba03-a99e888951da", "timestamp": 1796551200000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "statement: CREATE VIEW public.order_totals AS SELECT user_id, sum(total) FROM public.orders GROUP BY 1;", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.24", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}},
+      {"type": "log-entry", "data": {"id": "31922ef5-16c8-51b5-a030-c7cd741cf290", "timestamp": 1796551260000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "statement: create or replace view \"public\".\"invoice_list\" as select * from public.invoices;", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "198.51.100.31", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}}
+    ],
+    "no_match": [
+      {"type": "log-entry", "data": {"id": "50ceea54-1c3c-5811-b4a1-d692a2f764ab", "timestamp": 1796551200000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "statement: CREATE VIEW public.order_totals WITH (security_invoker = true) AS SELECT user_id, sum(total) FROM public.orders GROUP BY 1;", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.24", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}},
+      {"type": "log-entry", "data": {"id": "fe64b83d-c916-5237-8471-a37bcfc122a5", "timestamp": 1796551260000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "statement: CREATE VIEW reporting.order_totals AS SELECT user_id, sum(total) FROM public.orders GROUP BY 1;", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.24", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}},
+      {"type": "log-entry", "data": {"id": "6a3f1742-c8cd-56fc-abbc-290f68fcf5ed", "timestamp": 1796551320000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "statement: CREATE TEMP VIEW scratch AS SELECT 1;", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.24", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}},
+      {"type": "log-entry", "data": {"id": "0e30c115-8b56-5863-95dc-3538059efaf3", "timestamp": 1796551380000000, "source": "postgres_logs", "severity_text": "LOG", "event_message": "statement: CREATE VIEW public.user_emails AS SELECT id, email FROM auth.users;", "log_attributes": {"parsed.error_severity": "LOG", "parsed.user_name": "postgres", "parsed.database_name": "postgres", "parsed.connection_from": "203.0.113.24", "parsed.sql_state_code": "00000", "parsed.session_id": "6753a1b2.1f3c", "parsed.backend_type": "client backend"}}}
+    ]
+  }
+}

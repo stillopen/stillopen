@@ -1,0 +1,79 @@
+title: Second factor removed after a failure burst and a login
+id: 9cc7bbe1-4876-5f36-8daa-edbb9d8ad069
+status: experimental
+description: Detects, from one address within an hour, 20 refused password logins in 10 minutes, then a password login that works, then a second factor removed (DELETE /factors/<id>). Supabase Auth only removes a verified factor for a session that has passed the second factor (AAL2), so whoever did this also got past the second factor, or the factor was never verified. Removing it keeps the account open to them.
+references:
+    - https://supabase.com/docs/guides/auth/auth-mfa
+    - https://attack.mitre.org/techniques/T1556/006/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.credential-access
+    - attack.defense-evasion
+    - attack.persistence
+    - attack.t1556.006
+correlation:
+    type: temporal_ordered
+    rules:
+        - stillopen_auth_takeover_failure_burst
+        - stillopen_auth_takeover_login
+        - stillopen_auth_second_factor_removed
+    group-by:
+        - client_ip
+    timespan: 1h
+falsepositives:
+    - A user who forgot their password, got in, then removed an old authenticator, all from one network
+level: high
+---
+title: Burst of refused password logins before a login
+id: f8ae0c93-7b0d-5314-9932-75df049debd0
+name: stillopen_auth_takeover_failure_burst
+status: experimental
+description: Helper for the rule above, 20 refused password logins from one address in 10 minutes.
+author: stillopen
+date: 2026-12-07
+correlation:
+    type: event_count
+    rules:
+        - stillopen_failed_password_login
+    group-by:
+        - client_ip
+    timespan: 10m
+    condition:
+        gte: 20
+---
+title: Password login that worked
+id: 25a6fcf6-4836-5980-bac6-40226656ddb8
+name: stillopen_auth_takeover_login
+status: experimental
+description: Helper for the rule above, a password login to Supabase Auth that worked.
+author: stillopen
+date: 2026-12-07
+logsource:
+    product: supabase
+    service: auth
+detection:
+    selection:
+        path: /token
+        grant_type: password
+        status: 200
+    condition: selection
+level: informational
+---
+title: Second factor removed
+id: 937abd47-8540-5c6e-87ab-1c94ebb0ea59
+name: stillopen_auth_second_factor_removed
+status: experimental
+description: A second factor removed from an account in Supabase Auth.
+author: stillopen
+date: 2026-12-07
+logsource:
+    product: supabase
+    service: auth
+detection:
+    selection:
+        method: DELETE
+        path|startswith: /factors/
+        status|lt: 400
+    condition: selection
+level: informational

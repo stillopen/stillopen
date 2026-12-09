@@ -1,0 +1,32 @@
+/* Security Explorer: the evidence grid and the selected row's proof beside it. */
+.vx-actions-head { margin-top: 0; align-items: center; }
+.vx-actions-head .vx-label { margin: 0; }
+.vx-ex { display: grid; grid-template-columns: minmax(0, 1fr) minmax(380px, 28%); gap: 16px; align-items: start; }
+.vx-ex-table { max-height: calc(100vh - 220px); overflow: auto; }
+.vx-ex-table thead th { position: sticky; top: 0; z-index: 1; background: var(--vx-panel); }
+.vx-sort { appearance: none; border: 0; background: transparent; padding: 0; font: inherit; color: inherit;
+  letter-spacing: inherit; text-transform: inherit; cursor: pointer; }
+.vx-sort:hover { color: var(--vx-ink); }
+tr.vx-ev { cursor: pointer; }
+tr.vx-ev:hover td, tr.vx-ev[aria-selected="true"] td { background: var(--vx-line-soft); }
+tr.vx-ev[aria-selected="true"] td:first-child { box-shadow: inset 2px 0 0 var(--vx-ink); }
+tr.vx-ev:focus-visible { outline: 2px solid var(--vx-ink); outline-offset: -2px; }
+tr.vx-ev td.is-bad { color: var(--vx-ink); font-weight: 500; }
+tr.vx-ev td:nth-child(4) { min-width: 260px; }
+tr.vx-ev td:first-child { white-space: nowrap; }
+tr.vx-ev td:nth-child(5) { min-width: 150px; max-width: 240px; white-space: normal; overflow-wrap: anywhere; }
+.vx-ex-side .vx-table td, .vx-ex-side .vx-table td.vx-mono { white-space: normal; overflow-wrap: anywhere; }
+#view-explorer .vx-select { max-width: 360px; }
+.vx-group-row td { padding-top: 16px; }
+
+.vx-ex-side { position: sticky; top: 77px; max-height: calc(100vh - 97px); overflow-y: auto; padding: 18px 20px; min-width: 0; }
+.vx-side-body { display: flex; flex-direction: column; gap: 12px; }
+.vx-side-title { margin: 0; font-size: 15px; line-height: 1.45; }
+.vx-facts-tight { margin: 0; grid-template-columns: 84px minmax(0, 1fr); gap: 6px 12px; font-size: 12.5px; }
+.vx-facts-tight dd { overflow-wrap: anywhere; }
+
+@media (max-width: 1100px) {
+  .vx-ex { grid-template-columns: minmax(0, 1fr); }
+  .vx-ex-side { position: static; max-height: none; }
+  .vx-ex-table { max-height: 60vh; }
+}

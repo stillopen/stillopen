@@ -1,0 +1,18 @@
+{
+  "plain": {
+    "headline": "Your private code was made public on GitHub",
+    "meaning": "The repository was switched to public. Everyone can now read its code and history, including any key that was ever committed.",
+    "next": "If it was not planned, make it private again at once, then rotate every key that is or ever was in the repository."
+  },
+  "tests": {
+    "source": "github-events",
+    "placeholders": {},
+    "match": [
+      {"actor": {"id": 5521, "login": "owner_example"}, "created_at": "2026-12-05T10:00:00Z", "id": "44012345322", "payload": {}, "public": false, "repo": {"id": 9911, "name": "owner_example/app"}, "type": "PublicEvent"}
+    ],
+    "no_match": [
+      {"actor": {"id": 5521, "login": "outsider_example"}, "created_at": "2026-12-05T10:00:00Z", "id": "44012345323", "payload": {"action": "started"}, "public": false, "repo": {"id": 9911, "name": "owner_example/app"}, "type": "WatchEvent"},
+      {"actor": {"id": 5521, "login": "outsider_example"}, "created_at": "2026-12-05T10:01:00Z", "id": "44012345324", "payload": {"forkee": {"full_name": "outsider_example/app"}}, "public": false, "repo": {"id": 9911, "name": "owner_example/app"}, "type": "ForkEvent"}
+    ]
+  }
+}

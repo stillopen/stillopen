@@ -1,0 +1,59 @@
+title: Password login works right after many failures
+id: fc5d43cc-c394-53fd-a038-3d8b73810290
+status: experimental
+description: Detects a successful password login from an address that had 20 or more refused logins in the 30 minutes before it, the sign of a guessed or reused password.
+references:
+    - https://attack.mitre.org/techniques/T1110/
+author: stillopen
+date: 2026-12-04
+tags:
+    - attack.credential-access
+    - attack.t1110
+    - attack.initial-access
+    - attack.t1078
+correlation:
+    type: temporal_ordered
+    rules:
+        - stillopen_failed_burst_before_login
+        - stillopen_password_login_ok
+    group-by:
+        - client_ip
+    timespan: 30m
+falsepositives:
+    - A user who forgot their password and finally remembered it, on a shared address
+level: high
+---
+title: Burst of refused logins
+id: d5054b7f-ff36-5298-a201-c8f4f2f646e1
+name: stillopen_failed_burst_before_login
+status: experimental
+description: Helper for the rule above, 20 refused logins in 10 minutes.
+author: stillopen
+date: 2026-12-04
+correlation:
+    type: event_count
+    rules:
+        - stillopen_failed_password_login
+    group-by:
+        - client_ip
+    timespan: 10m
+    condition:
+        gte: 20
+---
+title: Successful password login
+id: d6841d27-59f1-5bca-9d7c-7b96d848bef4
+name: stillopen_password_login_ok
+status: experimental
+description: A password login to Supabase Auth that worked.
+author: stillopen
+date: 2026-12-04
+logsource:
+    product: supabase
+    service: auth
+detection:
+    selection:
+        path: /token
+        grant_type: password
+        status: 200
+    condition: selection
+level: informational

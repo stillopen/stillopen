@@ -1,0 +1,46 @@
+{
+  "plain": {
+    "headline": "Someone kept sending payment messages your server refused",
+    "meaning": "Your server refused 10 or more payment messages from one address in 10 minutes. Someone may be trying to forge payment confirmations.",
+    "next": "Make sure your server checks Stripe's signature on every message, and look for any message from that address that was accepted."
+  },
+  "tests": {
+    "source": "webserver",
+    "placeholders": {},
+    "match": [
+      "203.0.113.50 - - [02/Dec/2026:10:20:00 +0000] \"POST /webhooks/stripe HTTP/1.1\" 400 512 \"-\" \"python-requests/2.32\"",
+      "203.0.113.50 - - [02/Dec/2026:10:20:05 +0000] \"POST /webhooks/stripe HTTP/1.1\" 400 512 \"-\" \"python-requests/2.32\"",
+      "203.0.113.50 - - [02/Dec/2026:10:20:10 +0000] \"POST /webhooks/stripe HTTP/1.1\" 400 512 \"-\" \"python-requests/2.32\"",
+      "203.0.113.50 - - [02/Dec/2026:10:20:15 +0000] \"POST /webhooks/stripe HTTP/1.1\" 400 512 \"-\" \"python-requests/2.32\"",
+      "203.0.113.50 - - [02/Dec/2026:10:20:20 +0000] \"POST /webhooks/stripe HTTP/1.1\" 400 512 \"-\" \"python-requests/2.32\"",
+      "203.0.113.50 - - [02/Dec/2026:10:20:25 +0000] \"POST /webhooks/stripe HTTP/1.1\" 400 512 \"-\" \"python-requests/2.32\"",
+      "203.0.113.50 - - [02/Dec/2026:10:20:30 +0000] \"POST /webhooks/stripe HTTP/1.1\" 400 512 \"-\" \"python-requests/2.32\"",
+      "203.0.113.50 - - [02/Dec/2026:10:20:35 +0000] \"POST /webhooks/stripe HTTP/1.1\" 400 512 \"-\" \"python-requests/2.32\"",
+      "203.0.113.50 - - [02/Dec/2026:10:20:40 +0000] \"POST /webhooks/stripe HTTP/1.1\" 400 512 \"-\" \"python-requests/2.32\"",
+      "203.0.113.50 - - [02/Dec/2026:10:20:45 +0000] \"POST /webhooks/stripe HTTP/1.1\" 400 512 \"-\" \"python-requests/2.32\""
+    ],
+    "no_match": [
+      "203.0.113.50 - - [02/Dec/2026:10:20:00 +0000] \"POST /webhooks/stripe HTTP/1.1\" 400 512 \"-\" \"python-requests/2.32\"",
+      "203.0.113.50 - - [02/Dec/2026:10:20:05 +0000] \"POST /webhooks/stripe HTTP/1.1\" 400 512 \"-\" \"python-requests/2.32\"",
+      "203.0.113.50 - - [02/Dec/2026:10:20:10 +0000] \"POST /webhooks/stripe HTTP/1.1\" 400 512 \"-\" \"python-requests/2.32\"",
+      "203.0.113.50 - - [02/Dec/2026:10:20:15 +0000] \"POST /webhooks/stripe HTTP/1.1\" 400 512 \"-\" \"python-requests/2.32\"",
+      "203.0.113.50 - - [02/Dec/2026:10:20:20 +0000] \"POST /webhooks/stripe HTTP/1.1\" 400 512 \"-\" \"python-requests/2.32\"",
+      "203.0.113.50 - - [02/Dec/2026:10:20:25 +0000] \"POST /webhooks/stripe HTTP/1.1\" 400 512 \"-\" \"python-requests/2.32\"",
+      "203.0.113.50 - - [02/Dec/2026:10:20:30 +0000] \"POST /webhooks/stripe HTTP/1.1\" 400 512 \"-\" \"python-requests/2.32\"",
+      "203.0.113.50 - - [02/Dec/2026:10:20:35 +0000] \"POST /webhooks/stripe HTTP/1.1\" 400 512 \"-\" \"python-requests/2.32\"",
+      "203.0.113.50 - - [02/Dec/2026:10:20:40 +0000] \"POST /webhooks/stripe HTTP/1.1\" 400 512 \"-\" \"python-requests/2.32\"",
+      "203.0.113.50 - - [02/Dec/2026:10:21:00 +0000] \"POST /webhooks/stripe HTTP/1.1\" 500 512 \"-\" \"Mozilla/5.0\"",
+      "203.0.113.50 - - [02/Dec/2026:10:21:01 +0000] \"POST /webhooks/stripe HTTP/1.1\" 500 512 \"-\" \"Mozilla/5.0\"",
+      "203.0.113.50 - - [02/Dec/2026:10:21:02 +0000] \"POST /webhooks/stripe HTTP/1.1\" 500 512 \"-\" \"Mozilla/5.0\"",
+      "203.0.113.50 - - [02/Dec/2026:10:21:03 +0000] \"POST /webhooks/stripe HTTP/1.1\" 500 512 \"-\" \"Mozilla/5.0\"",
+      "203.0.113.50 - - [02/Dec/2026:10:21:04 +0000] \"POST /webhooks/stripe HTTP/1.1\" 500 512 \"-\" \"Mozilla/5.0\"",
+      "203.0.113.50 - - [02/Dec/2026:10:21:05 +0000] \"POST /webhooks/stripe HTTP/1.1\" 500 512 \"-\" \"Mozilla/5.0\"",
+      "203.0.113.50 - - [02/Dec/2026:10:21:06 +0000] \"POST /webhooks/stripe HTTP/1.1\" 500 512 \"-\" \"Mozilla/5.0\"",
+      "203.0.113.50 - - [02/Dec/2026:10:21:07 +0000] \"POST /webhooks/stripe HTTP/1.1\" 500 512 \"-\" \"Mozilla/5.0\"",
+      "203.0.113.50 - - [02/Dec/2026:10:21:08 +0000] \"POST /webhooks/stripe HTTP/1.1\" 500 512 \"-\" \"Mozilla/5.0\"",
+      "203.0.113.50 - - [02/Dec/2026:10:21:09 +0000] \"POST /webhooks/stripe HTTP/1.1\" 500 512 \"-\" \"Mozilla/5.0\"",
+      "203.0.113.50 - - [02/Dec/2026:10:21:10 +0000] \"POST /webhooks/stripe HTTP/1.1\" 500 512 \"-\" \"Mozilla/5.0\"",
+      "203.0.113.50 - - [02/Dec/2026:10:21:11 +0000] \"POST /webhooks/stripe HTTP/1.1\" 500 512 \"-\" \"Mozilla/5.0\""
+    ]
+  }
+}

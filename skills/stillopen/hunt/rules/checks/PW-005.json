@@ -1,0 +1,15 @@
+{
+  "match": [
+    "203.0.113.95 - - [02/Dec/2026:10:00:00 +0000] \"GET /api/insights?plan=pro HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0\"",
+    "203.0.113.96 - - [02/Dec/2026:10:00:30 +0000] \"GET /api/reports/export?format=csv&premium=true HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0\""
+  ],
+  "no_match": [
+    "203.0.113.97 - - [02/Dec/2026:10:00:00 +0000] \"GET /api/insights?plan=pro HTTP/1.1\" 403 512 \"-\" \"Mozilla/5.0\"",
+    "203.0.113.97 - - [02/Dec/2026:10:00:10 +0000] \"GET /api/checkout?plan=pro HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0\"",
+    "203.0.113.97 - - [02/Dec/2026:10:00:20 +0000] \"GET /api/insights?plan=free HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0\"",
+    "203.0.113.97 - - [02/Dec/2026:10:00:30 +0000] \"GET /pricing?tier=pro HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0\"",
+    "203.0.113.97 - - [02/Dec/2026:10:00:40 +0000] \"GET /api/insights HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0\""
+  ],
+  "placeholders": {},
+  "source": "webserver"
+}

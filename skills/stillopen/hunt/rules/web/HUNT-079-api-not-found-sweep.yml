@@ -1,0 +1,40 @@
+title: Sweep of missing API routes from one address
+id: 7ff31219-d3b2-52dd-be03-5f9fe4c616bf
+status: experimental
+description: 'Detects 20 or more different /api/ paths answered 404 to one address within 10 minutes: someone guessing at API routes that are not linked anywhere. HUNT-015 counts 404s across the whole site.'
+references:
+    - https://attack.mitre.org/techniques/T1595/003/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.reconnaissance
+    - attack.t1595.003
+correlation:
+    type: value_count
+    rules:
+        - stillopen_web_api_not_found
+    group-by:
+        - c-ip
+    timespan: 10m
+    condition:
+        gte: 20
+        field: cs-uri-stem
+falsepositives:
+    - An app version still calling routes a release removed
+level: low
+---
+title: API route not found
+id: 305d9547-e597-5632-9827-b5f2f355a0c6
+name: stillopen_web_api_not_found
+status: experimental
+description: 'Helper for the rule above: a request under /api/ answered 404.'
+author: stillopen
+date: 2026-12-07
+logsource:
+    category: webserver
+detection:
+    selection:
+        cs-uri-stem|startswith: /api/
+        sc-status: 404
+    condition: selection
+level: informational

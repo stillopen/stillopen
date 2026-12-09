@@ -1,0 +1,34 @@
+{
+  "match": [
+    {
+      "blocked_uri": "https://attacker.example/",
+      "document_uri": "https://app.acme-insights.example/billing",
+      "effective_directive": "frame-ancestors",
+      "event": "csp_violation",
+      "time": "2026-12-02T10:00:00Z"
+    },
+    {
+      "blocked_uri": "inline",
+      "document_uri": "https://app.acme-insights.example/reports",
+      "effective_directive": "script-src-elem",
+      "event": "csp_violation",
+      "time": "2026-12-02T10:00:30Z"
+    }
+  ],
+  "no_match": [
+    {
+      "blocked_uri": "https://fonts.example/font.woff2",
+      "document_uri": "https://app.acme-insights.example/",
+      "effective_directive": "font-src",
+      "event": "csp_violation",
+      "time": "2026-12-02T10:01:00Z"
+    },
+    {
+      "effective_directive": "frame-ancestors",
+      "event": "page_view",
+      "time": "2026-12-02T10:02:00Z"
+    }
+  ],
+  "placeholders": {},
+  "source": "app"
+}

@@ -1,0 +1,21 @@
+rules_version = '2';
+
+// Support chat: each thread belongs to one customer, and staff answer in it.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isStaff() {
+      return request.auth != null && request.auth.token.staff == true;
+    }
+
+    match /threads/{threadId} {
+      allow read: if request.auth != null && (resource.data.customerId == request.auth.uid || isStaff());
+      allow create: if request.auth != null && request.resource.data.customerId == request.auth.uid;
+
+      match /messages/{messageId} {
+        allow read, create: if request.auth != null
+          && (get(/databases/$(database)/documents/threads/$(threadId)).data.customerId == request.auth.uid
+              || isStaff());
+      }
+    }
+  }
+}

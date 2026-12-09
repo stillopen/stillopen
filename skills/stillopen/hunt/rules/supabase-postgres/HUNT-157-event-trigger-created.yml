@@ -1,0 +1,33 @@
+title: Event trigger created
+id: 31266d8e-62fe-5c60-9708-9a19761dcc3f
+status: experimental
+description: Detects CREATE EVENT TRIGGER. An event trigger runs a function on every matching DDL command in the database, such as each new table or role, which makes it a way to stay in, or to undo a fix as it is made. Supabase's own event triggers are made by its service roles and are left out. Only the statement line counts (line_kind statement), so a refused attempt, logged again as an error, counts once. Statements by Supabase's own service roles (their migrations) are left out.
+references:
+    - https://supabase.com/docs/guides/database/postgres/postgres-log-config
+    - https://www.postgresql.org/docs/current/sql-createeventtrigger.html
+    - https://attack.mitre.org/techniques/T1546/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.persistence
+    - attack.t1546
+logsource:
+    product: supabase
+    service: postgres
+detection:
+    statement_line:
+        line_kind: statement
+    selection:
+        statement|re|i: '\bcreate(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+event(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+trigger\b'
+    platform:
+        user_name:
+            - supabase_admin
+            - supabase_auth_admin
+            - supabase_storage_admin
+            - supabase_realtime_admin
+            - supabase_functions_admin
+            - supabase_replication_admin
+    condition: statement_line and selection and not platform
+falsepositives:
+    - An event trigger made on purpose, such as one that turns on row security for every new table
+level: medium

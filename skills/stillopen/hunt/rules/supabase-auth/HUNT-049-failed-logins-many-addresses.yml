@@ -1,0 +1,25 @@
+title: Failed logins from many different addresses
+id: 628f0d60-3b71-5c39-98b8-9029abf78055
+status: experimental
+description: Detects refused password logins from 50 or more different addresses within an hour. Credential stuffing run through many proxies keeps each address under per-address limits (HUNT-001, AUTH-007); together the addresses show here. Supabase does not name the account in a refused login, so the rule counts addresses, not accounts, and cannot tell stuffing from password spraying.
+references:
+    - https://supabase.com/docs/guides/auth/debugging/error-codes
+    - https://attack.mitre.org/techniques/T1110/004/
+    - https://attack.mitre.org/techniques/T1110/003/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.credential-access
+    - attack.t1110.004
+correlation:
+    type: value_count
+    rules:
+        - stillopen_failed_password_login
+    timespan: 1h
+    condition:
+        gte: 50
+        field: client_ip
+falsepositives:
+    - A busy app's ordinary mistyped passwords at a peak hour (raise the threshold in hunt.config.json)
+    - A forced password reset that leaves many users trying their old password
+level: medium

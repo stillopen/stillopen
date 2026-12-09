@@ -1,0 +1,21 @@
+title: Stripe early fraud warning
+id: de66d542-80aa-5172-bfa8-6545a855dde3
+status: experimental
+description: Detects an early fraud warning from a card issuer, which often comes before a dispute.
+references:
+    - https://docs.stripe.com/disputes/how-disputes-work#early-fraud-warnings
+author: stillopen
+date: 2026-12-04
+tags:
+    - attack.impact
+    - attack.t1657
+logsource:
+    product: stripe
+    service: events
+detection:
+    selection:
+        type: radar.early_fraud_warning.created
+    condition: selection
+falsepositives:
+    - A genuine customer who does not recognise the charge on their statement
+level: medium

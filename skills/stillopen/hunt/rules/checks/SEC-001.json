@@ -1,0 +1,42 @@
+{
+  "match": [
+    {
+      "log_attributes": {
+        "request.headers.cf_connecting_ip": "203.0.113.66",
+        "request.method": "GET",
+        "request.path": "/rest/v1/profiles",
+        "request.sb.jwt.apikey.payload.role": "service_role",
+        "response.status_code": 200
+      },
+      "timestamp": "2026-12-02T15:00:00Z"
+    }
+  ],
+  "no_match": [
+    {
+      "log_attributes": {
+        "request.headers.cf_connecting_ip": "198.51.100.10",
+        "request.method": "GET",
+        "request.path": "/rest/v1/profiles",
+        "request.sb.jwt.apikey.payload.role": "service_role",
+        "response.status_code": 200
+      },
+      "timestamp": "2026-12-02T15:00:00Z"
+    },
+    {
+      "log_attributes": {
+        "request.headers.cf_connecting_ip": "203.0.113.66",
+        "request.method": "GET",
+        "request.path": "/rest/v1/profiles",
+        "request.sb.jwt.apikey.payload.role": "anon",
+        "response.status_code": 200
+      },
+      "timestamp": "2026-12-02T15:00:01Z"
+    }
+  ],
+  "placeholders": {
+    "server_egress_ips": [
+      "198.51.100.0/24"
+    ]
+  },
+  "source": "supabase-api"
+}

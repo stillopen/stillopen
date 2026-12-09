@@ -1,0 +1,25 @@
+title: Price of zero created
+id: 8f849948-25bc-5a3c-a21d-91f43a360b5d
+status: experimental
+description: Detects a Stripe price created with a unit amount of 0. If checkout accepts a price chosen by the browser, a free price lets anyone subscribe to a paid plan for nothing; PAY-001 reports subscriptions on prices that were not approved.
+references:
+    - https://docs.stripe.com/api/prices/object
+    - https://attack.mitre.org/techniques/T1657/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.impact
+    - attack.t1657
+logsource:
+    product: stripe
+    service: events
+detection:
+    selection:
+        type: price.created
+        unit_amount: 0
+    sandbox:
+        livemode: false
+    condition: selection and not sandbox
+falsepositives:
+    - A free plan or a free trial product the team set up
+level: low

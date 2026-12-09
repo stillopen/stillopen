@@ -1,0 +1,26 @@
+{
+  "plain": {
+    "headline": "Someone tried to reach files outside your site with hidden tricks",
+    "meaning": "Requests used disguised forms of ../ that are made to slip past filters, to read files the site should never serve.",
+    "next": "Check whether any of those requests got a normal answer. If one did, look at how that route turns request values into file paths."
+  },
+  "tests": {
+    "source": "webserver",
+    "placeholders": {},
+    "match": [
+      "203.0.113.50 - - [05/Dec/2026:10:00:00 +0000] \"GET /download?file=..%252f..%252f..%252fetc%252fpasswd HTTP/1.1\" 400 512 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)\"",
+      "203.0.113.50 - - [05/Dec/2026:10:00:05 +0000] \"GET /static/..%c0%af..%c0%afetc/passwd HTTP/1.1\" 404 512 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)\"",
+      "203.0.113.50 - - [05/Dec/2026:10:00:10 +0000] \"GET /files/..\\x5C..\\x5Cwindows\\x5Cwin.ini HTTP/1.1\" 400 512 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)\"",
+      "203.0.113.50 - - [05/Dec/2026:11:50:00 +0000] \"GET /static/%2E%2E%2F%2E%2E%2Fetc%2Fpasswd HTTP/1.1\" 400 512 \"-\" \"Mozilla/5.0\"",
+      "203.0.113.50 - - [05/Dec/2026:11:51:00 +0000] \"GET /static/%252E%252E%252F%252E%252E%252Fetc%252Fpasswd HTTP/1.1\" 400 512 \"-\" \"Mozilla/5.0\"",
+      "203.0.113.50 - - [05/Dec/2026:11:52:00 +0000] \"GET /static/%c0%ae%c0%ae%c0%af%c0%ae%c0%ae%c0%afetc%c0%afpasswd HTTP/1.1\" 400 512 \"-\" \"Mozilla/5.0\"",
+      "203.0.113.50 - - [05/Dec/2026:11:54:00 +0000] \"GET /download?file=%2E%2E%2F%2E%2E%2Fetc%2Fpasswd HTTP/1.1\" 400 512 \"-\" \"Mozilla/5.0\""
+    ],
+    "no_match": [
+      "198.51.100.7 - - [05/Dec/2026:10:00:00 +0000] \"GET /download?file=report%2520final.pdf HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)\"",
+      "198.51.100.7 - - [05/Dec/2026:10:00:05 +0000] \"GET /files/2026/report.pdf HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)\"",
+      "203.0.113.50 - - [05/Dec/2026:11:53:00 +0000] \"GET /static/app.js HTTP/1.1\" 400 512 \"-\" \"Mozilla/5.0\"",
+      "203.0.113.50 - - [05/Dec/2026:11:55:00 +0000] \"GET /download?file=../../etc/passwd HTTP/1.1\" 400 512 \"-\" \"Mozilla/5.0\""
+    ]
+  }
+}

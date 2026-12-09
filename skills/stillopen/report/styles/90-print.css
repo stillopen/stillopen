@@ -1,0 +1,52 @@
+/* Print: the page on screen, on white paper. Menus, filters and buttons stay on screen. Plain Home prints as a to-do
+   list with each fix written out; Findings with a finding open prints that finding in full, and with none open, the
+   list. Every printed page starts with the report's name, the app and the date. */
+.vx-print-only { display: none; }
+@media print {
+  @page { margin: 14mm 12mm; }
+  body { font-size: 11px; background: #fff; }
+  .vx-print-only { display: block; }
+  #print-head { margin: 0 0 18px; font-family: var(--mono); font-size: 10px; letter-spacing: .08em; text-transform: uppercase;
+    color: var(--vx-dim); }
+  #topbar, .door, #sec-nav, #plain-nav, #foot, #tip, .vx-filters, .vx-hero-actions, .vx-card-actions, .vx-btn,
+  .vx-chip-btn, .vx-back, #plain-more, .vx-ex-side:not(:has(.vx-side-body)), .vx-toggle { display: none !important; }
+  .path-security:not([hidden]) { display: block; }
+  .vx-sec-page, .plain-page { padding: 0; max-width: none; }
+  .vx-panel::before, .vx-panel::after { content: none; }
+  .vx-ticks i, .vx-col, .vx-col i, .vx-hbar-track, .vx-hbar-track i, .vx-legend i, .vx-signs.vx-hot::before {
+    -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .vx-card, .vx-box, .vx-step, .vx-sva-cell, .vx-area, .artifact, .vx-table tr, .vx-count { break-inside: avoid; }
+  a { text-decoration: none; }
+  .code { white-space: pre-wrap; overflow: visible; }
+
+  /* Paper is narrower than most screens: tables, code and labels wrap instead of being cut. */
+  .vx-table { display: table; overflow: visible; }
+  .vx-table td.vx-mono, .vx-table a.vx-mono, tr.vx-ev td:first-child { white-space: normal; overflow-wrap: anywhere; }
+  tr.vx-ev td:nth-child(4), tr.vx-ev td:nth-child(5), .vx-rules-table td:nth-child(3) { min-width: 0; }
+  .artifact { overflow: visible; }
+  .code .ln { min-width: 0; }
+  .code .ln .x { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .vx-hbar-label { white-space: normal; overflow: visible; }
+
+  /* Plain Home: a to-do list. Every urgent problem prints with a box to tick and its fix for Claude. */
+  #view-plain-home .vx-more-cards[hidden] { display: flex !important; }
+  #view-plain-home .vx-card-title::before { content: ""; display: inline-block; width: 11px; height: 11px;
+    margin-right: 10px; border: 1.5px solid var(--vx-ink); vertical-align: -1px; }
+  .vx-todo-fix { margin-top: 10px; padding: 8px 10px; border: 1px solid var(--vx-line); font-size: 10.5px; line-height: 1.5; }
+  .vx-todo-fix code { font-family: var(--mono); white-space: pre-wrap; }
+  .vx-card { padding: 12px 14px; }
+  .vx-cards { gap: 8px; }
+  .vx-hero { margin-bottom: 20px; }
+  .vx-counts { margin-bottom: 24px; }
+  #plain-first .vx-section-head .vx-label + .vx-label { display: none; }
+  .term { border-bottom: 0; }
+
+  /* Findings and Rules: an open item prints in full and alone; with none open, the list prints. */
+  .vx-fx { display: block; }
+  .vx-fx.is-open .vx-fx-list, .vx-fx:not(.is-open) .vx-fx-detail { display: none !important; }
+  .vx-fx-list { position: static; max-height: none; overflow: visible; }
+  .vx-fx-detail { border: 0; padding: 0; }
+  .vx-ex { display: block; }
+  .vx-ex-table { max-height: none; overflow: visible; }
+  .vx-checks-table td:nth-child(3), .vx-checks-table td:nth-child(7) { min-width: 0; }
+}

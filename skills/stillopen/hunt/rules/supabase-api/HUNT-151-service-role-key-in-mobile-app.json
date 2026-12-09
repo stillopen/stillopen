@@ -1,0 +1,21 @@
+{
+  "plain": {
+    "headline": "Your all-access Supabase key was used from a mobile app",
+    "meaning": "A request made with the service-role key came from a mobile app's network library. That key skips every access rule, and anyone can unpack an app to find a key inside it.",
+    "next": "If your app holds the key, rotate it now and ship a build that uses only the public key; then check what the key was used for since the build came out."
+  },
+  "tests": {
+    "source": "supabase-api",
+    "placeholders": {},
+    "match": [
+      {"type": "log-entry", "data": {"id": "9f9d5b78-5339-56cc-8a88-2636dd8659ae", "timestamp": 1796551200000000, "source": "edge_logs", "event_message": "GET | 200 | 198.51.100.90 | https://abcdefghijklmnopqrst.supabase.example/rest/v1/profiles", "log_attributes": {"request.method": "GET", "request.path": "/rest/v1/profiles", "request.host": "abcdefghijklmnopqrst.supabase.example", "response.status_code": 200, "request.headers.cf_connecting_ip": "198.51.100.90", "request.headers.user_agent": "okhttp/4.12.0", "request.sb.jwt.apikey.payload.role": "service_role"}}},
+      {"type": "log-entry", "data": {"id": "dffadab1-de6b-590b-9240-4ba7a503fb58", "timestamp": 1796551260000000, "source": "edge_logs", "event_message": "GET | 200 | 198.51.100.91 | https://abcdefghijklmnopqrst.supabase.example/rest/v1/profiles", "log_attributes": {"request.method": "GET", "request.path": "/rest/v1/profiles", "request.host": "abcdefghijklmnopqrst.supabase.example", "response.status_code": 200, "request.headers.cf_connecting_ip": "198.51.100.91", "request.headers.user_agent": "Dart/3.5 (dart:io)", "request.sb.jwt.apikey.payload.role": "service_role", "request.sb.jwt.authorization.payload.role": "authenticated"}}},
+      {"type": "log-entry", "data": {"id": "2dee10cb-f479-5aa7-9070-9be196e13d15", "timestamp": 1796551320000000, "source": "edge_logs", "event_message": "POST | 201 | 198.51.100.92 | https://abcdefghijklmnopqrst.supabase.example/rest/v1/orders", "log_attributes": {"request.method": "POST", "request.path": "/rest/v1/orders", "request.host": "abcdefghijklmnopqrst.supabase.example", "response.status_code": 201, "request.headers.cf_connecting_ip": "198.51.100.92", "request.headers.user_agent": "AcmeApp/1.4 CFNetwork/1498.700.2 Darwin/24.1.0", "request.sb.jwt.apikey.payload.role": "service_role"}}}
+    ],
+    "no_match": [
+      {"type": "log-entry", "data": {"id": "14c21d9b-c2c8-506f-8dc6-5d8ff78b6bc5", "timestamp": 1796551200000000, "source": "edge_logs", "event_message": "GET | 200 | 198.51.100.90 | https://abcdefghijklmnopqrst.supabase.example/rest/v1/profiles", "log_attributes": {"request.method": "GET", "request.path": "/rest/v1/profiles", "request.host": "abcdefghijklmnopqrst.supabase.example", "response.status_code": 200, "request.headers.cf_connecting_ip": "198.51.100.90", "request.headers.user_agent": "okhttp/4.12.0", "request.sb.jwt.apikey.payload.role": "anon", "request.sb.jwt.authorization.payload.role": "authenticated"}}},
+      {"type": "log-entry", "data": {"id": "ae73a7eb-441d-5a06-bf7f-c67a1b517f1b", "timestamp": 1796551260000000, "source": "edge_logs", "event_message": "GET | 200 | 192.0.2.10 | https://abcdefghijklmnopqrst.supabase.example/rest/v1/profiles", "log_attributes": {"request.method": "GET", "request.path": "/rest/v1/profiles", "request.host": "abcdefghijklmnopqrst.supabase.example", "response.status_code": 200, "request.headers.cf_connecting_ip": "192.0.2.10", "request.headers.user_agent": "node", "request.sb.jwt.apikey.payload.role": "service_role"}}},
+      {"type": "log-entry", "data": {"id": "296b8f83-bf54-5eb1-9e5d-8bb4f9da4bf1", "timestamp": 1796551320000000, "source": "edge_logs", "event_message": "GET | 200 | 198.51.100.88 | https://abcdefghijklmnopqrst.supabase.example/rest/v1/profiles", "log_attributes": {"request.method": "GET", "request.path": "/rest/v1/profiles", "request.host": "abcdefghijklmnopqrst.supabase.example", "response.status_code": 200, "request.headers.cf_connecting_ip": "198.51.100.88", "request.headers.user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36", "request.sb.jwt.apikey.payload.role": "service_role"}}}
+    ]
+  }
+}

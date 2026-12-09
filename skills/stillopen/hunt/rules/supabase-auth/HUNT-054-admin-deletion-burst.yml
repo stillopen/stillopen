@@ -1,0 +1,40 @@
+title: Many accounts deleted through the auth admin functions
+id: 1cc49c42-fa2b-51ab-9d10-d118349b392f
+status: experimental
+description: Detects 10 or more accounts deleted through the Supabase Auth admin functions (DELETE /admin/users/<id>) within 10 minutes. Only the service-role key can do that, so either a script of yours ran or the key is in other hands. HUNT-006 covers single admin calls from outside your servers.
+references:
+    - https://supabase.com/docs/reference/javascript/auth-admin-deleteuser
+    - https://attack.mitre.org/techniques/T1531/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.impact
+    - attack.t1531
+correlation:
+    type: event_count
+    rules:
+        - stillopen_auth_admin_user_deleted
+    timespan: 10m
+    condition:
+        gte: 10
+falsepositives:
+    - A clean-up script removing test or spam accounts, or a batch of deletion requests from users
+level: high
+---
+title: Account deleted through the auth admin functions
+id: 11be0891-47b4-56f5-a178-dca79115f493
+name: stillopen_auth_admin_user_deleted
+status: experimental
+description: An account deleted through the Supabase Auth admin functions.
+author: stillopen
+date: 2026-12-07
+logsource:
+    product: supabase
+    service: auth
+detection:
+    selection:
+        method: DELETE
+        path|re: '^/admin/users/[^/]+/?$'
+        status|lt: 400
+    condition: selection
+level: informational

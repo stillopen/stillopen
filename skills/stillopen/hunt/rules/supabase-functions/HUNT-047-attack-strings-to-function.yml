@@ -1,0 +1,111 @@
+title: Attack strings sent to an edge function
+id: b6afc07f-b596-5564-9e6d-233a49496dc9
+status: experimental
+description: Detects a request to an edge function whose path or query string holds strings used to attack servers, such as path traversal (also double-encoded or with backslashes), SQL injection (UNION SELECT with spaces, plus signs or comments between the words, and quote OR 1=1), script injection (script and svg tags, javascript links), Log4Shell (also nested lookups), template injection or prototype pollution probes, or a cloud metadata address (169.254.169.254, its decimal and hex forms, the IPv6 fd00:ec2::254, metadata.google.internal), a server-side request forgery probe. Function logs carry no client address, so the request itself is the lead.
+references:
+    - https://supabase.com/docs/guides/observability/log-field-reference
+    - https://owasp.org/www-community/attacks/Server_Side_Request_Forgery
+    - https://attack.mitre.org/techniques/T1190/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.initial-access
+    - attack.t1190
+logsource:
+    product: supabase
+    service: functions
+detection:
+    selection:
+        log_type: request
+    attack_query:
+        query|contains:
+            - '../'
+            - '..%2f'
+            - '..%5c'
+            - '%2e%2e'
+            - '%252e%252e'
+            - '%252f'
+            - '%c0%af'
+            - '<script'
+            - '%3cscript'
+            - '<svg'
+            - '%3csvg'
+            - 'javascript:'
+            - 'javascript%3a'
+            - '/etc/passwd'
+            - '%2fetc%2fpasswd'
+            - '${jndi:'
+            - '%24%7bjndi'
+            - '${${'
+            - '%24%7b%24%7b'
+            - '${::-'
+            - '%24%7b%3a%3a-'
+            - '__proto__['
+            - '__proto__.'
+            - '__proto__%5b'
+            - '[__proto__]'
+            - '%5b__proto__%5d'
+            - 'constructor[prototype]'
+            - 'constructor%5bprototype%5d'
+            - '169.254.169.254'
+            - 'fd00:ec2::254'
+            - 'fd00%3aec2%3a%3a254'
+            - 'metadata.google.internal'
+            - '100.100.100.200'
+            - '{{7\*7}}'
+            - '%7b%7b7\*7%7d%7d'
+            - '${7\*7}'
+            - '%24%7b7\*7%7d'
+    attack_query_pattern:
+        query|re|i:
+            - 'union(?:\s|\+|%20|%09|%0a|%0d|/\*.*?\*/|%2f%2a.*?%2a%2f)+(?:all(?:\s|\+|%20|%09|%0a|%0d|/\*.*?\*/|%2f%2a.*?%2a%2f)+)?select\b'
+            - '(?:''|%27)(?:\s|\+|%20|\)|%29)*or(?:\s|\+|%20)+(?:''|%27)?\w+(?:''|%27)?(?:\s|\+|%20)*(?:=|%3d)'
+            - '(?:https?:|https?%3a)(?://|%2f%2f)(?:2852039166|0xa9fea9fe)\b'
+    attack_path:
+        path|contains:
+            - '../'
+            - '..%2f'
+            - '..%5c'
+            - '%2e%2e'
+            - '%252e%252e'
+            - '%252f'
+            - '%c0%af'
+            - '<script'
+            - '%3cscript'
+            - '<svg'
+            - '%3csvg'
+            - 'javascript:'
+            - 'javascript%3a'
+            - '/etc/passwd'
+            - '%2fetc%2fpasswd'
+            - '${jndi:'
+            - '%24%7bjndi'
+            - '${${'
+            - '%24%7b%24%7b'
+            - '${::-'
+            - '%24%7b%3a%3a-'
+            - '__proto__['
+            - '__proto__.'
+            - '__proto__%5b'
+            - '[__proto__]'
+            - '%5b__proto__%5d'
+            - 'constructor[prototype]'
+            - 'constructor%5bprototype%5d'
+            - '169.254.169.254'
+            - 'fd00:ec2::254'
+            - 'fd00%3aec2%3a%3a254'
+            - 'metadata.google.internal'
+            - '100.100.100.200'
+            - '{{7\*7}}'
+            - '%7b%7b7\*7%7d%7d'
+            - '${7\*7}'
+            - '%24%7b7\*7%7d'
+    attack_path_pattern:
+        path|re|i:
+            - 'union(?:\s|\+|%20|%09|%0a|%0d|/\*.*?\*/|%2f%2a.*?%2a%2f)+(?:all(?:\s|\+|%20|%09|%0a|%0d|/\*.*?\*/|%2f%2a.*?%2a%2f)+)?select\b'
+            - '(?:''|%27)(?:\s|\+|%20|\)|%29)*or(?:\s|\+|%20)+(?:''|%27)?\w+(?:''|%27)?(?:\s|\+|%20)*(?:=|%3d)'
+            - '(?:https?:|https?%3a)(?://|%2f%2f)(?:2852039166|0xa9fea9fe)\b'
+    condition: selection and 1 of attack_*
+falsepositives:
+    - A function that takes free text, such as a search or a support form, where people type these strings
+level: low

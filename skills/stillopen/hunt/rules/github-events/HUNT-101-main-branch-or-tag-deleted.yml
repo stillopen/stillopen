@@ -1,0 +1,38 @@
+title: Main branch or release tag deleted
+id: 45dab47e-1eba-5504-8b6f-e4698841287a
+status: experimental
+description: 'Detects a DeleteEvent for a tag, or for a branch named main, master, production, prod, release or release/*. Deleting a release tag and creating it again on other code swaps what people install; deleting the main line destroys work. GitHub refuses to delete the default branch itself, so a deleted main or master means it was not the default.'
+references:
+    - https://docs.github.com/en/rest/using-the-rest-api/github-event-types
+    - https://attack.mitre.org/techniques/T1485/
+    - https://attack.mitre.org/techniques/T1195/002/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.impact
+    - attack.t1485
+    - attack.initial-access
+    - attack.t1195.002
+logsource:
+    product: github
+    service: events
+detection:
+    selection:
+        record: event
+        type: DeleteEvent
+    tag:
+        ref_type: tag
+    main_branch:
+        ref_type: branch
+        ref:
+            - main
+            - master
+            - production
+            - prod
+            - release
+            - 'release/*'
+    condition: selection and (tag or main_branch)
+falsepositives:
+    - Cleaning up test or pre-release tags
+    - Deleting a release branch after merging it
+level: medium

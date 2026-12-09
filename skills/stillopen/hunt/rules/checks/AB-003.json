@@ -1,0 +1,2102 @@
+{
+  "match": [
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:00:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:00:30Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:01:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:01:30Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:02:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:02:30Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:03:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:03:30Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:04:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:04:30Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:05:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:05:30Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:06:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:06:30Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:07:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:07:30Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:08:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:08:30Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:09:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:09:30Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:10:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:10:30Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:11:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:11:30Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:12:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:12:30Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:13:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:13:30Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:14:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:14:30Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:15:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:15:30Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:16:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:16:30Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:17:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:17:30Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:18:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:18:30Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:19:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:19:30Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:20:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:20:30Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:21:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:21:30Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:22:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:22:30Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:23:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:23:30Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:24:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:24:30Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:25:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:25:30Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:26:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:26:30Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:27:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:27:30Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:28:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:28:30Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:29:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:29:30Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:30:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:30:30Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:31:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:31:30Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:32:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:32:30Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:33:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:33:30Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:34:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:34:30Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:35:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:35:30Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:36:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:36:30Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:37:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:37:30Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:38:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:38:30Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:39:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:39:30Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:40:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:40:30Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:41:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:41:30Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:42:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:42:30Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:43:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:43:30Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:44:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:44:30Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:45:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:45:30Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:46:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:46:30Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:47:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:47:30Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:48:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:48:30Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:49:00Z",
+      "user_id": "u-1"
+    },
+    {
+      "event": "paid_api_call",
+      "route": "/api/reports/summarize",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:49:30Z",
+      "user_id": "u-1"
+    }
+  ],
+  "no_match": [
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:00:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:00:30Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:01:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:01:30Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:02:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:02:30Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:03:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:03:30Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:04:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:04:30Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:05:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:05:30Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:06:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:06:30Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:07:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:07:30Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:08:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:08:30Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:09:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:09:30Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:10:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:10:30Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:11:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:11:30Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:12:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:12:30Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:13:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:13:30Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:14:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:14:30Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:15:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:15:30Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:16:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:16:30Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:17:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:17:30Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:18:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:18:30Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:19:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:19:30Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:20:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:20:30Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:21:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:21:30Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:22:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:22:30Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:23:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:23:30Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:24:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:24:30Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:25:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:25:30Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:26:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:26:30Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:27:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:27:30Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:28:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:28:30Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:29:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:29:30Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:30:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:30:30Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:31:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:31:30Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:32:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:32:30Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:33:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:33:30Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:34:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:34:30Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:35:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:35:30Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:36:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:36:30Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:37:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:37:30Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:38:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:38:30Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:39:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:39:30Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:40:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:40:30Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:41:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:41:30Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:42:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:42:30Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:43:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:43:30Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:44:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:44:30Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:45:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:45:30Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:46:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:46:30Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:47:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:47:30Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:48:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:48:30Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:49:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:00:00Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:03:36Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:07:12Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:10:48Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:14:24Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:18:00Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:21:36Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:25:12Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:28:48Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:32:24Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:36:00Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:39:36Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:43:12Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:46:48Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:50:24Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:54:00Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T12:57:36Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T13:01:12Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T13:04:48Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T13:08:24Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T13:12:00Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T13:15:36Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T13:19:12Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T13:22:48Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T13:26:24Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T13:30:00Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T13:33:36Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T13:37:12Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T13:40:48Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T13:44:24Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T13:48:00Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T13:51:36Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T13:55:12Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T13:58:48Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T14:02:24Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T14:06:00Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T14:09:36Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T14:13:12Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T14:16:48Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T14:20:24Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T14:24:00Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T14:27:36Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T14:31:12Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T14:34:48Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T14:38:24Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T14:42:00Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T14:45:36Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T14:49:12Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T14:52:48Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "paid_api_call",
+      "service": "ai",
+      "timestamp": "2026-12-02T14:56:24Z",
+      "user_id": "u-3"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:00:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:00:30Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:01:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:01:30Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:02:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:02:30Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:03:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:03:30Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:04:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:04:30Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:05:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:05:30Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:06:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:06:30Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:07:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:07:30Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:08:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:08:30Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:09:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:09:30Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:10:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:10:30Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:11:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:11:30Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:12:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:12:30Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:13:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:13:30Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:14:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:14:30Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:15:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:15:30Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:16:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:16:30Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:17:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:17:30Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:18:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:18:30Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:19:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:19:30Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:20:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:20:30Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:21:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:21:30Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:22:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:22:30Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:23:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:23:30Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:24:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:24:30Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:25:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:25:30Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:26:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:26:30Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:27:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:27:30Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:28:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:28:30Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:29:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:29:30Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:30:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:30:30Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:31:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:31:30Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:32:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:32:30Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:33:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:33:30Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:34:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:34:30Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:35:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:35:30Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:36:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:36:30Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:37:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:37:30Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:38:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:38:30Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:39:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:39:30Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:40:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:40:30Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:41:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:41:30Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:42:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:42:30Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:43:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:43:30Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:44:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:44:30Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:45:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:45:30Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:46:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:46:30Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:47:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:47:30Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:48:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:48:30Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:49:00Z",
+      "user_id": "u-4"
+    },
+    {
+      "event": "report_viewed",
+      "timestamp": "2026-12-02T12:49:30Z",
+      "user_id": "u-4"
+    }
+  ],
+  "placeholders": {},
+  "source": "app"
+}

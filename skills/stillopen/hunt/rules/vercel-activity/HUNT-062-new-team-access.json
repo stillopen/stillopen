@@ -1,0 +1,21 @@
+{
+  "plain": {
+    "headline": "Someone gained new access to your Vercel team",
+    "meaning": "A member was added, invited or given a new role, or a new access token for a Vercel account was created.",
+    "next": "Check the member or token in your Vercel team settings. Remove anything nobody on your team set up, and revoke tokens you do not recognise."
+  },
+  "tests": {
+    "source": "vercel-activity",
+    "placeholders": {},
+    "match": [
+      {"createdAt": 1796464800000, "id": "uev_00012", "principal": {"email": "intruder.example@acme.example", "type": "user", "username": "intruder_example"}, "principalId": "usr_int001", "text": "intruder_example changed the role of helper_example to Owner", "tokenId": "tkn_int001", "type": "team-member-role-update", "userId": "usr_int001", "viaIds": []},
+      {"createdAt": 1796464860000, "id": "uev_00013", "principal": {"email": "intruder.example@acme.example", "type": "user", "username": "intruder_example"}, "principalId": "usr_int001", "text": "intruder_example created token laptop", "tokenId": "tkn_int001", "type": "user-token-created", "userId": "usr_int001", "viaIds": []},
+      {"createdAt": 1796464920000, "id": "uev_00014", "principal": {"email": "intruder.example@acme.example", "type": "user", "username": "intruder_example"}, "principalId": "usr_int001", "text": "intruder_example created an invite link", "tokenId": "tkn_int001", "type": "team-invite-link-created", "userId": "usr_int001", "viaIds": []}
+    ],
+    "no_match": [
+      {"createdAt": 1796464800000, "id": "uev_00015", "principal": {"email": "owner.example@acme.example", "type": "user", "username": "owner_example"}, "principalId": "usr_own001", "text": "owner_example removed helper_example", "tokenId": "tkn_own001", "type": "team-member-remove", "userId": "usr_own001", "viaIds": []},
+      {"createdAt": 1796464860000, "id": "uev_00016", "principal": {"email": "owner.example@acme.example", "type": "user", "username": "owner_example"}, "principalId": "usr_own001", "text": "owner_example logged in", "tokenId": "tkn_own001", "type": "login", "userId": "usr_own001", "viaIds": []},
+      {"createdAt": 1796464920000, "id": "uev_00017", "principal": {"email": "owner.example@acme.example", "type": "user", "username": "owner_example"}, "principalId": "usr_own001", "text": "owner_example invalidated the team's tokens", "tokenId": "tkn_own001", "type": "team-tokens-invalidated", "userId": "usr_own001", "viaIds": []}
+    ]
+  }
+}

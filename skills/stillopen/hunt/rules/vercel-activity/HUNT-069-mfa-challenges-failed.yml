@@ -1,0 +1,40 @@
+title: Repeated failed two-step challenges on a Vercel account
+id: 8f9d899e-4c96-554a-add0-0a8b8515c9d8
+status: experimental
+description: Detects 3 or more failed multi-factor challenges for one Vercel user within an hour. The challenge comes after a correct password, so someone may hold that password.
+references:
+    - https://vercel.com/docs/activity-log
+    - https://attack.mitre.org/techniques/T1110/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.credential-access
+    - attack.t1110
+correlation:
+    type: event_count
+    rules:
+        - stillopen_vercel_mfa_challenge_failed
+    group-by:
+        - principal_id
+    timespan: 1h
+    condition:
+        gte: 3
+falsepositives:
+    - A user whose authenticator app's clock is out of step
+level: medium
+---
+title: Failed two-step challenge on a Vercel account
+id: 5a898c19-171a-5e16-b024-627cb71ef0dd
+name: stillopen_vercel_mfa_challenge_failed
+status: experimental
+description: 'Helper for the rule above: one failed multi-factor challenge.'
+author: stillopen
+date: 2026-12-07
+logsource:
+    product: vercel
+    service: activity
+detection:
+    selection:
+        type: user-mfa-challenge-failed
+    condition: selection
+level: informational

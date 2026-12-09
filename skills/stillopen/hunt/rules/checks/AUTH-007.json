@@ -1,0 +1,295 @@
+{
+  "match": [
+    {
+      "method": "POST",
+      "path": "/signup",
+      "remote_addr": "203.0.113.61",
+      "status": 200,
+      "timestamp": "2026-12-02T10:00:00Z"
+    },
+    {
+      "method": "POST",
+      "path": "/otp",
+      "remote_addr": "203.0.113.61",
+      "status": 200,
+      "timestamp": "2026-12-02T10:00:17Z"
+    },
+    {
+      "method": "POST",
+      "path": "/recover",
+      "remote_addr": "203.0.113.61",
+      "status": 200,
+      "timestamp": "2026-12-02T10:00:34Z"
+    },
+    {
+      "method": "POST",
+      "path": "/token?grant_type=password",
+      "remote_addr": "203.0.113.61",
+      "status": 200,
+      "timestamp": "2026-12-02T10:01:51Z"
+    },
+    {
+      "method": "POST",
+      "path": "/signup",
+      "remote_addr": "203.0.113.61",
+      "status": 200,
+      "timestamp": "2026-12-02T10:01:08Z"
+    },
+    {
+      "method": "POST",
+      "path": "/otp",
+      "remote_addr": "203.0.113.61",
+      "status": 200,
+      "timestamp": "2026-12-02T10:01:25Z"
+    },
+    {
+      "method": "POST",
+      "path": "/recover",
+      "remote_addr": "203.0.113.61",
+      "status": 200,
+      "timestamp": "2026-12-02T10:02:42Z"
+    },
+    {
+      "method": "POST",
+      "path": "/token?grant_type=password",
+      "remote_addr": "203.0.113.61",
+      "status": 200,
+      "timestamp": "2026-12-02T10:02:59Z"
+    },
+    {
+      "method": "POST",
+      "path": "/signup",
+      "remote_addr": "203.0.113.61",
+      "status": 200,
+      "timestamp": "2026-12-02T10:02:16Z"
+    },
+    {
+      "method": "POST",
+      "path": "/otp",
+      "remote_addr": "203.0.113.61",
+      "status": 200,
+      "timestamp": "2026-12-02T10:03:33Z"
+    },
+    {
+      "method": "POST",
+      "path": "/recover",
+      "remote_addr": "203.0.113.61",
+      "status": 200,
+      "timestamp": "2026-12-02T10:03:50Z"
+    },
+    {
+      "method": "POST",
+      "path": "/token?grant_type=password",
+      "remote_addr": "203.0.113.61",
+      "status": 200,
+      "timestamp": "2026-12-02T10:03:07Z"
+    },
+    {
+      "method": "POST",
+      "path": "/signup",
+      "remote_addr": "203.0.113.61",
+      "status": 200,
+      "timestamp": "2026-12-02T10:04:24Z"
+    },
+    {
+      "method": "POST",
+      "path": "/otp",
+      "remote_addr": "203.0.113.61",
+      "status": 200,
+      "timestamp": "2026-12-02T10:04:41Z"
+    },
+    {
+      "method": "POST",
+      "path": "/recover",
+      "remote_addr": "203.0.113.61",
+      "status": 200,
+      "timestamp": "2026-12-02T10:04:58Z"
+    },
+    {
+      "method": "POST",
+      "path": "/token?grant_type=password",
+      "remote_addr": "203.0.113.61",
+      "status": 200,
+      "timestamp": "2026-12-02T10:05:15Z"
+    },
+    {
+      "method": "POST",
+      "path": "/signup",
+      "remote_addr": "203.0.113.61",
+      "status": 200,
+      "timestamp": "2026-12-02T10:05:32Z"
+    },
+    {
+      "method": "POST",
+      "path": "/otp",
+      "remote_addr": "203.0.113.61",
+      "status": 200,
+      "timestamp": "2026-12-02T10:05:49Z"
+    },
+    {
+      "method": "POST",
+      "path": "/recover",
+      "remote_addr": "203.0.113.61",
+      "status": 200,
+      "timestamp": "2026-12-02T10:06:06Z"
+    },
+    {
+      "method": "POST",
+      "path": "/token?grant_type=password",
+      "remote_addr": "203.0.113.61",
+      "status": 200,
+      "timestamp": "2026-12-02T10:06:23Z"
+    }
+  ],
+  "no_match": [
+    {
+      "method": "POST",
+      "path": "/signup",
+      "remote_addr": "198.51.100.62",
+      "status": 200,
+      "timestamp": "2026-12-02T10:00:00Z"
+    },
+    {
+      "method": "POST",
+      "path": "/otp",
+      "remote_addr": "198.51.100.62",
+      "status": 200,
+      "timestamp": "2026-12-02T10:00:17Z"
+    },
+    {
+      "method": "POST",
+      "path": "/recover",
+      "remote_addr": "198.51.100.62",
+      "status": 200,
+      "timestamp": "2026-12-02T10:00:34Z"
+    },
+    {
+      "method": "POST",
+      "path": "/token?grant_type=password",
+      "remote_addr": "198.51.100.62",
+      "status": 200,
+      "timestamp": "2026-12-02T10:01:51Z"
+    },
+    {
+      "method": "POST",
+      "path": "/signup",
+      "remote_addr": "198.51.100.62",
+      "status": 200,
+      "timestamp": "2026-12-02T10:01:08Z"
+    },
+    {
+      "method": "POST",
+      "path": "/otp",
+      "remote_addr": "198.51.100.62",
+      "status": 200,
+      "timestamp": "2026-12-02T10:01:25Z"
+    },
+    {
+      "method": "POST",
+      "path": "/recover",
+      "remote_addr": "198.51.100.62",
+      "status": 200,
+      "timestamp": "2026-12-02T10:02:42Z"
+    },
+    {
+      "method": "POST",
+      "path": "/token?grant_type=password",
+      "remote_addr": "198.51.100.62",
+      "status": 200,
+      "timestamp": "2026-12-02T10:02:59Z"
+    },
+    {
+      "method": "POST",
+      "path": "/signup",
+      "remote_addr": "198.51.100.62",
+      "status": 200,
+      "timestamp": "2026-12-02T10:02:16Z"
+    },
+    {
+      "method": "POST",
+      "path": "/otp",
+      "remote_addr": "198.51.100.62",
+      "status": 200,
+      "timestamp": "2026-12-02T10:03:33Z"
+    },
+    {
+      "method": "POST",
+      "path": "/recover",
+      "remote_addr": "198.51.100.62",
+      "status": 200,
+      "timestamp": "2026-12-02T10:03:50Z"
+    },
+    {
+      "method": "POST",
+      "path": "/token?grant_type=password",
+      "remote_addr": "198.51.100.62",
+      "status": 200,
+      "timestamp": "2026-12-02T10:03:07Z"
+    },
+    {
+      "method": "POST",
+      "path": "/signup",
+      "remote_addr": "198.51.100.62",
+      "status": 200,
+      "timestamp": "2026-12-02T10:04:24Z"
+    },
+    {
+      "method": "POST",
+      "path": "/otp",
+      "remote_addr": "198.51.100.62",
+      "status": 200,
+      "timestamp": "2026-12-02T10:04:41Z"
+    },
+    {
+      "method": "POST",
+      "path": "/recover",
+      "remote_addr": "198.51.100.62",
+      "status": 200,
+      "timestamp": "2026-12-02T10:04:58Z"
+    },
+    {
+      "method": "POST",
+      "path": "/token?grant_type=password",
+      "remote_addr": "198.51.100.62",
+      "status": 200,
+      "timestamp": "2026-12-02T10:05:15Z"
+    },
+    {
+      "method": "POST",
+      "path": "/signup",
+      "remote_addr": "198.51.100.62",
+      "status": 200,
+      "timestamp": "2026-12-02T10:05:32Z"
+    },
+    {
+      "method": "POST",
+      "path": "/otp",
+      "remote_addr": "198.51.100.62",
+      "status": 200,
+      "timestamp": "2026-12-02T10:05:49Z"
+    },
+    {
+      "method": "POST",
+      "path": "/recover",
+      "remote_addr": "198.51.100.62",
+      "status": 200,
+      "timestamp": "2026-12-02T10:06:06Z"
+    },
+    {
+      "method": "POST",
+      "path": "/token?grant_type=refresh_token",
+      "remote_addr": "198.51.100.62",
+      "status": 200,
+      "timestamp": "2026-12-02T10:07:05Z"
+    },
+    {
+      "method": "GET",
+      "path": "/user",
+      "remote_addr": "198.51.100.62",
+      "status": 200,
+      "timestamp": "2026-12-02T10:07:06Z"
+    }
+  ],
+  "placeholders": {},
+  "source": "supabase-auth"
+}

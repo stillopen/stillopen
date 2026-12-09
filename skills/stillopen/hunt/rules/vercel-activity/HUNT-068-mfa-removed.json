@@ -1,0 +1,18 @@
+{
+  "plain": {
+    "headline": "Two-step sign-in was turned off on a Vercel account",
+    "meaning": "A user's second sign-in step was removed. Without it, a stolen password is enough to get in.",
+    "next": "Ask that user whether they did it. If not, reset their password, sign them out everywhere and turn two-step sign-in back on."
+  },
+  "tests": {
+    "source": "vercel-activity",
+    "placeholders": {},
+    "match": [
+      {"createdAt": 1796464800000, "id": "uev_00039", "principal": {"email": "owner.example@acme.example", "type": "user", "username": "owner_example"}, "principalId": "usr_own001", "text": "owner_example removed two-factor authentication", "tokenId": "tkn_own001", "type": "user-mfa-removed", "userId": "usr_own001", "viaIds": []}
+    ],
+    "no_match": [
+      {"createdAt": 1796464800000, "id": "uev_00040", "principal": {"email": "owner.example@acme.example", "type": "user", "username": "owner_example"}, "principalId": "usr_own001", "text": "owner_example enabled two-factor authentication", "tokenId": "tkn_own001", "type": "user-mfa-added", "userId": "usr_own001", "viaIds": []},
+      {"createdAt": 1796464860000, "id": "uev_00041", "principal": {"email": "owner.example@acme.example", "type": "user", "username": "owner_example"}, "principalId": "usr_own001", "text": "a two-factor challenge failed", "tokenId": "tkn_own001", "type": "user-mfa-challenge-failed", "userId": "usr_own001", "viaIds": []}
+    ]
+  }
+}

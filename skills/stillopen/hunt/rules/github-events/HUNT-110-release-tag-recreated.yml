@@ -1,0 +1,60 @@
+title: Release tag deleted and created again
+id: a3805ea2-8153-5825-b602-cbef8aa4b2e3
+status: experimental
+description: 'Detects a tag deleted and then created again with the same name in the same repository within a day: the way a released version is swapped for other code while its name stays. A tag moved by a force push makes no delete or create event, so this sees only the delete-and-create route.'
+references:
+    - https://docs.github.com/en/rest/using-the-rest-api/github-event-types
+    - https://attack.mitre.org/techniques/T1195/002/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.initial-access
+    - attack.t1195.002
+correlation:
+    type: temporal_ordered
+    rules:
+        - stillopen_review_tag_deleted
+        - stillopen_review_tag_created
+    group-by:
+        - repo
+        - ref
+    timespan: 1d
+falsepositives:
+    - Tagging a release again after a mistake in the first tag
+level: high
+---
+title: Tag deleted
+id: 7fa08938-0306-543a-9f1c-679ed85dad53
+name: stillopen_review_tag_deleted
+status: experimental
+description: 'Helper for the rule above: a DeleteEvent for a tag.'
+author: stillopen
+date: 2026-12-07
+logsource:
+    product: github
+    service: events
+detection:
+    selection:
+        record: event
+        type: DeleteEvent
+        ref_type: tag
+    condition: selection
+level: informational
+---
+title: Tag created
+id: 1077b08b-9323-5a6e-bf1d-bf5d3341f09d
+name: stillopen_review_tag_created
+status: experimental
+description: 'Helper for the rule above: a CreateEvent for a tag.'
+author: stillopen
+date: 2026-12-07
+logsource:
+    product: github
+    service: events
+detection:
+    selection:
+        record: event
+        type: CreateEvent
+        ref_type: tag
+    condition: selection
+level: informational

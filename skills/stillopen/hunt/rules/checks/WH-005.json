@@ -1,0 +1,20 @@
+{
+  "match": [
+    {
+      "error": "new row for relation \"subscriptions\" violates check constraint \"subscriptions_status_check\"",
+      "event": "stripe_webhook_failed",
+      "stripe_event_id": "evt_1",
+      "time": "2026-12-02T16:00:00Z"
+    }
+  ],
+  "no_match": [
+    {
+      "error": "connection refused",
+      "event": "stripe_webhook_failed",
+      "stripe_event_id": "evt_2",
+      "time": "2026-12-02T16:01:00Z"
+    }
+  ],
+  "placeholders": {},
+  "source": "app"
+}

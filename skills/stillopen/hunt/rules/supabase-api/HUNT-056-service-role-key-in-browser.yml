@@ -1,0 +1,28 @@
+title: Service-role key used from a web browser
+id: f02d9453-9f22-5684-a3eb-382bee61d11a
+status: experimental
+description: Detects an API request made with the service-role key, as the apikey header (apikey_role) or as the Authorization token (jwt_role), that carries a web browser's user agent (Mozilla/...). A browser app that holds the key usually sends it as apikey while a user's own token sits in Authorization, so both are read. That key skips every access rule and belongs on servers only; a browser using it means it is in front-end code or in someone else's hands. HUNT-151 covers mobile apps, and SEC-001 the key used from outside your servers' addresses.
+references:
+    - https://supabase.com/docs/guides/api/api-keys
+    - https://supabase.com/docs/guides/api/securing-your-api
+    - https://attack.mitre.org/techniques/T1552/001/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.credential-access
+    - attack.t1552.001
+logsource:
+    product: supabase
+    service: api_gateway
+detection:
+    key_token:
+        jwt_role: service_role
+    key_header:
+        apikey_role: service_role
+    browser:
+        user_agent|startswith: Mozilla/
+    condition: 1 of key_* and browser
+falsepositives:
+    - An internal admin page that holds the key in the browser on purpose, which is itself a leak
+    - Dashboard tools that call your API from the browser with this key
+level: high

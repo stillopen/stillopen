@@ -1,0 +1,411 @@
+{
+  "match": [
+    {
+      "client_ip": "203.0.113.70",
+      "event": "rate_limit_checked",
+      "limit_key": "198.51.100.1",
+      "route": "/coupons/redeem",
+      "timestamp": "2026-12-02T11:00:00Z"
+    },
+    {
+      "client_ip": "203.0.113.70",
+      "event": "rate_limit_checked",
+      "limit_key": "198.51.100.2",
+      "route": "/coupons/redeem",
+      "timestamp": "2026-12-02T11:00:30Z"
+    },
+    {
+      "client_ip": "203.0.113.70",
+      "event": "rate_limit_checked",
+      "limit_key": "198.51.100.3",
+      "route": "/coupons/redeem",
+      "timestamp": "2026-12-02T11:01:00Z"
+    },
+    {
+      "client_ip": "203.0.113.70",
+      "event": "rate_limit_checked",
+      "limit_key": "198.51.100.4",
+      "route": "/coupons/redeem",
+      "timestamp": "2026-12-02T11:01:30Z"
+    },
+    {
+      "client_ip": "203.0.113.70",
+      "event": "rate_limit_checked",
+      "limit_key": "198.51.100.5",
+      "route": "/coupons/redeem",
+      "timestamp": "2026-12-02T11:02:00Z"
+    },
+    {
+      "client_ip": "203.0.113.70",
+      "event": "rate_limit_checked",
+      "limit_key": "198.51.100.6",
+      "route": "/coupons/redeem",
+      "timestamp": "2026-12-02T11:02:30Z"
+    },
+    {
+      "client_ip": "203.0.113.70",
+      "event": "rate_limit_checked",
+      "limit_key": "198.51.100.7",
+      "route": "/coupons/redeem",
+      "timestamp": "2026-12-02T11:03:00Z"
+    },
+    {
+      "client_ip": "203.0.113.70",
+      "event": "rate_limit_checked",
+      "limit_key": "198.51.100.8",
+      "route": "/coupons/redeem",
+      "timestamp": "2026-12-02T11:03:30Z"
+    },
+    {
+      "client_ip": "203.0.113.70",
+      "event": "rate_limit_checked",
+      "limit_key": "198.51.100.9",
+      "route": "/coupons/redeem",
+      "timestamp": "2026-12-02T11:04:00Z"
+    },
+    {
+      "client_ip": "203.0.113.70",
+      "event": "rate_limit_checked",
+      "limit_key": "198.51.100.10",
+      "route": "/coupons/redeem",
+      "timestamp": "2026-12-02T11:04:30Z"
+    }
+  ],
+  "no_match": [
+    {
+      "client_ip": "203.0.113.71",
+      "event": "rate_limit_checked",
+      "limit_key": "198.51.100.1",
+      "route": "/coupons/redeem",
+      "timestamp": "2026-12-02T11:00:00Z"
+    },
+    {
+      "client_ip": "203.0.113.71",
+      "event": "rate_limit_checked",
+      "limit_key": "198.51.100.2",
+      "route": "/coupons/redeem",
+      "timestamp": "2026-12-02T11:00:30Z"
+    },
+    {
+      "client_ip": "203.0.113.71",
+      "event": "rate_limit_checked",
+      "limit_key": "198.51.100.3",
+      "route": "/coupons/redeem",
+      "timestamp": "2026-12-02T11:01:00Z"
+    },
+    {
+      "client_ip": "203.0.113.71",
+      "event": "rate_limit_checked",
+      "limit_key": "198.51.100.4",
+      "route": "/coupons/redeem",
+      "timestamp": "2026-12-02T11:01:30Z"
+    },
+    {
+      "client_ip": "203.0.113.71",
+      "event": "rate_limit_checked",
+      "limit_key": "198.51.100.5",
+      "route": "/coupons/redeem",
+      "timestamp": "2026-12-02T11:02:00Z"
+    },
+    {
+      "client_ip": "203.0.113.71",
+      "event": "rate_limit_checked",
+      "limit_key": "198.51.100.6",
+      "route": "/coupons/redeem",
+      "timestamp": "2026-12-02T11:02:30Z"
+    },
+    {
+      "client_ip": "203.0.113.71",
+      "event": "rate_limit_checked",
+      "limit_key": "198.51.100.7",
+      "route": "/coupons/redeem",
+      "timestamp": "2026-12-02T11:03:00Z"
+    },
+    {
+      "client_ip": "203.0.113.71",
+      "event": "rate_limit_checked",
+      "limit_key": "198.51.100.8",
+      "route": "/coupons/redeem",
+      "timestamp": "2026-12-02T11:03:30Z"
+    },
+    {
+      "client_ip": "203.0.113.71",
+      "event": "rate_limit_checked",
+      "limit_key": "198.51.100.9",
+      "route": "/coupons/redeem",
+      "timestamp": "2026-12-02T11:04:00Z"
+    },
+    {
+      "client_ip": "203.0.113.72",
+      "event": "rate_limit_checked",
+      "limit_key": "203.0.113.72",
+      "route": "/coupons/redeem",
+      "timestamp": "2026-12-02T11:00:00Z"
+    },
+    {
+      "client_ip": "203.0.113.72",
+      "event": "rate_limit_checked",
+      "limit_key": "203.0.113.72",
+      "route": "/coupons/redeem",
+      "timestamp": "2026-12-02T11:00:15Z"
+    },
+    {
+      "client_ip": "203.0.113.72",
+      "event": "rate_limit_checked",
+      "limit_key": "203.0.113.72",
+      "route": "/coupons/redeem",
+      "timestamp": "2026-12-02T11:00:30Z"
+    },
+    {
+      "client_ip": "203.0.113.72",
+      "event": "rate_limit_checked",
+      "limit_key": "203.0.113.72",
+      "route": "/coupons/redeem",
+      "timestamp": "2026-12-02T11:00:45Z"
+    },
+    {
+      "client_ip": "203.0.113.72",
+      "event": "rate_limit_checked",
+      "limit_key": "203.0.113.72",
+      "route": "/coupons/redeem",
+      "timestamp": "2026-12-02T11:01:00Z"
+    },
+    {
+      "client_ip": "203.0.113.72",
+      "event": "rate_limit_checked",
+      "limit_key": "203.0.113.72",
+      "route": "/coupons/redeem",
+      "timestamp": "2026-12-02T11:01:15Z"
+    },
+    {
+      "client_ip": "203.0.113.72",
+      "event": "rate_limit_checked",
+      "limit_key": "203.0.113.72",
+      "route": "/coupons/redeem",
+      "timestamp": "2026-12-02T11:01:30Z"
+    },
+    {
+      "client_ip": "203.0.113.72",
+      "event": "rate_limit_checked",
+      "limit_key": "203.0.113.72",
+      "route": "/coupons/redeem",
+      "timestamp": "2026-12-02T11:01:45Z"
+    },
+    {
+      "client_ip": "203.0.113.72",
+      "event": "rate_limit_checked",
+      "limit_key": "203.0.113.72",
+      "route": "/coupons/redeem",
+      "timestamp": "2026-12-02T11:02:00Z"
+    },
+    {
+      "client_ip": "203.0.113.72",
+      "event": "rate_limit_checked",
+      "limit_key": "203.0.113.72",
+      "route": "/coupons/redeem",
+      "timestamp": "2026-12-02T11:02:15Z"
+    },
+    {
+      "client_ip": "203.0.113.72",
+      "event": "rate_limit_checked",
+      "limit_key": "203.0.113.72",
+      "route": "/coupons/redeem",
+      "timestamp": "2026-12-02T11:02:30Z"
+    },
+    {
+      "client_ip": "203.0.113.72",
+      "event": "rate_limit_checked",
+      "limit_key": "203.0.113.72",
+      "route": "/coupons/redeem",
+      "timestamp": "2026-12-02T11:02:45Z"
+    },
+    {
+      "client_ip": "203.0.113.72",
+      "event": "rate_limit_checked",
+      "limit_key": "203.0.113.72",
+      "route": "/coupons/redeem",
+      "timestamp": "2026-12-02T11:03:00Z"
+    },
+    {
+      "client_ip": "203.0.113.72",
+      "event": "rate_limit_checked",
+      "limit_key": "203.0.113.72",
+      "route": "/coupons/redeem",
+      "timestamp": "2026-12-02T11:03:15Z"
+    },
+    {
+      "client_ip": "203.0.113.72",
+      "event": "rate_limit_checked",
+      "limit_key": "203.0.113.72",
+      "route": "/coupons/redeem",
+      "timestamp": "2026-12-02T11:03:30Z"
+    },
+    {
+      "client_ip": "203.0.113.72",
+      "event": "rate_limit_checked",
+      "limit_key": "203.0.113.72",
+      "route": "/coupons/redeem",
+      "timestamp": "2026-12-02T11:03:45Z"
+    },
+    {
+      "client_ip": "203.0.113.72",
+      "event": "rate_limit_checked",
+      "limit_key": "203.0.113.72",
+      "route": "/coupons/redeem",
+      "timestamp": "2026-12-02T11:04:00Z"
+    },
+    {
+      "client_ip": "203.0.113.72",
+      "event": "rate_limit_checked",
+      "limit_key": "203.0.113.72",
+      "route": "/coupons/redeem",
+      "timestamp": "2026-12-02T11:04:15Z"
+    },
+    {
+      "client_ip": "203.0.113.72",
+      "event": "rate_limit_checked",
+      "limit_key": "203.0.113.72",
+      "route": "/coupons/redeem",
+      "timestamp": "2026-12-02T11:04:30Z"
+    },
+    {
+      "client_ip": "203.0.113.72",
+      "event": "rate_limit_checked",
+      "limit_key": "203.0.113.72",
+      "route": "/coupons/redeem",
+      "timestamp": "2026-12-02T11:04:45Z"
+    },
+    {
+      "client_ip": "203.0.113.72",
+      "event": "rate_limit_checked",
+      "limit_key": "203.0.113.72",
+      "route": "/coupons/redeem",
+      "timestamp": "2026-12-02T11:05:00Z"
+    },
+    {
+      "client_ip": "203.0.113.72",
+      "event": "rate_limit_checked",
+      "limit_key": "203.0.113.72",
+      "route": "/coupons/redeem",
+      "timestamp": "2026-12-02T11:05:15Z"
+    },
+    {
+      "client_ip": "203.0.113.72",
+      "event": "rate_limit_checked",
+      "limit_key": "203.0.113.72",
+      "route": "/coupons/redeem",
+      "timestamp": "2026-12-02T11:05:30Z"
+    },
+    {
+      "client_ip": "203.0.113.72",
+      "event": "rate_limit_checked",
+      "limit_key": "203.0.113.72",
+      "route": "/coupons/redeem",
+      "timestamp": "2026-12-02T11:05:45Z"
+    },
+    {
+      "client_ip": "203.0.113.72",
+      "event": "rate_limit_checked",
+      "limit_key": "203.0.113.72",
+      "route": "/coupons/redeem",
+      "timestamp": "2026-12-02T11:06:00Z"
+    },
+    {
+      "client_ip": "203.0.113.72",
+      "event": "rate_limit_checked",
+      "limit_key": "203.0.113.72",
+      "route": "/coupons/redeem",
+      "timestamp": "2026-12-02T11:06:15Z"
+    },
+    {
+      "client_ip": "203.0.113.72",
+      "event": "rate_limit_checked",
+      "limit_key": "203.0.113.72",
+      "route": "/coupons/redeem",
+      "timestamp": "2026-12-02T11:06:30Z"
+    },
+    {
+      "client_ip": "203.0.113.72",
+      "event": "rate_limit_checked",
+      "limit_key": "203.0.113.72",
+      "route": "/coupons/redeem",
+      "timestamp": "2026-12-02T11:06:45Z"
+    },
+    {
+      "client_ip": "203.0.113.72",
+      "event": "rate_limit_checked",
+      "limit_key": "203.0.113.72",
+      "route": "/coupons/redeem",
+      "timestamp": "2026-12-02T11:07:00Z"
+    },
+    {
+      "client_ip": "203.0.113.72",
+      "event": "rate_limit_checked",
+      "limit_key": "203.0.113.72",
+      "route": "/coupons/redeem",
+      "timestamp": "2026-12-02T11:07:15Z"
+    },
+    {
+      "client_ip": "203.0.113.73",
+      "event": "coupon_redeemed",
+      "limit_key": "198.51.100.1",
+      "timestamp": "2026-12-02T11:00:00Z"
+    },
+    {
+      "client_ip": "203.0.113.73",
+      "event": "coupon_redeemed",
+      "limit_key": "198.51.100.2",
+      "timestamp": "2026-12-02T11:00:30Z"
+    },
+    {
+      "client_ip": "203.0.113.73",
+      "event": "coupon_redeemed",
+      "limit_key": "198.51.100.3",
+      "timestamp": "2026-12-02T11:01:00Z"
+    },
+    {
+      "client_ip": "203.0.113.73",
+      "event": "coupon_redeemed",
+      "limit_key": "198.51.100.4",
+      "timestamp": "2026-12-02T11:01:30Z"
+    },
+    {
+      "client_ip": "203.0.113.73",
+      "event": "coupon_redeemed",
+      "limit_key": "198.51.100.5",
+      "timestamp": "2026-12-02T11:02:00Z"
+    },
+    {
+      "client_ip": "203.0.113.73",
+      "event": "coupon_redeemed",
+      "limit_key": "198.51.100.6",
+      "timestamp": "2026-12-02T11:02:30Z"
+    },
+    {
+      "client_ip": "203.0.113.73",
+      "event": "coupon_redeemed",
+      "limit_key": "198.51.100.7",
+      "timestamp": "2026-12-02T11:03:00Z"
+    },
+    {
+      "client_ip": "203.0.113.73",
+      "event": "coupon_redeemed",
+      "limit_key": "198.51.100.8",
+      "timestamp": "2026-12-02T11:03:30Z"
+    },
+    {
+      "client_ip": "203.0.113.73",
+      "event": "coupon_redeemed",
+      "limit_key": "198.51.100.9",
+      "timestamp": "2026-12-02T11:04:00Z"
+    },
+    {
+      "client_ip": "203.0.113.73",
+      "event": "coupon_redeemed",
+      "limit_key": "198.51.100.10",
+      "timestamp": "2026-12-02T11:04:30Z"
+    }
+  ],
+  "placeholders": {},
+  "source": "app"
+}

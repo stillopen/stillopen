@@ -1,0 +1,35 @@
+{
+  "plain": {
+    "headline": "Many refunds were made in an hour",
+    "meaning": "10 or more refunds happened within an hour. If you did not make them, someone may be using your Stripe key to move money.",
+    "next": "Check the refunds in the Stripe dashboard. If they are not yours, rotate your Stripe secret key and contact Stripe."
+  },
+  "tests": {
+    "source": "stripe-events",
+    "placeholders": {},
+    "match": [
+      {"created": 1796205600, "data": {"object": {"amount": 4900, "currency": "usd", "id": "ch_r0"}}, "id": "evt_charge_refunded_0", "livemode": true, "object": "event", "type": "charge.refunded"},
+      {"created": 1796205660, "data": {"object": {"amount": 4900, "currency": "usd", "id": "ch_r1"}}, "id": "evt_charge_refunded_1", "livemode": true, "object": "event", "type": "charge.refunded"},
+      {"created": 1796205720, "data": {"object": {"amount": 4900, "currency": "usd", "id": "ch_r2"}}, "id": "evt_charge_refunded_2", "livemode": true, "object": "event", "type": "charge.refunded"},
+      {"created": 1796205780, "data": {"object": {"amount": 4900, "currency": "usd", "id": "ch_r3"}}, "id": "evt_charge_refunded_3", "livemode": true, "object": "event", "type": "charge.refunded"},
+      {"created": 1796205840, "data": {"object": {"amount": 4900, "currency": "usd", "id": "ch_r4"}}, "id": "evt_charge_refunded_4", "livemode": true, "object": "event", "type": "charge.refunded"},
+      {"created": 1796205900, "data": {"object": {"amount": 4900, "currency": "usd", "id": "ch_r5"}}, "id": "evt_charge_refunded_5", "livemode": true, "object": "event", "type": "charge.refunded"},
+      {"created": 1796205960, "data": {"object": {"amount": 4900, "currency": "usd", "id": "ch_r6"}}, "id": "evt_charge_refunded_6", "livemode": true, "object": "event", "type": "charge.refunded"},
+      {"created": 1796206020, "data": {"object": {"amount": 4900, "currency": "usd", "id": "ch_r7"}}, "id": "evt_charge_refunded_7", "livemode": true, "object": "event", "type": "charge.refunded"},
+      {"created": 1796206080, "data": {"object": {"amount": 4900, "currency": "usd", "id": "ch_r8"}}, "id": "evt_charge_refunded_8", "livemode": true, "object": "event", "type": "charge.refunded"},
+      {"created": 1796206140, "data": {"object": {"amount": 4900, "currency": "usd", "id": "ch_r9"}}, "id": "evt_charge_refunded_9", "livemode": true, "object": "event", "type": "charge.refunded"}
+    ],
+    "no_match": [
+      {"created": 1796205600, "data": {"object": {"amount": 4900, "currency": "usd", "id": "ch_r0"}}, "id": "evt_charge_refunded_0", "livemode": true, "object": "event", "type": "charge.refunded"},
+      {"created": 1796206200, "data": {"object": {"amount": 4900, "currency": "usd", "id": "ch_r1"}}, "id": "evt_charge_refunded_1", "livemode": true, "object": "event", "type": "charge.refunded"},
+      {"created": 1796206800, "data": {"object": {"amount": 4900, "currency": "usd", "id": "ch_r2"}}, "id": "evt_charge_refunded_2", "livemode": true, "object": "event", "type": "charge.refunded"},
+      {"created": 1796207400, "data": {"object": {"amount": 4900, "currency": "usd", "id": "ch_r3"}}, "id": "evt_charge_refunded_3", "livemode": true, "object": "event", "type": "charge.refunded"},
+      {"created": 1796208000, "data": {"object": {"amount": 4900, "currency": "usd", "id": "ch_r4"}}, "id": "evt_charge_refunded_4", "livemode": true, "object": "event", "type": "charge.refunded"},
+      {"created": 1796208600, "data": {"object": {"amount": 4900, "currency": "usd", "id": "ch_r5"}}, "id": "evt_charge_refunded_5", "livemode": true, "object": "event", "type": "charge.refunded"},
+      {"created": 1796209200, "data": {"object": {"amount": 4900, "currency": "usd", "id": "ch_r6"}}, "id": "evt_charge_refunded_6", "livemode": true, "object": "event", "type": "charge.refunded"},
+      {"created": 1796209800, "data": {"object": {"amount": 4900, "currency": "usd", "id": "ch_r7"}}, "id": "evt_charge_refunded_7", "livemode": true, "object": "event", "type": "charge.refunded"},
+      {"created": 1796210400, "data": {"object": {"amount": 4900, "currency": "usd", "id": "ch_r8"}}, "id": "evt_charge_refunded_8", "livemode": true, "object": "event", "type": "charge.refunded"},
+      {"created": 1796211000, "data": {"object": {"amount": 4900, "currency": "usd", "id": "ch_r9"}}, "id": "evt_charge_refunded_9", "livemode": true, "object": "event", "type": "charge.refunded"}
+    ]
+  }
+}

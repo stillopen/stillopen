@@ -1,0 +1,25 @@
+{
+  "match": [
+    {
+      "event": "premium_field_served",
+      "route": "/api/forecast",
+      "time": "2026-12-02T14:20:00Z",
+      "user_plan": "free"
+    }
+  ],
+  "no_match": [
+    {
+      "event": "premium_field_served",
+      "route": "/api/forecast",
+      "time": "2026-12-02T14:20:00Z",
+      "user_plan": "pro"
+    },
+    {
+      "event": "page_view",
+      "time": "2026-12-02T14:21:00Z",
+      "user_plan": "free"
+    }
+  ],
+  "placeholders": {},
+  "source": "app"
+}

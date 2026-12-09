@@ -1,0 +1,19 @@
+{
+  "plain": {
+    "headline": "The email on a Stripe account was changed",
+    "meaning": "The account's email, or the account holder's email or phone, was changed. Stripe sends notices and sign-in codes there.",
+    "next": "Confirm the change with the account's owner. If they did not make it, change it back, reset the Stripe passwords and contact Stripe."
+  },
+  "tests": {
+    "source": "stripe-events",
+    "placeholders": {},
+    "match": [
+      {"api_version": "2026-11-18", "created": 1796464800, "data": {"object": {"email": "billing@acme.example", "id": "acct_1Example", "object": "account"}, "previous_attributes": {"email": "owner@acme.example"}}, "id": "evt_05020", "livemode": true, "object": "event", "pending_webhooks": 1, "request": {"id": "req_05021", "idempotency_key": null}, "type": "account.updated"},
+      {"api_version": "2026-11-18", "created": 1796464860, "data": {"object": {"email": "billing@acme.example", "id": "acct_1Example", "individual": {"email": "new@acme.example"}, "object": "account"}, "previous_attributes": {"individual": {"email": "owner@acme.example"}}}, "id": "evt_05022", "livemode": true, "object": "event", "pending_webhooks": 1, "request": {"id": "req_05023", "idempotency_key": null}, "type": "account.updated"}
+    ],
+    "no_match": [
+      {"api_version": "2026-11-18", "created": 1796464800, "data": {"object": {"email": "billing@acme.example", "id": "acct_1Example", "individual": {"verification": {"status": "verified"}}, "object": "account"}, "previous_attributes": {"individual": {"verification": {"status": "pending"}}}}, "id": "evt_05024", "livemode": true, "object": "event", "pending_webhooks": 1, "request": {"id": "req_05025", "idempotency_key": null}, "type": "account.updated"},
+      {"api_version": "2026-11-18", "created": 1796464860, "data": {"object": {"email": "billing@acme.example", "id": "acct_1Example", "object": "account"}, "previous_attributes": {"email": "owner@acme.example"}}, "id": "evt_05026", "livemode": false, "object": "event", "pending_webhooks": 1, "request": {"id": "req_05027", "idempotency_key": null}, "type": "account.updated"}
+    ]
+  }
+}

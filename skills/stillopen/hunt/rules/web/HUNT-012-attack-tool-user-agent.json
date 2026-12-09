@@ -1,0 +1,17 @@
+{
+  "plain": {
+    "headline": "A hacking tool scanned your site",
+    "meaning": "Requests came with the name of a known scanning tool in them. Most scans are automated and find nothing, but they show someone is looking.",
+    "next": "No action is needed on its own. Check the same address's other requests for anything that worked."
+  },
+  "tests": {
+    "source": "webserver",
+    "placeholders": {},
+    "match": [
+      "203.0.113.50 - - [02/Dec/2026:10:09:00 +0000] \"GET / HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0 (compatible; Nuclei - Open-source project)\""
+    ],
+    "no_match": [
+      "198.51.100.7 - - [02/Dec/2026:10:09:00 +0000] \"GET / HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0 (Macintosh)\""
+    ]
+  }
+}

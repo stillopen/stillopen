@@ -1,0 +1,39 @@
+title: Rare HTTP method or very long address
+id: 82ebd0f5-accb-51d3-b933-3ea7c4adcf15
+status: experimental
+description: Detects requests using methods web apps do not serve (TRACE, TRACK, CONNECT, DEBUG and the WebDAV methods) and paths or query strings of 3,000 characters or more. Both probe servers and proxies for old bugs, open proxies and overflows.
+references:
+    - https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/06-Test_HTTP_Methods
+    - https://attack.mitre.org/techniques/T1595/002/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.reconnaissance
+    - attack.t1595.002
+    - attack.initial-access
+    - attack.t1190
+logsource:
+    category: webserver
+detection:
+    selection_method:
+        cs-method:
+            - TRACE
+            - TRACK
+            - CONNECT
+            - DEBUG
+            - PROPFIND
+            - PROPPATCH
+            - MKCOL
+            - COPY
+            - MOVE
+            - LOCK
+            - UNLOCK
+    selection_long_path:
+        cs-uri-stem|re: '^.{1000}.{1000}.{1000}'
+    selection_long_query:
+        cs-uri-query|re: '^.{1000}.{1000}.{1000}'
+    condition: '1 of selection_*'
+falsepositives:
+    - WebDAV clients, where the site serves files over WebDAV
+    - Sign-in redirects or links that carry a lot of state in the address
+level: low

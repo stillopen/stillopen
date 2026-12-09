@@ -1,0 +1,506 @@
+import unittest
+
+import _path  # noqa: F401
+from checks import app_003
+from fixtures import TempProject, demo_app, demo_snapshots, run_check, where
+from lib import context, handlers, migrations, routedata
+
+ADMIN = ('import { createClient } from "@supabase/supabase-js";\n'
+         "export const supabaseAdmin = createClient(process.env.SUPABASE_URL!, "
+         "process.env.SUPABASE_SERVICE_ROLE_KEY!);\n")
+NEXT = ('import { supabaseAdmin } from "@/lib/supabaseAdmin";\n'
+        "export async function %s(req: Request) {\n"
+        "%s"
+        "  return Response.json({ ok: true });\n}\n")
+
+
+def next_route(body, method="GET", extra=None):
+    files = {"package.json": '{"dependencies": {"next": "15.0.0"}}\n', "lib/supabaseAdmin.ts": ADMIN,
+             "app/api/thing/route.ts": NEXT % (method, body)}
+    files.update(extra or {})
+    return files
+
+
+class DemoPairTest(unittest.TestCase):
+    def test_vulnerable_app(self):
+        result = run_check(app_003, demo_app("vulnerable"), demo_snapshots("vulnerable"))
+        self.assertEqual(where(result), [("app/api/unsubscribe/route.ts", 7)])
+        found = result["findings"][0]
+        self.assertEqual(found["actually"], "GET /api/unsubscribe (app/api/unsubscribe/route.ts) changes data when it "
+                                            "is opened: a Supabase update on profiles.")
+        self.assertEqual((found["severity"], found["confidence"]), ("medium", "high"))
+
+    def test_fixed_app(self):
+        self.assertEqual(run_check(app_003, demo_app("fixed"), demo_snapshots("fixed"))["outcome"], "passed")
+
+
+class NextTest(unittest.TestCase):
+    def check(self, files):
+        with TempProject(files) as root:
+            return run_check(app_003, root)
+
+    def test_every_kind_of_change(self):
+        cases = {
+            "supabase update": ('  await supabaseAdmin.from("profiles").update({ seen: true }).eq("id", 1);\n',
+                                "a Supabase update on profiles"),
+            "supabase delete": ('  await supabaseAdmin.from("sessions").select().eq("id", 1).delete();\n',
+                                "a Supabase delete on sessions"),
+            "supabase insert": ('  await supabaseAdmin.from("visits").insert({ path: "/" });\n',
+                                "a Supabase insert on visits"),
+            "supabase upsert": ('  await supabaseAdmin.from("visits").upsert({ id: 1 });\n',
+                                "a Supabase upsert on visits"),
+            "rpc": ('  await supabaseAdmin.rpc("grant_pro", { id: 1 });\n',
+                    "a Supabase call to grant_pro (its definition is not in the migrations, so it may write)"),
+            "prisma": ('  await prisma.user.deleteMany({ where: { stale: true } });\n', "a Prisma deleteMany on user"),
+            "prisma update": ('  await prisma.post.update({ where: { id: 1 }, data: { views: 2 } });\n',
+                              "a Prisma update on post"),
+            "raw sql": ("  await sql`DELETE FROM sessions WHERE id = ${1}`;\n", "an SQL DELETE"),
+            "lowercase sql in a query call": ("  await pool.query('delete from sessions where id = $1', [1]);\n",
+                                              "an SQL DELETE"),
+            "stripe": ('  await stripe.refunds.create({ payment_intent: "pi_1" });\n',
+                       "a Stripe call (stripe.refunds.create)"),
+            "stripe cancel": ('  await stripe.subscriptions.cancel("sub_1");\n',
+                              "a Stripe call (stripe.subscriptions.cancel)"),
+            "resend": ('  await resend.emails.send({ to: "a@example.com" });\n', "an email sent with Resend"),
+            "sendgrid": ("  await sgMail.send({});\n", "an email sent with SendGrid"),
+            "nodemailer": ("  await transporter.sendMail({});\n", "an email sent with Nodemailer"),
+            "postmark": ("  await postmark.sendEmail({});\n", "an email sent with Postmark"),
+        }
+        for name, (body, what) in cases.items():
+            with self.subTest(name):
+                found = self.check(next_route(body))["findings"]
+                self.assertEqual([(f["files"][0]["path"], f["files"][0]["line"]) for f in found],
+                                 [("app/api/thing/route.ts", 3)])
+                self.assertTrue(found[0]["actually"].endswith(": %s." % what), found[0]["actually"])
+                self.assertEqual(found[0]["confidence"], "high")
+
+    def test_a_database_function_by_its_body(self):
+        """Regression: a GET route that calls database functions whose bodies only SELECT. A function whose
+        definition the migrations hold counts only when its body writes, and the finding says which applied."""
+        functions = ("create function public.admin_counts() returns json language sql security definer as $$\n"
+                     "  select json_build_object('rows', count(*)) from public.reports;\n$$;\n"
+                     "create function public.admin_lock(x uuid) returns void language plpgsql as $f$\n"
+                     "declare v int;\nbegin\n  select 1 into v from public.reports where id = x for update;\n"
+                     "  -- update public.reports set seen = true;\nend;\n$f$;\n"
+                     "create function public.touch_report(x uuid) returns void language plpgsql as $$\n"
+                     "begin\n  update public.reports set seen = now() where id = x;\nend;\n$$;\n"
+                     "create function public.audit(x uuid) returns void language plpgsql as $$\n"
+                     "begin\n  perform public.touch_report(x);\nend;\n$$;\n"
+                     "create function public.next_number() returns bigint language sql as $$ "
+                     "select nextval('public.numbers') $$;\n"
+                     "create function public.run_dynamic(q text) returns void language plpgsql as $$\n"
+                     "begin execute q; end; $$;\n")
+        migration = {"supabase/migrations/20260101000000_functions.sql": functions}
+        for called, what in (("admin_counts", None), ("admin_lock", None),
+                             ("touch_report", ", whose body runs an UPDATE"),
+                             ("audit", ", whose body runs a PERFORM, which runs a query for what it does, so it may "
+                                       "write"),
+                             ("next_number", ", whose body runs nextval (a sequence moves on)"),
+                             ("run_dynamic", ", whose body runs an EXECUTE of dynamic SQL, which may write"),
+                             ("not_there", " (its definition is not in the migrations, so it may write)")):
+            with self.subTest(called):
+                found = self.check(next_route('  await supabaseAdmin.rpc("%s");\n' % called, extra=migration))
+                if what is None:
+                    self.assertEqual((found["outcome"], found["findings"]), ("passed", []))
+                else:
+                    self.assertEqual(found["findings"][0]["actually"],
+                                     "GET /api/thing (app/api/thing/route.ts) changes data when it is opened: a "
+                                     "Supabase call to %s%s." % (called, what))
+
+    def test_a_change_one_step_in(self):
+        helper = {"lib/track.ts": 'import { supabaseAdmin } from "./supabaseAdmin";\n'
+                                  "export async function track(path: string) {\n"
+                                  '  await supabaseAdmin.from("visits").insert({ path });\n}\n'}
+        files = next_route('  await track("/");\n', extra=helper)
+        files["app/api/thing/route.ts"] = 'import { track } from "@/lib/track";\n' + files["app/api/thing/route.ts"]
+        found = self.check(files)["findings"]
+        self.assertEqual([(f["files"][0]["path"], f["files"][0]["line"], f["confidence"]) for f in found],
+                         [("lib/track.ts", 3, "medium")])
+        self.assertEqual(found[0]["trace"][1]["text"], "It calls track, which makes a Supabase insert on visits")
+        same_name = dict(files, **{"app/api/thing/route.ts": NEXT % ("GET", '  await track("/");\n')})
+        self.assertEqual(self.check(same_name)["outcome"], "passed", "a function it cannot reach does not count")
+
+    def test_near_misses(self):
+        cases = {
+            "reads": '  const { data } = await supabaseAdmin.from("profiles").select("*").eq("id", 1);\n',
+            "logs": '  console.log("deleted the stale rows");\n  logger.info("DELETE FROM sessions");\n'
+                    '  log.warn("UPDATE users SET seen = 1");\n',
+            "other deletes": '  const seen = new Map();\n  seen.delete("a");\n  url.searchParams.delete("b");\n'
+                             '  hash.update("c");\n  headers.delete("d");\n',
+            "comment and string": '  // await supabaseAdmin.from("profiles").delete();\n'
+                                  "  const text = 'supabaseAdmin.from(\"profiles\").delete()';\n",
+            "stripe reads": '  await stripe.customers.retrieve("cus_1");\n  await stripe.prices.list();\n',
+            "a project helper that reads": "  await load();\n",
+        }
+        helper = {"lib/load.ts": 'import { supabaseAdmin } from "./supabaseAdmin";\nexport async function load() {\n'
+                                 '  return supabaseAdmin.from("profiles").select("*");\n}\n'}
+        for name, body in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.check(next_route(body, extra=helper))["outcome"], "passed")
+
+    def test_other_methods_may_change_data(self):
+        body = '  await supabaseAdmin.from("profiles").update({ seen: true }).eq("id", 1);\n'
+        for method in ("POST", "PUT", "PATCH", "DELETE"):
+            with self.subTest(method):
+                self.assertEqual(self.check(next_route(body, method))["outcome"], "passed")
+
+
+TOUCH = ("create function public.touch_report(x uuid) returns void language plpgsql as $$\n"
+         "begin\n  update public.reports set seen = now() where id = x;\nend;\n$$;\n")
+
+
+def plpgsql(body, name="f", returns="void"):
+    return "create function public.%s(x uuid) returns %s language plpgsql as $$\n%s\n$$;\n" % (name, returns, body)
+
+
+def sql(body, name="f", returns="int"):
+    return "create function public.%s() returns %s language sql as $$ %s $$;\n" % (name, returns, body)
+
+
+class RpcWritesTest(unittest.TestCase):
+    """From review: a function counted as only reading whenever no write word was in its body, so a call of another
+    function, a CALL, setval, a REFRESH, pg_net, an overload or a BEGIN ATOMIC body cut at its first semicolon read
+    as reads. A function only reads on positive evidence now (routedata.rpc_writes)."""
+
+    def writes(self, text, called="f"):
+        files = {"package.json": "{}\n", "supabase/migrations/20260101000000_f.sql": text}
+        with TempProject(files) as root:
+            return routedata.rpc_writes(context.Context(root), called)
+
+    def test_what_may_write(self):
+        calls_touch = "calls public.touch_report, which is not a read-only built-in, so it may write"
+        cases = {
+            "select other_fn()": (TOUCH + sql("select public.touch_report(x)", returns="void"), calls_touch),
+            "assign := other_fn()": (TOUCH + plpgsql("declare v void;\nbegin\n  v := public.touch_report(x);\nend;"),
+                                     calls_touch),
+            "a call in a condition": (TOUCH + plpgsql("begin if public.touch_report(x) is null then null; end if; end;"),
+                                      calls_touch),
+            "a call in a declared value": (TOUCH + plpgsql("declare v void := public.touch_report(x);\nbegin\n"
+                                                           "  return;\nend;"), calls_touch),
+            "perform * from other_fn()": (TOUCH + plpgsql("begin\n  perform * from public.touch_report(x);\nend;"),
+                                          "runs a PERFORM, which runs a query for what it does, so it may write"),
+            "begin atomic split at ;": ("create function public.f(x uuid) returns void language sql begin atomic\n"
+                                        "  select 1;\n  update public.reports set seen = true where id = x;\nend;\n",
+                                        "runs an UPDATE"),
+            "begin atomic, a CASE before its write": ("create function public.f() returns void language sql begin "
+                                                      "atomic\n  select case when true then 1 end;\n"
+                                                      "  delete from public.reports;\nend;\n", "runs a DELETE"),
+            "overload, reader defined last": ("create function public.f(x int) returns void language sql as $$ "
+                                              "delete from public.reports $$;\n"
+                                              "create function public.f(x text) returns int language sql as $$ "
+                                              "select 1 $$;\n", "runs a DELETE (as f(x int), one of 2 definitions)"),
+            "call procedure": ("create function public.f() returns void language plpgsql as $$ begin "
+                               "call public.purge(); end; $$;\n", "runs a CALL of a procedure, which may write"),
+            "setval": (sql("select setval('public.numbers', 1)"), "runs setval (a sequence moves on)"),
+            "refresh matview": ("create function public.f() returns void language plpgsql as $$ begin "
+                                "refresh materialized view public.stats; end; $$;\n", "runs a REFRESH"),
+            "pg_net http_post": (sql("select net.http_post('https://x.example/hook')", returns="bigint"),
+                                 "calls net.http_post, which is not a read-only built-in, so it may write"),
+            "dblink": (sql("select a from dblink('db', 'select 1') as t(a int)"),
+                       "calls dblink, which is not a read-only built-in, so it may write"),
+            "$$ in a leading comment": ("-- bodies below use $$ quoting\n"
+                                        "create function public.f() returns void language plpgsql as $$\n"
+                                        "begin delete from public.reports; end;\n$$;\n", "runs a DELETE"),
+            "execute format": ("create function public.f() returns void language plpgsql as $$ begin "
+                               "execute format('update %I set x = 1', 't'); end; $$;\n",
+                               "runs an EXECUTE of dynamic SQL, which may write"),
+            "nested exception insert": ("create function public.f() returns void language plpgsql as $$ begin "
+                                        "begin insert into public.t values (1); exception when others then null; "
+                                        "end; end; $$;\n", "runs an INSERT"),
+            "perform writer": (TOUCH + plpgsql("begin perform public.touch_report(x); end;"),
+                               "runs a PERFORM, which runs a query for what it does, so it may write"),
+            "redefined, writer last": (sql("select 1") + "create or replace function public.f() returns int "
+                                       "language sql as $$ delete from public.t returning 1 $$;\n", "runs a DELETE"),
+            "a data-changing WITH": (sql("with gone as (delete from public.t returning id) select count(*) from gone"),
+                                     "runs a DELETE"),
+            "select into a table": (sql("select * into public.copy from public.t", returns="void"),
+                                    "runs a SELECT INTO, which makes a table"),
+            "a loop": (plpgsql("declare r record;\nbegin\n  for r in select * from public.t loop\n    null;\n"
+                               "  end loop;\nend;"),
+                       "holds a statement it does not read as a read (one beginning FOR), so it may write"),
+            "another language": ("create function public.f() returns int language plv8 as $$ return 1 $$;\n",
+                                 "is written in plv8, which is not read here, so it may write"),
+            "a lock": (plpgsql("begin lock table public.t; end;"), "runs a LOCK"),
+            "nextval": (sql("select nextval('public.numbers')", returns="bigint"), "runs nextval (a sequence moves on)"),
+        }
+        for name, (text, what) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.writes(text), (what, True))
+
+    def test_what_only_reads(self):
+        reads = {
+            "comment and string": "create function public.f() returns int language plpgsql as $$ begin -- update t\n"
+                                  "  raise notice 'delete'; return 1; end; $$;\n",
+            "a row lock": plpgsql("declare v int;\nbegin\n  select 1 into v from public.t where id = x for update;\n"
+                                  "  select 1 into v from public.t where id = x for no key update;\nend;"),
+            "blocks, conditions and assignments": plpgsql(
+                "declare n int := 0; v text; t jsonb;\nbegin\n"
+                "  if auth.uid() is null then raise exception 'sign in'; end if;\n"
+                "  select count(*) into n from public.reports where owner = auth.uid();\n"
+                "  case when n > 10 then v := 'many'; else v := coalesce(v, 'few'); end case;\n"
+                "  <<inner>> begin n := n + 1; exception when others then null; end inner;\n"
+                "  t[1] := to_jsonb(n); t := jsonb_build_object('n', n, 'v', v, 'at', now());\n"
+                "  return n;\nend;", returns="int"),
+            "SQL's own words and types": sql(
+                "select coalesce(sum(amount)::numeric(12,2), 0), cast(now() as varchar(30)), "
+                "row_number() over (partition by owner order by id) from public.t "
+                "where exists (select 1 from public.u where u.id = t.owner) and owner = any(array[auth.uid()]) "
+                "and pg_catalog.lower(name) in ('a', 'b')"),
+            "a type with a size and an alias's columns": sql(
+                "select embedding <-> '[1,2,3]'::vector(3), a from (values (1, 2)) as v(a, b), public.items"),
+            "begin atomic": "create function public.f() returns int language sql begin atomic\n"
+                            "  select case when true then 1 else 0 end;\n  select 2;\nend;\n",
+            "a quoted body": "create function public.f() returns int language sql as 'select ''x''::text = ''y'' ';\n",
+            "two readers": sql("select 1") + "create function public.f(x text) returns int language sql as $$ "
+                                             "select length(x) $$;\n",
+        }
+        for name, text in reads.items():
+            with self.subTest(name):
+                self.assertEqual(self.writes(text), (None, True))
+        self.assertEqual(self.writes("create function private.f() returns void language sql as $$ "
+                                     "delete from t $$;\n"), (None, False), "another schema's: not found, may write")
+
+    def test_a_begin_atomic_function_is_one_statement(self):
+        """Its statements end in semicolons; the END that closes it ends it, CASE ... END counted."""
+        text = ("create function public.f() returns int language sql begin atomic\n"
+                "  select case when 1 = 1 then 1 end;\n  select 2;\nend;\n"
+                "create table public.later (id int primary key);\n")
+        with TempProject({"package.json": "{}\n", "supabase/migrations/20260101000000_f.sql": text}) as root:
+            state = migrations.read(context.Context(root))
+        self.assertIn(("public", "later"), state.tables)
+        self.assertTrue(state.functions[("public", "f")].body.rstrip().endswith("end"))
+        self.assertEqual(list(state.definitions[("public", "f")]), [""])
+
+
+class ExpressTest(unittest.TestCase):
+    def test_a_get_route_and_its_named_handler(self):
+        files = {
+            "package.json": '{"dependencies": {"express": "4.21.0"}}\n',
+            "server.js": 'const express = require("express");\nconst { remove } = require("./handlers");\n'
+                         "const app = express();\n"
+                         'app.get("/items/:id/remove", remove);\n'
+                         'app.get("/items", async (req, res) => res.json(await prisma.item.findMany()));\n'
+                         'app.post("/items", async (req, res) => { await prisma.item.create({ data: {} }); '
+                         "res.end(); });\n",
+            "handlers.js": "exports.remove = async function remove(req, res) {\n"
+                           "  await prisma.item.delete({ where: { id: req.params.id } });\n"
+                           '  res.redirect("/items");\n};\n',
+        }
+        with TempProject(files) as root:
+            result = run_check(app_003, root)
+        self.assertEqual(where(result), [("handlers.js", 2)])
+        self.assertIn("GET /items/:id/remove (handlers.js) changes data", result["findings"][0]["actually"])
+
+
+class FastApiTest(unittest.TestCase):
+    APP = ("from fastapi import FastAPI, Depends\nfrom sqlalchemy import delete\nimport logging\nimport resend\n"
+           "import stripe\n\napp = FastAPI()\nlogger = logging.getLogger(__name__)\n\n\n")
+
+    def check(self, body):
+        files = {"requirements.txt": "fastapi\nsqlalchemy\n", "app/main.py": self.APP + body}
+        with TempProject(files) as root:
+            return run_check(app_003, root)
+
+    def test_every_kind_of_change(self):
+        cases = {
+            "session": ('@app.get("/visit")\ndef visit(db=Depends(get_db)):\n    db.add(Visit())\n'
+                        "    db.commit()\n    return {}\n", 13, "a SQLAlchemy add and a SQLAlchemy commit"),
+            "statement": ('@app.get("/clear")\nasync def clear(session=Depends(get_session)):\n'
+                          "    await session.execute(delete(Item))\n    return {}\n", 13,
+                          "a SQLAlchemy delete statement"),
+            "raw sql": ('@app.get("/seen")\ndef seen(conn=Depends(get_conn)):\n'
+                        '    conn.execute("UPDATE users SET seen = true")\n    return {}\n', 13, "an SQL UPDATE"),
+            "supabase": ('@app.get("/touch")\ndef touch():\n    client.table("profiles").upsert({"id": 1}).execute()\n'
+                         "    return {}\n", 13, "a Supabase upsert on profiles"),
+            "stripe": ('@app.get("/refund")\ndef refund():\n    stripe.Refund.create(payment_intent="pi_1")\n'
+                       "    return {}\n", 13, "a Stripe call (stripe.Refund.create)"),
+            "resend": ('@app.get("/hello")\ndef hello():\n    resend.Emails.send({"to": "a@example.com"})\n'
+                       "    return {}\n", 13, "an email sent with Resend"),
+        }
+        for name, (body, line, what) in cases.items():
+            with self.subTest(name):
+                result = self.check(body)
+                self.assertEqual(where(result), [("app/main.py", line)])
+                self.assertTrue(result["findings"][0]["actually"].endswith(": %s." % what),
+                                result["findings"][0]["actually"])
+
+    def test_near_misses(self):
+        cases = {
+            "reads": '@app.get("/items")\ndef items(db=Depends(get_db)):\n    return db.query(Item).all()\n',
+            "logs": '@app.get("/items")\ndef items():\n    logger.info("INSERT INTO audit VALUES (1)")\n'
+                    '    logging.warning("DELETE FROM x")\n    print("UPDATE y SET z = 1")\n    return []\n',
+            "a set": '@app.get("/items")\ndef items():\n    seen = set()\n    seen.add(1)\n    return list(seen)\n',
+            "a post": '@app.post("/items")\ndef create(db=Depends(get_db)):\n    db.add(Item())\n    db.commit()\n'
+                      "    return {}\n",
+            "a docstring": '@app.get("/items")\ndef items():\n    """DELETE FROM items runs nightly, not here."""\n'
+                           "    return []\n",
+        }
+        for name, body in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.check(body)["outcome"], "passed")
+
+
+class WritesTest(unittest.TestCase):
+    def test_each_route_gets_its_own_changes(self):
+        with TempProject(next_route('  await supabaseAdmin.from("p").delete().eq("id", 1);\n')) as root:
+            ctx = context.Context(root)
+            listed = {(h.method, h.path): [w.what for w in routedata.writes(ctx, h)] for h in handlers.handlers(ctx)}
+        self.assertEqual(listed, {("GET", "/api/thing"): ["a Supabase delete on p"]})
+
+
+class MoreFormsTest(unittest.TestCase):
+    """Database clients beyond Supabase, Prisma and SQLAlchemy, outbound writes, helpers, and handlers of every
+    method."""
+
+    def check(self, files):
+        with TempProject(files) as root:
+            return run_check(app_003, root)
+
+    def changes(self, body, head="", extra=None, path="app/api/thing/route.ts"):
+        files = {"package.json": '{"dependencies": {"next": "15.0.0"}}\n',
+                 path: head + "export async function GET(req: Request) {\n" + body + "  return Response.json({});\n}\n"}
+        files.update(extra or {})
+        found = self.check(files)["findings"]
+        return found[0]["actually"].split(": ", 1)[1] if found else None
+
+    def test_javascript_clients(self):
+        cases = {
+            "a table in a variable": ("  const t = 'subs';\n  await supabase.from(t).delete().eq('id', 1);\n",
+                                      "a Supabase delete on t."),
+            "a query kept in a name": ("  const q = supabase.from('subs');\n  await q.delete().eq('id', 1);\n",
+                                       "a Supabase delete on subs."),
+            "drizzle insert": ("  await db.insert(visits).values({ at: 1 });\n", "a Drizzle insert."),
+            "drizzle delete": ("  await database.delete(subs).where(eq(subs.id, 1));\n", "a Drizzle delete."),
+            "kysely": ("  await db.deleteFrom('subs').where('id', '=', 1).execute();\n",
+                       "a database write (deleteFrom)."),
+            "mongoose": ("  await Subscriber.findByIdAndDelete(id);\n", "a database write (findByIdAndDelete)."),
+            "mongoose save": ("  const s = await Subscriber.findById(id);\n  await s.save();\n",
+                              "a record saved (save)."),
+            "mongoose create": ("  await Visit.create({ at: 1 });\n", "a record created on Visit."),
+            "knex": ("  await knex('subs').where({ id: 1 }).del();\n", "a Knex del."),
+            "firestore": ("  await deleteDoc(doc(db, 'subs', id));\n", "a Firestore deleteDoc."),
+            "firestore admin": ("  await firestore.collection('subs').doc(id).delete();\n", "a Firestore delete."),
+            "fetch post": ("  await fetch('https://billing.example/cancel', { method: 'POST' });\n",
+                           "a POST request to another service."),
+            "axios": ("  await axios.delete('https://hooks.example/x');\n", "a DELETE request to another service."),
+        }
+        for name, (body, what) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.changes(body), what)
+
+    def test_helpers_reached_in_steps_and_imported_ones(self):
+        steps = {"lib/steps.ts": 'import { step2 } from "./steps2";\nexport async function step1() {\n'
+                                 "  await step2();\n}\n",
+                 "lib/steps2.ts": "export async function step2() {\n  await supabase.rpc('unsubscribe_all');\n}\n"}
+        self.assertEqual(self.changes("  await step1();\n", 'import { step1 } from "@/lib/steps";\n', steps),
+                         "a Supabase call to unsubscribe_all (its definition is not in the migrations, so it may "
+                         "write).")
+        self.assertEqual(self.changes("  await deleteAccount(id);\n", 'import { deleteAccount } from "account-kit";\n'),
+                         "a call to deleteAccount, whose name says it changes data.")
+
+    def test_near_misses(self):
+        for name, body, head in (
+                ("a cache", "  await redis.set('k', '1');\n  cache.delete('k');\n", ""),
+                ("a map and a hash", "  const m = new Map();\n  m.delete('x');\n  crypto.createHash('sha256').update('x');\n",
+                 ""),
+                ("a URL", "  const u = new URL(req.url);\n  u.searchParams.delete('token');\n", ""),
+                ("a label", "  const label = 'Delete from saved items';\n", ""),
+                ("a client made in memory", "  const supabase = createClient(url, key);\n",
+                 'import { createClient } from "@supabase/supabase-js";\n'),
+                ("a fetch that reads", "  await fetch('https://api.example/x', { method: 'GET' });\n", ""),
+                ("an object made", "  const o = Object.create(null);\n", "")):
+            with self.subTest(name):
+                self.assertIsNone(self.changes(body, head))
+
+    def test_handlers_of_every_method(self):
+        pages = "export default async function handler(req, res) {\n%s  res.json({ ok: true });\n}\n"
+        delete = "  await supabase.from('subs').delete().eq('email', req.query.email);\n"
+        found = self.check({"package.json": '{"dependencies": {"next": "15.0.0"}}\n',
+                            "pages/api/unsubscribe.ts": pages % delete})["findings"]
+        self.assertEqual([(f["files"][0]["path"], f["files"][0]["line"]) for f in found],
+                         [("pages/api/unsubscribe.ts", 2)])
+        self.assertIn("its handler answers every method", found[0]["trace"][0]["text"])
+        express = {"package.json": '{"dependencies": {"express": "4.21.0"}}\n',
+                   "server.js": "const express = require('express');\nconst app = express();\n"
+                                "app.all('/api/optout', async (req, res) => {\n" + delete + "  res.json({});\n});\n"}
+        self.assertEqual(where(self.check(express)), [("server.js", 4)])
+        branches = {
+            "if post": "  if (req.method === 'POST') {\n  " + delete + "  }\n",
+            "else of get": "  if (req.method === 'GET') {\n    return res.json({});\n  } else {\n  " + delete + "  }\n",
+            "a guard": "  if (req.method !== 'POST') return res.status(405).end();\n" + delete,
+            "a guard for get": "  if (req.method === 'GET') {\n    return res.json({});\n  }\n" + delete,
+            "a switch": "  switch (req.method) {\n    case 'GET':\n      return res.json({});\n    case 'DELETE':\n  "
+                        + delete + "      return res.json({});\n  }\n",
+        }
+        for name, body in branches.items():
+            with self.subTest(name):
+                files = {"package.json": '{"dependencies": {"next": "15.0.0"}}\n',
+                         "pages/api/unsubscribe.ts": pages % body}
+                self.assertEqual(self.check(files)["outcome"], "passed")
+
+    def test_python_clients_and_methods(self):
+        app = ("from fastapi import FastAPI, Request\nimport requests\n\napp = FastAPI()\n\n\n")
+        cases = {
+            "pymongo": ('@app.get("/a")\ndef a():\n    db.subs.delete_one({"id": 1})\n    return {}\n',
+                        "a database write (delete_one)."),
+            "django": ('@app.get("/a")\ndef a():\n    Visit.objects.create(at=1)\n    return {}\n',
+                       "a Django ORM create."),
+            "requests": ('@app.get("/a")\ndef a():\n    requests.post("https://hooks.example/x")\n    return {}\n',
+                         "a POST request to another service."),
+            "a query kept in a name": ('@app.get("/a")\ndef a():\n    q = client.table("subs")\n'
+                                       "    q.delete().eq(\"id\", 1).execute()\n    return {}\n",
+                                       "a Supabase delete on subs."),
+            "every method": ('@app.api_route("/a", methods=["GET", "POST"])\ndef a():\n'
+                             '    client.table("subs").delete().execute()\n    return {}\n',
+                             "a Supabase delete on subs."),
+        }
+        for name, (body, what) in cases.items():
+            with self.subTest(name):
+                found = self.check({"requirements.txt": "fastapi\n", "app/main.py": app + body})["findings"]
+                self.assertTrue(found and found[0]["actually"].endswith(": " + what), found and found[0]["actually"])
+        for name, body in (
+                ("post only", '@app.api_route("/a", methods=["POST"])\ndef a():\n'
+                              '    client.table("subs").delete().execute()\n    return {}\n'),
+                ("a branch", '@app.api_route("/a", methods=["GET", "POST"])\ndef a(request: Request):\n'
+                             '    if request.method == "POST":\n        client.table("subs").delete().execute()\n'
+                             "    return {}\n"),
+                ("a label", '@app.get("/a")\ndef a():\n    label = "Delete from saved items"\n    return {"l": label}\n')):
+            with self.subTest(name):
+                self.assertEqual(self.check({"requirements.txt": "fastapi\n", "app/main.py": app + body})["outcome"],
+                                 "passed")
+
+
+class ExportListTest(unittest.TestCase):
+    """Handlers exported under another name: export { handler as GET, handler as POST } (the NextAuth pattern)."""
+
+    PACKAGE = {"package.json": '{"dependencies": {"next": "15.0.0"}}\n'}
+
+    def methods(self, files):
+        with TempProject(dict(self.PACKAGE, **files)) as root:
+            ctx = context.Context(root)
+            return sorted((h.method, h.path) for h in handlers.handlers(ctx))
+
+    def test_a_handler_exported_under_a_method_name(self):
+        route = ("async function handler(req: Request) {\n"
+                 "  await supabase.from('subs').delete().eq('id', 1);\n  return Response.json({});\n}\n"
+                 "export { handler as GET, handler as POST };\n")
+        files = {"app/api/optout/route.ts": route}
+        self.assertEqual(self.methods(files), [("GET", "/api/optout"), ("POST", "/api/optout")])
+        with TempProject(dict(self.PACKAGE, **files)) as root:
+            self.assertEqual(where(run_check(app_003, root)), [("app/api/optout/route.ts", 2)])
+
+    def test_the_nextauth_pattern(self):
+        route = ('import NextAuth from "next-auth";\n'
+                 "const handler = NextAuth({ providers: [] });\n"
+                 "export { handler as GET, handler as POST };\n")
+        files = {"app/api/auth/[...nextauth]/route.ts": route}
+        self.assertEqual(self.methods(files), [("GET", "/api/auth/[...nextauth]"), ("POST", "/api/auth/[...nextauth]")])
+        with TempProject(dict(self.PACKAGE, **files)) as root:
+            self.assertEqual(run_check(app_003, root)["outcome"], "passed", "NextAuth's own handler is not a write")
+
+    def test_a_list_that_exports_from_another_module(self):
+        self.assertEqual(self.methods({"app/api/x/route.ts": 'export { GET } from "../shared";\n'}), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

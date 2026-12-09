@@ -1,0 +1,19 @@
+{
+  "plain": {
+    "headline": "The protection on your private deployments was changed",
+    "meaning": "Password or sign-in protection on your Vercel deployments was changed, or a way around it was created. Preview builds can hold unreleased work and test data.",
+    "next": "Open the project's Deployment Protection settings and check it is on, and that every bypass is one your team made."
+  },
+  "tests": {
+    "source": "vercel-activity",
+    "placeholders": {},
+    "match": [
+      {"createdAt": 1796464800000, "id": "uev_00018", "principal": {"email": "intruder.example@acme.example", "type": "user", "username": "intruder_example"}, "principalId": "usr_int001", "text": "intruder_example disabled password protection for acme-web", "tokenId": "tkn_int001", "type": "password-protection-disabled", "userId": "usr_int001", "viaIds": []},
+      {"createdAt": 1796464860000, "id": "uev_00019", "principal": {"email": "intruder.example@acme.example", "type": "user", "username": "intruder_example"}, "principalId": "usr_int001", "text": "intruder_example created a protection bypass for automation", "tokenId": "tkn_int001", "type": "project-automation-bypass", "userId": "usr_int001", "viaIds": []}
+    ],
+    "no_match": [
+      {"createdAt": 1796464800000, "id": "uev_00020", "principal": {"email": "owner.example@acme.example", "type": "user", "username": "owner_example"}, "principalId": "usr_own001", "text": "owner_example deployed acme-web", "tokenId": "tkn_own001", "type": "deployment", "userId": "usr_own001", "viaIds": []},
+      {"createdAt": 1796464860000, "id": "uev_00021", "principal": {"email": "owner.example@acme.example", "type": "user", "username": "owner_example"}, "principalId": "usr_own001", "text": "owner_example added docs.acme.example to acme-web", "tokenId": "tkn_own001", "type": "project-domain-add", "userId": "usr_own001", "viaIds": []}
+    ]
+  }
+}

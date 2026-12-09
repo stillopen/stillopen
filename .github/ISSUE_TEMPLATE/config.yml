@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: A vulnerability in stillopen itself
+    url: https://github.com/stillopen/stillopen/security/advisories/new
+    about: Report it privately. Please do not open a public issue for a security problem (see SECURITY.md).

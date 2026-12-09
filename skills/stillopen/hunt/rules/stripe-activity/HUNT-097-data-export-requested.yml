@@ -1,0 +1,26 @@
+title: Stripe data export requested
+id: 31a67787-5ee7-56dc-9cd4-f49f75a7cce9
+status: experimental
+description: Detects a data export requested from the Stripe account. Exports hold customers, payments and payout details in one file. The Dashboard's own charts, logged as exports of type metric_query, are left out. It misses one kind of export. Stripe labels the queries behind the Dashboard's charts metric_query, and a chart's own CSV export may carry the same label.
+references:
+    - https://docs.stripe.com/activity-logs
+    - https://docs.stripe.com/api/v2/iam/activity-logs/object
+    - https://attack.mitre.org/techniques/T1213/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.collection
+    - attack.t1213
+logsource:
+    product: stripe
+    service: activity
+detection:
+    selection:
+        type: data_export_requested
+    dashboard_charts:
+        export_type: metric_query
+    condition: selection and not dashboard_charts
+falsepositives:
+    - Monthly exports for accounting or tax
+    - The Dashboard's home charts, left out here. Stripe logs data_export_requested with a data_export type of metric_query, in pairs at the same second, each time someone opens the Dashboard's home page; a live account showed about two dozen such pairs in two weeks and no real export
+level: medium

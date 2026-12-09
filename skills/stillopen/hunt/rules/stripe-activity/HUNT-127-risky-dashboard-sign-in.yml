@@ -1,0 +1,24 @@
+title: Stripe sign-in that Stripe marked as risky
+id: 72ed3435-4f04-5b8d-b479-0ab11a9e9b2c
+status: experimental
+description: Detects a sign-in to the Stripe dashboard (user_access_started) that Stripe marked with one or more risk signals (details.user_access.risk.signals), from the Stripe activity log. The only signal Stripe documents is novel_device, a browser or computer it has not seen for that user, so most hits are a teammate's new laptop; one that was not your teammate means someone else holds their password and got past any second step.
+references:
+    - https://docs.stripe.com/activity-logs
+    - https://docs.stripe.com/api/v2/iam/activity-logs/object
+    - https://attack.mitre.org/techniques/T1078/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.initial-access
+    - attack.t1078
+logsource:
+    product: stripe
+    service: activity
+detection:
+    selection:
+        type: user_access_started
+        risk_signal_count|gte: 1
+    condition: selection
+falsepositives:
+    - A teammate signing in from a new computer or browser, or after clearing cookies
+level: medium

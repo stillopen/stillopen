@@ -1,0 +1,22 @@
+{
+  "HUNT-001": "medium",
+  "HUNT-002": "high",
+  "HUNT-003": "medium",
+  "HUNT-004": "medium",
+  "HUNT-005": "high",
+  "HUNT-006": "high",
+  "HUNT-007": "low",
+  "HUNT-008": "high",
+  "HUNT-009": "medium",
+  "HUNT-010": "high",
+  "HUNT-011": "medium",
+  "HUNT-012": "low",
+  "HUNT-013": "critical",
+  "HUNT-014": "low",
+  "HUNT-015": "low",
+  "HUNT-016": "medium",
+  "HUNT-017": "high",
+  "HUNT-018": "medium",
+  "HUNT-019": "high",
+  "HUNT-020": "high"
+}

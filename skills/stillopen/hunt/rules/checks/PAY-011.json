@@ -1,0 +1,25 @@
+{
+  "match": [
+    {
+      "event": "account_deleted",
+      "subscription_status": "active",
+      "time": "2026-12-02T12:00:00Z",
+      "user_id": "u-1"
+    }
+  ],
+  "no_match": [
+    {
+      "event": "account_deleted",
+      "subscription_status": "canceled",
+      "time": "2026-12-02T12:01:00Z",
+      "user_id": "u-2"
+    },
+    {
+      "event": "account_deleted",
+      "time": "2026-12-02T12:02:00Z",
+      "user_id": "u-3"
+    }
+  ],
+  "placeholders": {},
+  "source": "app"
+}

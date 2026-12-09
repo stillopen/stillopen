@@ -1,0 +1,3 @@
+/* Jargon helper terms. */
+.term { border-bottom: 1px dashed var(--vx-dim); cursor: help; }
+.term:focus-visible { outline-offset: 1px; }

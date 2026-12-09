@@ -1,0 +1,43 @@
+title: Many login or reset emails requested from one address
+id: 618d044f-af38-5fd6-b5c8-63a3be4441e3
+status: experimental
+description: Detects 10 or more password reset, one-time code or magic link requests from one address within 10 minutes, which floods inboxes or tries to take over accounts.
+references:
+    - https://attack.mitre.org/techniques/T1621/
+author: stillopen
+date: 2026-12-04
+tags:
+    - attack.credential-access
+    - attack.t1621
+correlation:
+    type: event_count
+    rules:
+        - stillopen_email_link_request
+    group-by:
+        - client_ip
+    timespan: 10m
+    condition:
+        gte: 10
+falsepositives:
+    - A user pressing the button repeatedly while an email is slow to arrive
+level: medium
+---
+title: Login or reset email requested
+id: 63a79005-9e54-5ef7-96e7-67cb9b81898d
+name: stillopen_email_link_request
+status: experimental
+description: A request that makes Supabase Auth send a login, reset or code email.
+author: stillopen
+date: 2026-12-04
+logsource:
+    product: supabase
+    service: auth
+detection:
+    selection:
+        path:
+            - /recover
+            - /otp
+            - /magiclink
+        method: POST
+    condition: selection
+level: informational

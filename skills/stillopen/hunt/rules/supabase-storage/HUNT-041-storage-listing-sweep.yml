@@ -1,0 +1,44 @@
+title: One address lists storage folders over and over
+id: af4d51c2-e664-5551-b65d-18042b32954e
+status: experimental
+description: Detects 30 or more storage folder listings by one address within 10 minutes, through the storage API (POST /object/list/ or /object/list-v2/) or the S3 protocol (a bucket listing such as GET /s3/<bucket>?list-type=2). Listing is how someone finds out which files exist before downloading them.
+references:
+    - https://supabase.com/docs/guides/observability/log-field-reference
+    - https://supabase.com/docs/reference/javascript/storage-from-list
+    - https://supabase.com/docs/guides/storage/s3/compatibility
+    - https://attack.mitre.org/techniques/T1619/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.discovery
+    - attack.t1619
+correlation:
+    type: event_count
+    rules:
+        - stillopen_storage_listing
+    group-by:
+        - client_ip
+    timespan: 10m
+    condition:
+        gte: 30
+falsepositives:
+    - A file browser in your app that lists a folder on every click
+level: medium
+---
+title: Storage folder listed
+id: 3dceba76-7d40-5cb6-9224-006501368a3a
+name: stillopen_storage_listing
+status: experimental
+description: A Supabase Storage folder listing, through the storage API or the S3 protocol.
+author: stillopen
+date: 2026-12-07
+logsource:
+    product: supabase
+    service: storage
+detection:
+    selection:
+        access:
+            - list
+            - s3_list
+    condition: selection
+level: informational

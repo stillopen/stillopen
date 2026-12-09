@@ -1,0 +1,65 @@
+{
+  "optional_placeholders": [
+    "server_egress_ips"
+  ],
+  "hint": {
+    "field": "caller",
+    "except": ["none"],
+    "at_least": 3,
+    "text": "%d different users from one address: if this is your own server, add it to server_egress_ips"
+  },
+  "plain": {
+    "headline": "Someone read many of your tables in a few minutes",
+    "meaning": "One address read 10 or more different tables within 5 minutes. Apps rarely do that; people mapping out your data do.",
+    "next": "Check which of those requests returned data (status 200), and turn on row-level security for any table that should be private. If it was your own server, list its address in server_egress_ips in hunt.config.json."
+  },
+  "tests": {
+    "source": "supabase-api",
+    "placeholders": {"server_egress_ips": ["198.51.100.0/24"]},
+    "match": [
+      {"log_attributes": {"request.headers.cf_connecting_ip": "203.0.113.50", "request.method": "GET", "request.path": "/rest/v1/t0", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 200}, "timestamp": "2026-12-02T10:05:00Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "203.0.113.50", "request.method": "GET", "request.path": "/rest/v1/t1", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 200}, "timestamp": "2026-12-02T10:05:10Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "203.0.113.50", "request.method": "GET", "request.path": "/rest/v1/t2", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 200}, "timestamp": "2026-12-02T10:05:20Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "203.0.113.50", "request.method": "GET", "request.path": "/rest/v1/t3", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 200}, "timestamp": "2026-12-02T10:05:30Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "203.0.113.50", "request.method": "GET", "request.path": "/rest/v1/t4", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 200}, "timestamp": "2026-12-02T10:05:40Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "203.0.113.50", "request.method": "GET", "request.path": "/rest/v1/t5", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 200, "request.headers.user_agent": "Mozilla/5.0 (X11; Linux x86_64) acme-sync/2.1"}, "timestamp": "2026-12-02T10:05:50Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "203.0.113.50", "request.method": "GET", "request.path": "/rest/v1/t6", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 200, "request.headers.user_agent": "Mozilla/5.0 (X11; Linux x86_64) acme-sync/2.1"}, "timestamp": "2026-12-02T10:06:00Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "203.0.113.50", "request.method": "GET", "request.path": "/rest/v1/t7", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 200, "request.headers.user_agent": "Mozilla/5.0 (X11; Linux x86_64) acme-sync/2.1"}, "timestamp": "2026-12-02T10:06:10Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "203.0.113.50", "request.method": "GET", "request.path": "/rest/v1/t8", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 200, "request.headers.user_agent": "Mozilla/5.0 (X11; Linux x86_64) acme-sync/2.1"}, "timestamp": "2026-12-02T10:06:20Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "203.0.113.50", "request.method": "GET", "request.path": "/rest/v1/t9", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 200, "request.headers.user_agent": "Mozilla/5.0 (X11; Linux x86_64) acme-sync/2.1"}, "timestamp": "2026-12-02T10:06:30Z"}
+    ],
+    "no_match": [
+      {"log_attributes": {"request.headers.cf_connecting_ip": "203.0.113.50", "request.method": "GET", "request.path": "/rest/v1/t0", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 200}, "timestamp": "2026-12-02T10:05:00Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "203.0.113.50", "request.method": "GET", "request.path": "/rest/v1/t1", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 200}, "timestamp": "2026-12-02T10:05:10Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "203.0.113.50", "request.method": "GET", "request.path": "/rest/v1/t2", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 200}, "timestamp": "2026-12-02T10:05:20Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "203.0.113.50", "request.method": "GET", "request.path": "/rest/v1/t3", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 200}, "timestamp": "2026-12-02T10:05:30Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "203.0.113.50", "request.method": "GET", "request.path": "/rest/v1/t4", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 200}, "timestamp": "2026-12-02T10:05:40Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "203.0.113.50", "request.method": "GET", "request.path": "/rest/v1/t5", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 200}, "timestamp": "2026-12-02T10:05:50Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "203.0.113.50", "request.method": "GET", "request.path": "/rest/v1/t6", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 200}, "timestamp": "2026-12-02T10:06:00Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "203.0.113.50", "request.method": "GET", "request.path": "/rest/v1/t7", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 200}, "timestamp": "2026-12-02T10:06:10Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "203.0.113.50", "request.method": "GET", "request.path": "/rest/v1/t8", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 200}, "timestamp": "2026-12-02T10:06:20Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "198.51.100.7", "request.method": "GET", "request.path": "/rest/v1/profiles", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 200}, "timestamp": "2026-12-02T10:05:00Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "198.51.100.7", "request.method": "GET", "request.path": "/rest/v1/profiles", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 200}, "timestamp": "2026-12-02T10:05:01Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "198.51.100.7", "request.method": "GET", "request.path": "/rest/v1/profiles", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 200}, "timestamp": "2026-12-02T10:05:02Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "198.51.100.7", "request.method": "GET", "request.path": "/rest/v1/profiles", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 200}, "timestamp": "2026-12-02T10:05:03Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "198.51.100.7", "request.method": "GET", "request.path": "/rest/v1/profiles", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 200}, "timestamp": "2026-12-02T10:05:04Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "198.51.100.7", "request.method": "GET", "request.path": "/rest/v1/profiles", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 200}, "timestamp": "2026-12-02T10:05:05Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "198.51.100.7", "request.method": "GET", "request.path": "/rest/v1/profiles", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 200}, "timestamp": "2026-12-02T10:05:06Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "198.51.100.7", "request.method": "GET", "request.path": "/rest/v1/profiles", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 200}, "timestamp": "2026-12-02T10:05:07Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "198.51.100.7", "request.method": "GET", "request.path": "/rest/v1/profiles", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 200}, "timestamp": "2026-12-02T10:05:08Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "198.51.100.7", "request.method": "GET", "request.path": "/rest/v1/profiles", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 200}, "timestamp": "2026-12-02T10:05:09Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "198.51.100.7", "request.method": "GET", "request.path": "/rest/v1/profiles", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 200}, "timestamp": "2026-12-02T10:05:10Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "198.51.100.7", "request.method": "GET", "request.path": "/rest/v1/profiles", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 200}, "timestamp": "2026-12-02T10:05:11Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "198.51.100.20", "request.method": "GET", "request.path": "/rest/v1/t0", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 200}, "timestamp": "2026-12-02T10:05:00Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "198.51.100.20", "request.method": "GET", "request.path": "/rest/v1/t1", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 200}, "timestamp": "2026-12-02T10:05:10Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "198.51.100.20", "request.method": "GET", "request.path": "/rest/v1/t2", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 200}, "timestamp": "2026-12-02T10:05:20Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "198.51.100.20", "request.method": "GET", "request.path": "/rest/v1/t3", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 200}, "timestamp": "2026-12-02T10:05:30Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "198.51.100.20", "request.method": "GET", "request.path": "/rest/v1/t4", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 200}, "timestamp": "2026-12-02T10:05:40Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "198.51.100.20", "request.method": "GET", "request.path": "/rest/v1/t5", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 200}, "timestamp": "2026-12-02T10:05:50Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "198.51.100.20", "request.method": "GET", "request.path": "/rest/v1/t6", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 200}, "timestamp": "2026-12-02T10:06:00Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "198.51.100.20", "request.method": "GET", "request.path": "/rest/v1/t7", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 200}, "timestamp": "2026-12-02T10:06:10Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "198.51.100.20", "request.method": "GET", "request.path": "/rest/v1/t8", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 200}, "timestamp": "2026-12-02T10:06:20Z"},
+      {"log_attributes": {"request.headers.cf_connecting_ip": "198.51.100.20", "request.method": "GET", "request.path": "/rest/v1/t9", "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": 200}, "timestamp": "2026-12-02T10:06:30Z"}
+    ]
+  }
+}

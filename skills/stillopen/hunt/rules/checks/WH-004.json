@@ -1,0 +1,22 @@
+{
+  "match": [
+    {
+      "error": "connection refused",
+      "event": "stripe_webhook_failed",
+      "status": 200,
+      "stripe_event_id": "evt_1",
+      "time": "2026-12-02T15:00:00Z"
+    }
+  ],
+  "no_match": [
+    {
+      "error": "connection refused",
+      "event": "stripe_webhook_failed",
+      "status": 500,
+      "stripe_event_id": "evt_2",
+      "time": "2026-12-02T15:01:00Z"
+    }
+  ],
+  "placeholders": {},
+  "source": "app"
+}

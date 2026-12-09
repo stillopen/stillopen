@@ -1,0 +1,10 @@
+title = "Acme Insights secret scan"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Documentation only"
+paths = [
+  '''^docs/''',
+]

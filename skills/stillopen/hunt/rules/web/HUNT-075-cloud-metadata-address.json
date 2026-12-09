@@ -1,0 +1,28 @@
+{
+  "plain": {
+    "headline": "Someone tried to make your server reveal its cloud keys",
+    "meaning": "Requests carried the address cloud servers use to hand out their own credentials. If your server fetches addresses that visitors give it, it may have passed its keys on.",
+    "next": "Find the route those requests used and check whether it fetches a visitor-supplied address. If any answered normally, rotate that server's cloud keys."
+  },
+  "tests": {
+    "source": "webserver",
+    "placeholders": {},
+    "match": [
+      "203.0.113.50 - - [05/Dec/2026:10:00:00 +0000] \"GET /api/fetch?url=http://169.254.169.254/latest/meta-data/iam/security-credentials/ HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)\"",
+      "203.0.113.50 - - [05/Dec/2026:10:00:05 +0000] \"GET /api/preview?url=http%3A%2F%2Fmetadata.google.internal%2FcomputeMetadata%2Fv1%2Finstance%2Fservice-accounts%2Fdefault%2Ftoken HTTP/1.1\" 500 512 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)\"",
+      "203.0.113.50 - - [05/Dec/2026:10:00:10 +0000] \"GET /img?src=http://[fd00:ec2::254]/latest/api/token HTTP/1.1\" 400 512 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)\"",
+      "203.0.113.50 - - [05/Dec/2026:10:00:15 +0000] \"GET /api/fetch?url=http://169.254.169%2E254/latest/meta%2Ddata/ HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)\"",
+      "203.0.113.50 - - [05/Dec/2026:10:00:20 +0000] \"GET /api/fetch?url=http://[::ffff:a9fe:a9fe]/ HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)\"",
+      "203.0.113.50 - - [05/Dec/2026:10:00:25 +0000] \"GET /api/fetch?url=http%253A%252F%252F169.254.169.254%252F HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)\"",
+      "203.0.113.50 - - [05/Dec/2026:11:50:00 +0000] \"GET /api/fetch?url=http%3A%2F%2F169%2E254%2E169%2E254%2Flatest%2Fmeta%2Ddata%2F HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0\"",
+      "203.0.113.50 - - [05/Dec/2026:11:51:00 +0000] \"GET /api/fetch?url=http%253A%252F%252F169%252E254%252E169%252E254%252Flatest%252Fmeta%252Ddata%252F HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0\"",
+      "203.0.113.50 - - [05/Dec/2026:11:52:00 +0000] \"GET /api/fetch?url=http%c0%ba%c0%af%c0%af169%c0%ae254%c0%ae169%c0%ae254%c0%aflatest%c0%afmeta%c0%addata%c0%af HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0\""
+    ],
+    "no_match": [
+      "198.51.100.7 - - [05/Dec/2026:10:00:00 +0000] \"GET /api/fetch?url=https://images.acme.example/a.png HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)\"",
+      "198.51.100.7 - - [05/Dec/2026:10:00:05 +0000] \"GET /docs/networking?q=link-local+addresses HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)\"",
+      "198.51.100.7 - - [05/Dec/2026:10:00:10 +0000] \"GET /api/items?id=2852039 HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)\"",
+      "203.0.113.50 - - [05/Dec/2026:11:53:00 +0000] \"GET /api/fetch?url=https://feeds.example/news HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0\""
+    ]
+  }
+}

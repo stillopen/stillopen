@@ -1,0 +1,38 @@
+title: New database role created
+id: 58fadfe8-afa3-59aa-ba7d-e6dab673147e
+status: experimental
+description: Detects CREATE ROLE, CREATE USER and CREATE GROUP (not CREATE USER MAPPING). A new database account is a way back in that keeps working after the main database password is changed. Only the statement line counts (line_kind statement), so a refused attempt, logged again as an error, counts once. Statements by Supabase's own service roles (their migrations) are left out.
+references:
+    - https://supabase.com/docs/guides/database/postgres/postgres-log-config
+    - https://supabase.com/docs/guides/database/postgres/roles
+    - https://attack.mitre.org/techniques/T1136/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.persistence
+    - attack.t1136
+logsource:
+    product: supabase
+    service: postgres
+detection:
+    statement_line:
+        line_kind: statement
+    selection_role:
+        statement|re|i: '\bcreate(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+(?:role|group)(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+'
+    selection_user:
+        statement|re|i: '\bcreate(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+user(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+'
+    user_mapping:
+        statement|re|i: '\b(?:create|alter)(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+user(?:\s|--[^\n]*(?:\n|$)|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)+mapping\b'
+    platform:
+        user_name:
+            - supabase_admin
+            - supabase_auth_admin
+            - supabase_storage_admin
+            - supabase_realtime_admin
+            - supabase_functions_admin
+            - supabase_replication_admin
+    condition: statement_line and (selection_role or (selection_user and not user_mapping)) and not platform
+falsepositives:
+    - A role made on purpose for a reporting tool, a replica or a teammate
+    - A role Supabase adds as supabase_admin during a platform upgrade
+level: medium

@@ -1,0 +1,22 @@
+title: Git repository connected to a Vercel project
+id: eaff664c-e703-5f64-ae07-f8344b5683b6
+status: experimental
+description: Detects a Git repository connected to a Vercel project. The project then builds and deploys that repository's code; connecting another repository to an existing project puts someone else's code on its domains. It also happens when a project is first set up.
+references:
+    - https://vercel.com/docs/activity-log
+    - https://attack.mitre.org/techniques/T1195/002/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.initial-access
+    - attack.t1195.002
+logsource:
+    product: vercel
+    service: activity
+detection:
+    selection:
+        type: project-git-repository-connected
+    condition: selection
+falsepositives:
+    - A new project being set up, or a repository renamed or moved and connected again
+level: medium

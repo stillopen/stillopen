@@ -1,0 +1,49 @@
+{
+  "match": [
+    {
+      "created": 1796205600,
+      "data": {
+        "object": {
+          "client_reference_id": "user_1",
+          "id": "cs_unpaid",
+          "payment_status": "unpaid"
+        }
+      },
+      "id": "evt_unpaid1",
+      "livemode": true,
+      "object": "event",
+      "type": "checkout.session.completed"
+    }
+  ],
+  "no_match": [
+    {
+      "created": 1796205600,
+      "data": {
+        "object": {
+          "client_reference_id": "user_2",
+          "id": "cs_paid",
+          "payment_status": "paid"
+        }
+      },
+      "id": "evt_paid1",
+      "livemode": true,
+      "object": "event",
+      "type": "checkout.session.completed"
+    },
+    {
+      "created": 1796205601,
+      "data": {
+        "object": {
+          "id": "cs_failed",
+          "payment_status": "unpaid"
+        }
+      },
+      "id": "evt_failed1",
+      "livemode": true,
+      "object": "event",
+      "type": "checkout.session.async_payment_failed"
+    }
+  ],
+  "placeholders": {},
+  "source": "stripe-events"
+}

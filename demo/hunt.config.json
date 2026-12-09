@@ -1,0 +1,8 @@
+{
+  "placeholders": {
+    "own_preview_hosts": ["acme-insights-git-main-acme.vercel.app"],
+    "server_only_tables": ["reports"],
+    "approved_price_ids": ["price_pro_monthly", "price_pro_yearly"],
+    "paid_item_routes": ["/api/reports/*"]
+  }
+}

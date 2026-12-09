@@ -1,0 +1,39 @@
+title: Many unknown users tried on the connection pooler
+id: 266d0e62-609a-5290-a3ef-903cf08d2138
+status: experimental
+description: Detects 10 or more pooler connections refused with Tenant or user not found within 10 minutes. Supavisor answers that when the user or project in a connection string is wrong, so a burst is someone guessing user names against your project's pooler, or a client stuck with a wrong connection string. The pooler's client address is not a documented field, so the count is not split by address.
+references:
+    - https://supabase.com/docs/guides/observability/log-field-reference
+    - https://supabase.com/docs/guides/database/connecting-to-postgres
+    - https://attack.mitre.org/techniques/T1110/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.credential-access
+    - attack.t1110
+correlation:
+    type: event_count
+    rules:
+        - stillopen_pooler_user_not_found
+    timespan: 10m
+    condition:
+        gte: 10
+falsepositives:
+    - An app or job deployed with a wrong pooler user name, retrying on its own
+level: medium
+---
+title: Pooler refused an unknown user
+id: 6544bb3f-c1ba-5059-92b0-31dc92b4c965
+name: stillopen_pooler_user_not_found
+status: experimental
+description: A pooler connection refused because the user or project in its connection string is unknown.
+author: stillopen
+date: 2026-12-07
+logsource:
+    product: supabase
+    service: pooler
+detection:
+    selection:
+        event_message|contains: Tenant or user not found
+    condition: selection
+level: low

@@ -1,0 +1,23 @@
+title: Auth admin functions called from outside your servers
+id: 5f2e60ee-ab30-58bd-a572-9fee7df1db01
+status: experimental
+description: Detects calls to the Supabase Auth admin functions (list, create, change or delete users) from an address that is not one of your servers. Only the service role key can make these calls.
+references:
+    - https://supabase.com/docs/reference/javascript/admin-api
+author: stillopen
+date: 2026-12-04
+tags:
+    - attack.persistence
+    - attack.t1098
+logsource:
+    product: supabase
+    service: auth
+detection:
+    selection:
+        path|startswith: /admin
+    servers:
+        client_ip|expand: '%server_egress_ips%'
+    condition: selection and not servers
+falsepositives:
+    - A new server region, CI job or admin script that is not on the server list yet
+level: high

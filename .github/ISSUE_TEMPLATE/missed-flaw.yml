@@ -1,0 +1,34 @@
+name: A flaw it missed
+description: Your app has a flaw one of the checks should have caught, or that deserves a new check.
+title: "Missed: "
+labels: ["missed flaw"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        If the flaw is in a live app, fix it first and describe it here in general terms. Please leave out secrets, customer data, real hosts and anything you would not post in public.
+  - type: input
+    id: check
+    attributes:
+      label: Check
+      description: The check that should have caught it, or "new" if none covers it. The list is in docs/checks.md.
+      placeholder: PW-011, or new
+    validations:
+      required: true
+  - type: textarea
+    id: flaw
+    attributes:
+      label: The flaw
+      description: What an attacker could do, and the smallest code or setting that allows it.
+    validations:
+      required: true
+  - type: textarea
+    id: fix
+    attributes:
+      label: What closes it
+      description: The fixed shape, so the check can tell the two apart.
+  - type: textarea
+    id: detection
+    attributes:
+      label: How it shows in logs
+      description: Optional. The log lines or fields that would show someone using it.

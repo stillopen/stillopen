@@ -1,0 +1,27 @@
+{
+  "plain": {
+    "headline": "Several payments were reported as fraud in one day",
+    "meaning": "Three or more fraud warnings or fraud disputes arrived within 24 hours. Stolen cards are being used on your checkout.",
+    "next": "Refund warned payments that have no dispute yet, block the cards or customers behind them, and add Radar rules for the pattern you see."
+  },
+  "tests": {
+    "source": "stripe-events",
+    "placeholders": {},
+    "match": [
+      {"api_version": "2026-11-18", "created": 1796464800, "data": {"object": {"actionable": true, "charge": "ch_w1", "fraud_type": "made_with_stolen_card", "id": "issfr_1", "object": "radar.early_fraud_warning"}}, "id": "evt_00097", "livemode": true, "object": "event", "pending_webhooks": 1, "request": {"id": "req_00098", "idempotency_key": null}, "type": "radar.early_fraud_warning.created"},
+      {"api_version": "2026-11-18", "created": 1796475600, "data": {"object": {"actionable": true, "charge": "ch_w2", "fraud_type": "made_with_stolen_card", "id": "issfr_2", "object": "radar.early_fraud_warning"}}, "id": "evt_00099", "livemode": true, "object": "event", "pending_webhooks": 1, "request": {"id": "req_00100", "idempotency_key": null}, "type": "radar.early_fraud_warning.created"},
+      {"api_version": "2026-11-18", "created": 1796508000, "data": {"object": {"amount": 4900, "charge": "ch_d3", "currency": "usd", "id": "du_3", "object": "dispute", "reason": "fraudulent", "status": "needs_response"}}, "id": "evt_00101", "livemode": true, "object": "event", "pending_webhooks": 1, "request": {"id": "req_00102", "idempotency_key": null}, "type": "charge.dispute.created"}
+    ],
+    "no_match": [
+      {"api_version": "2026-11-18", "created": 1796464800, "data": {"object": {"actionable": true, "charge": "ch_w4", "fraud_type": "made_with_stolen_card", "id": "issfr_4", "object": "radar.early_fraud_warning"}}, "id": "evt_00103", "livemode": true, "object": "event", "pending_webhooks": 1, "request": {"id": "req_00104", "idempotency_key": null}, "type": "radar.early_fraud_warning.created"},
+      {"api_version": "2026-11-18", "created": 1796475600, "data": {"object": {"actionable": true, "charge": "ch_w5", "fraud_type": "made_with_stolen_card", "id": "issfr_5", "object": "radar.early_fraud_warning"}}, "id": "evt_00105", "livemode": true, "object": "event", "pending_webhooks": 1, "request": {"id": "req_00106", "idempotency_key": null}, "type": "radar.early_fraud_warning.created"},
+      {"api_version": "2026-11-18", "created": 1796508000, "data": {"object": {"amount": 4900, "charge": "ch_d6", "currency": "usd", "id": "du_6", "object": "dispute", "reason": "product_not_received", "status": "needs_response"}}, "id": "evt_00107", "livemode": true, "object": "event", "pending_webhooks": 1, "request": {"id": "req_00108", "idempotency_key": null}, "type": "charge.dispute.created"},
+      {"api_version": "2026-11-18", "created": 1796724000, "data": {"object": {"actionable": true, "charge": "ch_w7", "fraud_type": "made_with_stolen_card", "id": "issfr_7", "object": "radar.early_fraud_warning"}}, "id": "evt_00109", "livemode": true, "object": "event", "pending_webhooks": 1, "request": {"id": "req_00110", "idempotency_key": null}, "type": "radar.early_fraud_warning.created"},
+      {"api_version": "2026-11-18", "created": 1796896800, "data": {"object": {"amount": 4900, "charge": "ch_d8", "currency": "usd", "id": "du_8", "object": "dispute", "reason": "fraudulent", "status": "needs_response"}}, "id": "evt_00111", "livemode": true, "object": "event", "pending_webhooks": 1, "request": {"id": "req_00112", "idempotency_key": null}, "type": "charge.dispute.created"},
+      {"api_version": "2026-11-18", "created": 1797069600, "data": {"object": {"actionable": true, "charge": "ch_w9", "fraud_type": "made_with_stolen_card", "id": "issfr_9", "object": "radar.early_fraud_warning"}}, "id": "evt_00113", "livemode": true, "object": "event", "pending_webhooks": 1, "request": {"id": "req_00114", "idempotency_key": null}, "type": "radar.early_fraud_warning.created"},
+      {"api_version": "2026-11-18", "created": 1798192800, "data": {"object": {"amount": 100, "charge": "ch_90", "currency": "usd", "id": "du_90", "object": "dispute", "reason": "fraudulent", "status": "needs_response"}}, "id": "evt_09408", "livemode": false, "object": "event", "pending_webhooks": 1, "request": {"id": "req_09409", "idempotency_key": null}, "type": "charge.dispute.created"},
+      {"api_version": "2026-11-18", "created": 1798192830, "data": {"object": {"amount": 100, "charge": "ch_91", "currency": "usd", "id": "du_91", "object": "dispute", "reason": "fraudulent", "status": "needs_response"}}, "id": "evt_09410", "livemode": false, "object": "event", "pending_webhooks": 1, "request": {"id": "req_09411", "idempotency_key": null}, "type": "charge.dispute.created"},
+      {"api_version": "2026-11-18", "created": 1798192860, "data": {"object": {"amount": 100, "charge": "ch_92", "currency": "usd", "id": "du_92", "object": "dispute", "reason": "fraudulent", "status": "needs_response"}}, "id": "evt_09412", "livemode": false, "object": "event", "pending_webhooks": 1, "request": {"id": "req_09413", "idempotency_key": null}, "type": "charge.dispute.created"}
+    ]
+  }
+}

@@ -1,0 +1,27 @@
+title: Stripe sign-in from a country outside the expected list
+id: 8f1d4e59-91b0-5ae1-9e5c-b3581ac71212
+status: experimental
+description: Detects a sign-in to the Stripe dashboard (user_access_started) from a country that is not in stripe_expected_countries, from the Stripe activity log. Write the countries as Stripe does, as two-letter codes. Your team signs in from a few known places; a sign-in from elsewhere is someone travelling, a VPN, or someone else with a teammate's password.
+references:
+    - https://docs.stripe.com/activity-logs
+    - https://docs.stripe.com/api/v2/iam/activity-logs/object
+    - https://attack.mitre.org/techniques/T1078/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.initial-access
+    - attack.t1078
+logsource:
+    product: stripe
+    service: activity
+detection:
+    selection:
+        type: user_access_started
+        country|exists: true
+    expected:
+        country|expand: '%stripe_expected_countries%'
+    condition: selection and not expected
+falsepositives:
+    - A teammate travelling or using a VPN
+    - A new remote teammate or contractor in a country not yet in the list
+level: medium

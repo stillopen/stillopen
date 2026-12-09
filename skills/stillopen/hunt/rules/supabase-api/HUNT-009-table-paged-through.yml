@@ -1,0 +1,45 @@
+title: One address pages through a whole table
+id: 2c05f819-f601-530c-901d-0c2823656df0
+status: experimental
+description: Detects 100 or more paged reads of one table by one address within 10 minutes, the way a table gets copied out.
+references:
+    - https://supabase.com/docs/guides/api/rest/client-libs
+author: stillopen
+date: 2026-12-04
+tags:
+    - attack.collection
+    - attack.t1213
+correlation:
+    type: event_count
+    rules:
+        - stillopen_paged_read
+    group-by:
+        - client_ip
+        - table
+    timespan: 10m
+    condition:
+        gte: 100
+falsepositives:
+    - An export or sync job of your own
+level: medium
+---
+title: Paged table read
+id: 4cd8b85d-0792-5c11-811d-55948e4eb6fe
+name: stillopen_paged_read
+status: experimental
+description: A REST read of a table that asks for a page of rows.
+author: stillopen
+date: 2026-12-04
+logsource:
+    product: supabase
+    service: api_gateway
+detection:
+    selection:
+        api: rest
+        method: GET
+        table|exists: true
+        query|contains:
+            - offset=
+            - limit=
+    condition: selection
+level: informational

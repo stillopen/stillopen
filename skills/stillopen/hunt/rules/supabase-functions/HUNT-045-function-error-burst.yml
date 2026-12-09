@@ -1,0 +1,42 @@
+title: Burst of errors from one edge function
+id: 817aa693-91de-5254-abe9-185f244fbbf5
+status: experimental
+description: Detects 20 or more requests to one edge function answered with a 5xx status (errors, timeouts and resource limits) within 5 minutes. A bug or an outage the function depends on does this; so do requests made to exhaust it, which also run up its bill. Function logs carry no client address, so the count is per function.
+references:
+    - https://supabase.com/docs/guides/observability/log-field-reference
+    - https://supabase.com/docs/guides/functions/limits
+    - https://attack.mitre.org/techniques/T1499/003/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.impact
+    - attack.t1499.003
+correlation:
+    type: event_count
+    rules:
+        - stillopen_function_server_error
+    group-by:
+        - function_name
+    timespan: 5m
+    condition:
+        gte: 20
+falsepositives:
+    - A bug in a new release, or an outage at a service the function calls
+level: medium
+---
+title: Edge function answered with a server error
+id: 796a17d3-60c3-5e6a-a22d-b8105daccd7e
+name: stillopen_function_server_error
+status: experimental
+description: A request to a Supabase edge function answered with a 5xx status.
+author: stillopen
+date: 2026-12-07
+logsource:
+    product: supabase
+    service: functions
+detection:
+    selection:
+        log_type: request
+        status|gte: 500
+    condition: selection
+level: informational

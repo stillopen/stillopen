@@ -1,0 +1,33 @@
+{
+  "match": [
+    {
+      "event": "stripe_webhook_processed",
+      "stripe_event_id": "evt_twice",
+      "time": "2026-12-02T14:00:00Z"
+    },
+    {
+      "event": "stripe_webhook_processed",
+      "stripe_event_id": "evt_twice",
+      "time": "2026-12-03T09:00:00Z"
+    }
+  ],
+  "no_match": [
+    {
+      "event": "stripe_webhook_processed",
+      "stripe_event_id": "evt_a",
+      "time": "2026-12-02T14:00:00Z"
+    },
+    {
+      "event": "stripe_webhook_processed",
+      "stripe_event_id": "evt_b",
+      "time": "2026-12-02T14:05:00Z"
+    },
+    {
+      "event": "stripe_webhook_processed",
+      "stripe_event_id": "evt_a",
+      "time": "2026-12-09T14:00:00Z"
+    }
+  ],
+  "placeholders": {},
+  "source": "app"
+}

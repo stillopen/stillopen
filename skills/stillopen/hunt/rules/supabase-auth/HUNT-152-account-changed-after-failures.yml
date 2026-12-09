@@ -1,0 +1,47 @@
+title: Email, password or second factor changed after a failure burst and a login
+id: 622ef437-b548-5631-8017-f858eff90396
+status: experimental
+description: Detects, from one address within an hour, 20 refused password logins in 10 minutes, then a password login that works, then the account's email or password changed (PUT /user) or a new second factor enrolled (POST /factors). That is how an account taken over by guessing is kept, by moving its recovery email or adding a factor the owner does not have. HUNT-052 covers a factor removed the same way.
+references:
+    - https://supabase.com/docs/reference/javascript/auth-updateuser
+    - https://supabase.com/docs/guides/auth/auth-mfa
+    - https://attack.mitre.org/techniques/T1098/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.persistence
+    - attack.t1098
+correlation:
+    type: temporal_ordered
+    rules:
+        - stillopen_auth_takeover_failure_burst
+        - stillopen_auth_takeover_login
+        - stillopen_auth_account_secured
+    group-by:
+        - client_ip
+    timespan: 1h
+falsepositives:
+    - A user who forgot their password, got in, then changed it or set up two-step login, all from one network
+level: high
+---
+title: Account email, password or second factor changed
+id: 49b0e524-bc83-5615-a8da-ee4ffb871a27
+name: stillopen_auth_account_secured
+status: experimental
+description: A change to a signed-in account's email or password, or a new second factor enrolled.
+author: stillopen
+date: 2026-12-07
+logsource:
+    product: supabase
+    service: auth
+detection:
+    selection_change:
+        method: PUT
+        path: /user
+        status|lt: 400
+    selection_enroll:
+        method: POST
+        path: /factors
+        status|lt: 400
+    condition: 1 of selection_*
+level: informational

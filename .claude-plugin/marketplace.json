@@ -1,0 +1,14 @@
+{
+  "name": "stillopen",
+  "description": "The stillopen skill: a security audit for small SaaS codebases, with log hunting and an offline report.",
+  "owner": {
+    "name": "stillopen maintainers"
+  },
+  "plugins": [
+    {
+      "name": "stillopen",
+      "source": "./skills/stillopen",
+      "description": "Audit a SaaS codebase for the paywall, payment, webhook, auth, database and CI flaws generic scanners miss, hunt its logs for signs of use, and write one offline HTML report."
+    }
+  ]
+}

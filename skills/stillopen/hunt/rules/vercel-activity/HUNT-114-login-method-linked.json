@@ -1,0 +1,17 @@
+{
+  "plain": {
+    "headline": "A new way to sign in was added to a Vercel account",
+    "meaning": "A sign-in connection, such as a Git provider or Google, was linked to a Vercel account. Whoever controls that connection can now sign in as the user.",
+    "next": "Ask the user whether they linked it. If not, remove the connection, sign the user out everywhere and check the account's recent activity."
+  },
+  "tests": {
+    "source": "vercel-activity",
+    "placeholders": {},
+    "match": [
+      {"createdAt": 1796464800000, "id": "uev_05018", "principal": {"email": "owner.example@acme.example", "type": "user", "username": "owner_example"}, "principalId": "usr_own001", "text": "owner_example linked a GitHub login connection", "tokenId": "tkn_own001", "type": "login-connection-linked", "userId": "usr_own001", "viaIds": []}
+    ],
+    "no_match": [
+      {"createdAt": 1796464800000, "id": "uev_05019", "principal": {"email": "owner.example@acme.example", "type": "user", "username": "owner_example"}, "principalId": "usr_own001", "text": "owner_example logged in", "tokenId": "tkn_own001", "type": "login", "userId": "usr_own001", "viaIds": []}
+    ]
+  }
+}

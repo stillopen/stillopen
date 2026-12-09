@@ -1,0 +1,19 @@
+{
+  "plain": {
+    "headline": "Your domain's DNS records were changed",
+    "meaning": "A DNS record was added or changed for a domain Vercel manages. DNS decides where visitors and email for your domain go.",
+    "next": "Check the record in Vercel's domain settings. Remove any record nobody on your team added, above all one that points at another server."
+  },
+  "tests": {
+    "source": "vercel-activity",
+    "placeholders": {},
+    "match": [
+      {"createdAt": 1796464800000, "id": "uev_00035", "principal": {"email": "intruder.example@acme.example", "type": "user", "username": "intruder_example"}, "principalId": "usr_int001", "text": "intruder_example updated the A record of acme.example", "tokenId": "tkn_int001", "type": "dns-update", "userId": "usr_int001", "viaIds": []},
+      {"createdAt": 1796464860000, "id": "uev_00036", "principal": {"email": "intruder.example@acme.example", "type": "user", "username": "intruder_example"}, "principalId": "usr_int001", "text": "intruder_example added a TXT record to acme.example", "tokenId": "tkn_int001", "type": "dns-add", "userId": "usr_int001", "viaIds": []}
+    ],
+    "no_match": [
+      {"createdAt": 1796464800000, "id": "uev_00037", "principal": {"email": "owner.example@acme.example", "type": "user", "username": "owner_example"}, "principalId": "usr_own001", "text": "owner_example added acme.example", "tokenId": "tkn_own001", "type": "domain", "userId": "usr_own001", "viaIds": []},
+      {"createdAt": 1796464860000, "id": "uev_00038", "principal": {"email": "owner.example@acme.example", "type": "user", "username": "owner_example"}, "principalId": "usr_own001", "text": "owner_example added www.acme.example to acme-web", "tokenId": "tkn_own001", "type": "project-domain-add", "userId": "usr_own001", "viaIds": []}
+    ]
+  }
+}

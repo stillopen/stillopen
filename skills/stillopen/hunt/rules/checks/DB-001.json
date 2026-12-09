@@ -1,0 +1,43 @@
+{
+  "match": [
+    {
+      "log_attributes": {
+        "request.headers.cf_connecting_ip": "198.51.100.23",
+        "request.method": "GET",
+        "request.path": "/rest/v1/invoices",
+        "request.sb.jwt.apikey.payload.role": "anon",
+        "response.status_code": 200
+      },
+      "timestamp": "2026-12-02T12:00:00Z"
+    }
+  ],
+  "no_match": [
+    {
+      "log_attributes": {
+        "request.headers.cf_connecting_ip": "198.51.100.23",
+        "request.method": "GET",
+        "request.path": "/rest/v1/invoices",
+        "request.sb.jwt.apikey.payload.role": "service_role",
+        "response.status_code": 200
+      },
+      "timestamp": "2026-12-02T12:00:00Z"
+    },
+    {
+      "log_attributes": {
+        "request.headers.cf_connecting_ip": "198.51.100.23",
+        "request.method": "GET",
+        "request.path": "/rest/v1/posts",
+        "request.sb.jwt.apikey.payload.role": "anon",
+        "response.status_code": 200
+      },
+      "timestamp": "2026-12-02T12:00:05Z"
+    }
+  ],
+  "placeholders": {
+    "server_only_tables": [
+      "invoices",
+      "api_keys"
+    ]
+  },
+  "source": "supabase-api"
+}

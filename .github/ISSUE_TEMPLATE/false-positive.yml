@@ -1,0 +1,51 @@
+name: A finding that is wrong
+description: The report flags something that is not a problem in your app.
+title: "False positive: <check id> "
+labels: ["false positive"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you. False positives are the reports that improve the checks most. Please leave out secrets, customer data and anything you would not post in public.
+  - type: input
+    id: check
+    attributes:
+      label: Check
+      description: The check id from the report, for example PW-001.
+      placeholder: PW-001
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      description: Shown in the report's footer, or `git rev-parse --short HEAD`.
+    validations:
+      required: true
+  - type: textarea
+    id: code
+    attributes:
+      label: The smallest code that triggers it
+      description: Trim it to the few lines the finding cites, with names changed if you like.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why it is safe
+      description: What closes the flaw that the check did not see, for example a check in a helper or a setting.
+    validations:
+      required: true
+  - type: dropdown
+    id: stack
+    attributes:
+      label: Framework
+      options:
+        - Next.js
+        - Express
+        - FastAPI
+        - Flask or Django
+        - Other
+    validations:
+      required: true

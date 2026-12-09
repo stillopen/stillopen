@@ -1,0 +1,29 @@
+{
+  "match": [
+    {
+      "event": "ci_job_started",
+      "head_repo_fork": true,
+      "job": "preview",
+      "time": "2026-12-02T10:00:00Z",
+      "trigger": "pull_request_target"
+    }
+  ],
+  "no_match": [
+    {
+      "event": "ci_job_started",
+      "head_repo_fork": true,
+      "job": "preview",
+      "time": "2026-12-02T10:01:00Z",
+      "trigger": "pull_request"
+    },
+    {
+      "event": "ci_job_started",
+      "head_repo_fork": false,
+      "job": "preview",
+      "time": "2026-12-02T10:02:00Z",
+      "trigger": "pull_request_target"
+    }
+  ],
+  "placeholders": {},
+  "source": "app"
+}

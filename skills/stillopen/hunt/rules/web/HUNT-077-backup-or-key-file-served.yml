@@ -1,0 +1,55 @@
+title: Backup, dump or credential file possibly served
+id: 2238681e-eb52-5e5e-90df-c4debef93e15
+status: experimental
+description: Detects a normal (200) answer to a request for a database dump, a backup archive (named like backup.zip or site-backup-2026-12-01.tar.gz), an editor or backup copy, or a credential or source-control file other than .env and .git (HUNT-013 covers those). Such files often hold a whole database or working keys. A site that answers every address with its home page (a single-page app's catch-all) answers these with 200 too, so requests to hosts in spa_catch_all_hosts are left out, and so are answers whose size (sc-bytes, access logs only) is in spa_index_bytes.
+references:
+    - https://attack.mitre.org/techniques/T1552/001/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.credential-access
+    - attack.t1552.001
+logsource:
+    category: webserver
+detection:
+    dotfiles:
+        cs-uri-stem|contains:
+            - /.svn/
+            - /.hg/
+            - /.bzr/
+            - /.ds_store
+            - /.aws/
+            - /.ssh/
+            - /.npmrc
+            - /.pypirc
+            - /.htpasswd
+            - /.docker/config.json
+            - /.kube/config
+            - /.netrc
+            - /.git-credentials
+            - /.vscode/sftp.json
+            - /id_rsa
+            - /id_ed25519
+    dumps:
+        cs-uri-stem|endswith:
+            - .sql
+            - .sql.gz
+            - .sql.zip
+            - .dump
+            - .bak
+            - .swp
+            - .sqlite
+            - .sqlite3
+    archive:
+        cs-uri-stem|re|i: '/(?:[a-z0-9]+[-_.])?(?:backups?|db|database|dump|www|wwwroot|public_html|htdocs|site|web|html)(?:[-_.]?[0-9][0-9._-]*)?\.(?:zip|tar|tar\.gz|tgz|7z|rar|gz)$'
+    served:
+        sc-status: 200
+    spa_host:
+        cs-host|expand: '%spa_catch_all_hosts%'
+    spa_size:
+        sc-bytes|expand: '%spa_index_bytes%'
+    condition: (dotfiles or dumps or archive) and served and not spa_host and not spa_size
+falsepositives:
+    - A catch-all host not yet in spa_catch_all_hosts, or a home page whose size changed since spa_index_bytes was set
+    - Backups published on purpose
+level: medium

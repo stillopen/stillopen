@@ -1,0 +1,30 @@
+title: Known attack tool in the user agent
+id: 3c221750-fd61-5574-a2e5-b71ffa177887
+status: experimental
+description: Detects requests whose user agent names a common scanning or attack tool.
+references:
+    - https://attack.mitre.org/techniques/T1595/
+author: stillopen
+date: 2026-12-04
+tags:
+    - attack.reconnaissance
+    - attack.t1595
+logsource:
+    category: webserver
+detection:
+    selection:
+        cs-user-agent|contains:
+            - sqlmap
+            - nuclei
+            - nikto
+            - ffuf
+            - gobuster
+            - dirbuster
+            - feroxbuster
+            - wpscan
+            - masscan
+            - zgrab
+    condition: selection
+falsepositives:
+    - Your own security testing
+level: low

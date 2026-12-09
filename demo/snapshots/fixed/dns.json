@@ -1,0 +1,230 @@
+{
+  "collected_at": "2026-12-04T00:00:00Z",
+  "items": {
+    "answers": [
+      {
+        "answer": [
+          {
+            "data": "v=spf1 include:_spf.mailer.example -all",
+            "name": "acme-insights.example",
+            "type": "TXT"
+          }
+        ],
+        "name": "acme-insights.example",
+        "status": 0,
+        "type": "TXT"
+      },
+      {
+        "answer": [
+          {
+            "data": "v=DMARC1; p=reject; rua=mailto:dmarc@acme-insights.example",
+            "name": "_dmarc.acme-insights.example",
+            "type": "TXT"
+          }
+        ],
+        "name": "_dmarc.acme-insights.example",
+        "status": 0,
+        "type": "TXT"
+      },
+      {
+        "answer": [
+          {
+            "data": "v=spf1 ip4:198.51.100.0/24 -all",
+            "name": "_spf.mailer.example",
+            "type": "TXT"
+          }
+        ],
+        "name": "_spf.mailer.example",
+        "status": 0,
+        "type": "TXT"
+      },
+      {
+        "answer": [],
+        "name": "acme-insights.example",
+        "status": 0,
+        "type": "CNAME"
+      },
+      {
+        "answer": [
+          {
+            "data": "203.0.113.10",
+            "name": "acme-insights.example",
+            "type": "A"
+          }
+        ],
+        "name": "acme-insights.example",
+        "status": 0,
+        "type": "A"
+      },
+      {
+        "answer": [],
+        "name": "app.acme-insights.example",
+        "status": 0,
+        "type": "CNAME"
+      },
+      {
+        "answer": [
+          {
+            "data": "203.0.113.10",
+            "name": "app.acme-insights.example",
+            "type": "A"
+          }
+        ],
+        "name": "app.acme-insights.example",
+        "status": 0,
+        "type": "A"
+      },
+      {
+        "answer": [
+          {
+            "data": "cname.vercel-dns.com",
+            "name": "preview.acme-insights.example",
+            "type": "CNAME"
+          }
+        ],
+        "name": "preview.acme-insights.example",
+        "status": 0,
+        "type": "CNAME"
+      },
+      {
+        "answer": [
+          {
+            "data": "cname.vercel-dns.com",
+            "name": "preview.acme-insights.example",
+            "type": "CNAME"
+          },
+          {
+            "data": "192.0.2.20",
+            "name": "cname.vercel-dns.com",
+            "type": "A"
+          }
+        ],
+        "name": "preview.acme-insights.example",
+        "status": 0,
+        "type": "A"
+      },
+      {
+        "answer": [
+          {
+            "data": "acme-insights-status.azurewebsites.net",
+            "name": "status.acme-insights.example",
+            "type": "CNAME"
+          }
+        ],
+        "name": "status.acme-insights.example",
+        "status": 0,
+        "type": "CNAME"
+      },
+      {
+        "answer": [
+          {
+            "data": "acme-insights-status.azurewebsites.net",
+            "name": "status.acme-insights.example",
+            "type": "CNAME"
+          },
+          {
+            "data": "198.51.100.30",
+            "name": "acme-insights-status.azurewebsites.net",
+            "type": "A"
+          }
+        ],
+        "name": "status.acme-insights.example",
+        "status": 0,
+        "type": "A"
+      },
+      {
+        "answer": [
+          {
+            "data": "app.acme-insights.example",
+            "name": "www.acme-insights.example",
+            "type": "CNAME"
+          }
+        ],
+        "name": "www.acme-insights.example",
+        "status": 0,
+        "type": "CNAME"
+      },
+      {
+        "answer": [
+          {
+            "data": "app.acme-insights.example",
+            "name": "www.acme-insights.example",
+            "type": "CNAME"
+          },
+          {
+            "data": "203.0.113.10",
+            "name": "app.acme-insights.example",
+            "type": "A"
+          }
+        ],
+        "name": "www.acme-insights.example",
+        "status": 0,
+        "type": "A"
+      },
+      {
+        "answer": [
+          {
+            "data": "0 issue \"letsencrypt.org\"",
+            "name": "acme-insights.example",
+            "type": "CAA"
+          },
+          {
+            "data": "0 iodef \"mailto:security@acme-insights.example\"",
+            "name": "acme-insights.example",
+            "type": "CAA"
+          }
+        ],
+        "name": "acme-insights.example",
+        "status": 0,
+        "type": "CAA"
+      },
+      {
+        "answer": [],
+        "name": "app.acme-insights.example",
+        "status": 0,
+        "type": "CAA"
+      },
+      {
+        "answer": [
+          {
+            "data": "cname.vercel-dns.com",
+            "name": "preview.acme-insights.example",
+            "type": "CNAME"
+          }
+        ],
+        "name": "preview.acme-insights.example",
+        "status": 0,
+        "type": "CAA"
+      },
+      {
+        "answer": [
+          {
+            "data": "acme-insights-status.azurewebsites.net",
+            "name": "status.acme-insights.example",
+            "type": "CNAME"
+          }
+        ],
+        "name": "status.acme-insights.example",
+        "status": 0,
+        "type": "CAA"
+      },
+      {
+        "answer": [
+          {
+            "data": "app.acme-insights.example",
+            "name": "www.acme-insights.example",
+            "type": "CNAME"
+          }
+        ],
+        "name": "www.acme-insights.example",
+        "status": 0,
+        "type": "CAA"
+      }
+    ]
+  },
+  "operations": [
+    "DNS answers, recorded for the demo"
+  ],
+  "provider": "dns",
+  "source": "fixture"
+}

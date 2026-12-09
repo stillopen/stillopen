@@ -1,0 +1,23 @@
+title: Recovery codes deleted
+id: cc04130d-dd0f-5639-b167-d3cfafdf4efa
+status: experimental
+description: Detects an account's two-step recovery codes deleted (recovery_codes_deleted), from Supabase's auth audit log. Without them the owner cannot get back in after losing their second factor, which suits someone who took the account over.
+references:
+    - https://supabase.com/docs/guides/auth/audit-logs
+    - https://supabase.com/docs/guides/auth/auth-mfa
+    - https://attack.mitre.org/techniques/T1531/
+author: stillopen
+date: 2026-12-07
+tags:
+    - attack.impact
+    - attack.t1531
+logsource:
+    product: supabase
+    service: auth_audit
+detection:
+    selection:
+        action: recovery_codes_deleted
+    condition: selection
+falsepositives:
+    - A user replacing their codes with a new set
+level: medium

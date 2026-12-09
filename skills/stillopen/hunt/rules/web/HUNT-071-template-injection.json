@@ -1,0 +1,30 @@
+{
+  "plain": {
+    "headline": "Someone tested whether your pages run code they send",
+    "meaning": "Requests carried template code such as {{7*7}}. If a page shows 49 back, it runs what visitors type, which can lead to a full takeover of the server.",
+    "next": "Open the pages those requests reached and check whether the answer contains 49 where the probe was. If it does, stop passing visitor input into templates."
+  },
+  "tests": {
+    "source": "webserver",
+    "placeholders": {},
+    "match": [
+      "203.0.113.50 - - [05/Dec/2026:10:00:00 +0000] \"GET /greet?name=%7B%7B7*7%7D%7D HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)\"",
+      "203.0.113.50 - - [05/Dec/2026:10:00:05 +0000] \"GET /render?tpl=%3C%25%3D%207*7%20%25%3E HTTP/1.1\" 500 512 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)\"",
+      "203.0.113.50 - - [05/Dec/2026:10:00:10 +0000] \"GET /search?q={{constructor.constructor('return 7*7')()}} HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)\"",
+      "203.0.113.50 - - [05/Dec/2026:10:00:15 +0000] \"GET /greet?name=%7B%7B8*8%7D%7D HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)\"",
+      "203.0.113.50 - - [05/Dec/2026:10:00:20 +0000] \"GET /greet?name=%7B%7B%207*7%20%7D%7D HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)\"",
+      "203.0.113.50 - - [05/Dec/2026:10:00:25 +0000] \"GET /greet?name=%257B%257B7*7%257D%257D HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)\"",
+      "203.0.113.50 - - [05/Dec/2026:11:50:00 +0000] \"GET /greet?name=%7B%7Bconfig%2Eitems%28%29%7D%7D HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0\"",
+      "203.0.113.50 - - [05/Dec/2026:11:51:00 +0000] \"GET /greet?name=%257B%257Bconfig%252Eitems%2528%2529%257D%257D HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0\"",
+      "203.0.113.50 - - [05/Dec/2026:11:52:00 +0000] \"GET /greet?name=%c1%bb%c1%bbconfig%c0%aeitems%c0%a8%c0%a9%c1%bd%c1%bd HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0\""
+    ],
+    "no_match": [
+      "203.0.113.50 - - [05/Dec/2026:10:00:00 +0000] \"GET /missing?name=%7B%7B7*7%7D%7D HTTP/1.1\" 404 512 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)\"",
+      "198.51.100.7 - - [05/Dec/2026:10:00:05 +0000] \"GET /search?q=7*7 HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)\"",
+      "198.51.100.7 - - [05/Dec/2026:10:00:10 +0000] \"GET /docs/templates?q=%7B%7Bname%7D%7D HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)\"",
+      "192.0.2.30 - - [05/Dec/2026:10:00:15 +0000] \"GET /%7B%7BselfLink%7D%7D HTTP/1.1\" 200 512 \"-\" \"Googlebot/2.1\"",
+      "192.0.2.30 - - [05/Dec/2026:10:00:20 +0000] \"GET /assets/%7B%7Bconfig.cdnUrl%7D%7D/logo.png HTTP/1.1\" 200 512 \"-\" \"Googlebot/2.1\"",
+      "203.0.113.50 - - [05/Dec/2026:11:53:00 +0000] \"GET /greet?name=Ann HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0\""
+    ]
+  }
+}

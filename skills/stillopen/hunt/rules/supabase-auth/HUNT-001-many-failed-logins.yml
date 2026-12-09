@@ -1,0 +1,42 @@
+title: Many failed logins from one address
+id: 9d5f9c58-c97e-531f-b63c-13b5d99c8caa
+name: stillopen_many_failed_logins
+status: experimental
+description: Detects 20 or more refused password logins from one address within 10 minutes, the shape of credential stuffing or password guessing.
+references:
+    - https://attack.mitre.org/techniques/T1110/
+author: stillopen
+date: 2026-12-04
+tags:
+    - attack.credential-access
+    - attack.t1110
+correlation:
+    type: event_count
+    rules:
+        - stillopen_failed_password_login
+    group-by:
+        - client_ip
+    timespan: 10m
+    condition:
+        gte: 20
+falsepositives:
+    - Several people behind one office or mobile network address getting their passwords wrong
+level: medium
+---
+title: Refused password login
+id: a2fbc8b1-d172-51e7-bfa8-fff9840ee302
+name: stillopen_failed_password_login
+status: experimental
+description: A password login to Supabase Auth that was refused.
+author: stillopen
+date: 2026-12-04
+logsource:
+    product: supabase
+    service: auth
+detection:
+    selection:
+        path: /token
+        grant_type: password
+        status|gte: 400
+    condition: selection
+level: low

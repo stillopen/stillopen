@@ -1,0 +1,44 @@
+{
+  "match": [
+    {
+      "event": "event_processed",
+      "event_id": "evt_1001",
+      "timestamp": "2026-12-02T12:00:00Z",
+      "worker_pid": 101
+    },
+    {
+      "event": "event_processed",
+      "event_id": "evt_1001",
+      "timestamp": "2026-12-02T12:00:40Z",
+      "worker_pid": 102
+    }
+  ],
+  "no_match": [
+    {
+      "event": "event_processed",
+      "event_id": "evt_1002",
+      "timestamp": "2026-12-02T12:00:00Z",
+      "worker_pid": 101
+    },
+    {
+      "event": "event_processed",
+      "event_id": "evt_1002",
+      "timestamp": "2026-12-02T12:00:30Z",
+      "worker_pid": 101
+    },
+    {
+      "event": "event_processed",
+      "event_id": "evt_1003",
+      "timestamp": "2026-12-02T12:01:00Z",
+      "worker_pid": 103
+    },
+    {
+      "event": "event_received",
+      "event_id": "evt_1003",
+      "timestamp": "2026-12-02T12:01:30Z",
+      "worker_pid": 104
+    }
+  ],
+  "placeholders": {},
+  "source": "app"
+}
