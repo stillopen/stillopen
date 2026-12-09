@@ -228,6 +228,14 @@ python3 -m unittest discover -s tests
 
 The suite needs only Python. The Sigma rule validation also needs `pysigma` (`pip install pysigma==2.3.0`); without it, that test is skipped. CI runs on Ubuntu and Windows with the lowest and newest supported Python. See [CONTRIBUTING.md](CONTRIBUTING.md) to add a check, and [CHANGELOG.md](CHANGELOG.md) for what changed. The images on this page are rendered from the demo by `tools/readme_assets.py`.
 
+## Who made this
+
+stillopen is a solo side project. I work in cyber security, and I wanted one tool that plays both sides of a SaaS audit: the attacker who finds the hole and the defender who catches anyone using it.
+
+Claude wrote it. I steered: what to build, what each check should catch and what to cut. Claude, through Claude Code, wrote the code, the tests and these docs, and separate Claude sessions reviewed each stage before it landed.
+
+It is pre-release and a side project, so replies may be slow. The most useful thing you can send is a false positive or a flaw it missed: there is an issue form for each.
+
 ## Licence
 
 MIT. The report embeds Geist and Geist Mono, licensed under the SIL Open Font License 1.1
