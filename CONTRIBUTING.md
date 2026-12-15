@@ -83,6 +83,25 @@ Then refresh the generated check list with `python3 tools/checks_table.py`, and 
 - **Demo and test data.** Use `.example` hosts and documentation addresses (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24) only. Assemble secret-shaped values at run time, so the repository never holds one.
 - **Runtime.** The standard library only. Checks never use the network.
 
+## Measuring the checks on real repositories
+
+`tools/bench_checks.py` runs the deterministic checks over real repositories, each pinned to a commit, and compares
+what they find with labels: a verdict of true or false positive on each finding. It needs no tokens and, once the
+repositories are cloned, no network.
+
+```
+python3 tools/bench_checks.py --bench ../stillopen-bench add https://github.com/acme/shop --set held-out
+python3 tools/bench_checks.py --bench ../stillopen-bench fetch
+python3 tools/bench_checks.py --bench ../stillopen-bench run
+python3 tools/bench_checks.py --bench ../stillopen-bench score --todo ../stillopen-bench/todo.json
+```
+
+- **Keep the folder outside this repository.** The labels describe flaws in other people's code that may not be fixed yet; the tool refuses a folder inside it.
+- **Nothing in a clone runs.** Repositories are fetched over HTTPS at their commit with hooks, submodules, LFS downloads and symbolic links off, and only read.
+- **Sets.** Fix false positives against the `tuning` set. Label `held-out` repositories before changing any check and never tune against them, so their precision stays an honest estimate.
+- **Labels.** `score --todo` writes the unlabelled findings ready to label. A label drafted by Claude stays a draft until a person checks it and sets `"confirmed": true`; `score` says how many are.
+- **Regressions.** `score` exits 1 when a labelled true positive is no longer reported. A change to a check should keep every one, and say which false positives it removes.
+
 ## Releasing
 
 The version lives in four places: `skills/stillopen/scripts/lib/version.py`, the plugin's `plugin.json`, `SKILL.md`'s metadata and the changelog. A test keeps them equal.
