@@ -3,7 +3,9 @@
 Each shape counts only where it decides access: inside a function whose name says it does
 (an is, has, can or check verb with a paid word such as pro, premium, plan or access, or
 anything about entitlement), or assigned to a name like that. A paid default read from
-the request (a pricing page's selected plan) is not an entitlement.
+the request (a pricing page's selected plan) is not an entitlement. A catch that returns
+true in a function whose true answer denies access (hasReachedPlanLimit, isFeatureLocked,
+is_over_plan_quota, isNotPro: denies) fails closed and is not reported.
 """
 import ast
 import re
@@ -19,6 +21,13 @@ _PAID_WORDS = frozenset(("pro", "premium", "paid", "plus", "plan", "tier", "subs
                          "unlocked", "vip", "upgraded", "business", "enterprise"))
 _ACCESS_WORDS = frozenset(("pro", "premium", "paid", "unlocked", "access", "vip", "subscribed", "member", "licensed",
                            "allowed"))
+# Words that make a true answer a denial (hasReachedPlanLimit, isFeatureLocked, is_over_plan_quota), and those that
+# turn the answer round (isNotPro, hasNoAccess): a catch that returns true there fails closed.
+_DENY_WORDS = frozenset(("locked", "reached", "exceeded", "exceeds", "exceed", "over", "hit", "exhausted", "beyond",
+                         "blocked", "denied", "restricted", "limited", "expired", "lapsed", "canceled", "cancelled",
+                         "suspended", "inactive", "unpaid", "overdue", "downgraded", "paywall", "paywalled", "gated",
+                         "lacks", "lacking", "missing", "needs", "need"))
+_NEGATIONS = frozenset(("not", "no", "non", "without"))
 _REQUEST_WORDS = frozenset(("search", "params", "query", "args", "form", "body", "request", "req", "props", "input",
                             "url", "location", "router", "cookies"))
 _STOP_WORDS = frozenset(("return", "await", "typeof", "void", "new", "case", "in", "of", "yield", "throw", "else"))
@@ -46,6 +55,14 @@ def decides_access(name, strict=True):
     if strict:
         return bool(_VERBS & found) and bool(_PAID_WORDS & found)
     return bool((_VERBS | _ACCESS_WORDS) & found)
+
+
+def denies(name):
+    """True when a true answer from a function so named denies paid access: it says the limit is reached, the
+    feature locked or the plan expired (hasReachedPlanLimit, isFeatureLocked, is_over_plan_quota), or it asks the
+    question the other way round (isNotPro, hasNoAccess). Two such words cancel out (isNotLocked)."""
+    found = events.words(name)
+    return sum(word in _DENY_WORDS or word in _NEGATIONS for word in found) % 2 == 1
 
 
 def run(ctx, spec):
@@ -116,9 +133,10 @@ def _assigned_to_access(tokens, i):
     return False
 
 
-def _access_ranges(tokens, strict):
+def _access_ranges(tokens, strict, closed=False):
+    """Bodies of the functions whose name decides access; with closed, not those where true denies (denies)."""
     return [body for name, bodies in events.js_functions(tokens).items() if decides_access(name, strict)
-            for body in bodies]
+            and not (closed and denies(name)) for body in bodies]
 
 
 def _js_shapes(tokens):
@@ -141,7 +159,7 @@ def _js_shapes(tokens):
             if right.kind == "str" and right.value.lower() in _PAID and _plan_like(left) \
                     and (deciding(i) or not _from_request(left)):
                 found.append((token.line, "paid_default"))
-    for start, end in _access_ranges(tokens, strict=True):
+    for start, end in _access_ranges(tokens, strict=True, closed=True):
         found += [(line, "catch_true") for line in _js_catch_true(tokens, match, start, end)]
     return sorted(set(found))
 
@@ -239,7 +257,8 @@ def _py_shapes(tree):
                 from_request = source is not None and _REQUEST_WORDS & set(events.words(_py_text(source)))
                 if _py_deciding(parents, node) or not from_request:
                     found.append((node.lineno, "paid_default"))
-        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and decides_access(node.name):
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and decides_access(node.name) \
+                and not denies(node.name):
             for handler in ast.walk(node):
                 if isinstance(handler, ast.ExceptHandler) and any(
                         isinstance(stmt, ast.Return) and isinstance(stmt.value, ast.Constant) and stmt.value.value is True

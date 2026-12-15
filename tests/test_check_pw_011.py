@@ -167,5 +167,77 @@ class ReviewTest(unittest.TestCase):
         self.assertEqual(self.check(project(source, cron))["outcome"], "passed")
 
 
+class PrismaRelationTest(unittest.TestCase):
+    """The review of Prisma's where clause: relation filters, AND and OR, read as Prisma reads them."""
+
+    SCHEMA = ("model Project {\n  id        String   @id\n  name      String\n  published Boolean\n"
+              "  ownerId   String\n  teamId    String\n"
+              "  owner     User     @relation(fields: [ownerId], references: [id])\n"
+              "  team      Team     @relation(fields: [teamId], references: [id])\n  members   Member[]\n}\n"
+              "model Member {\n  id        String  @id\n  userId    String\n  projectId String\n"
+              "  user      User    @relation(fields: [userId], references: [id])\n}\n"
+              "model Team {\n  id      String       @id\n  members TeamMember[]\n}\n"
+              "model TeamMember {\n  id     String @id\n  userId String\n  teamId String\n}\n"
+              "model User {\n  id       String    @id\n  email    String\n  projects Project[]\n}\n")
+    ROUTE = ('import { prisma } from "@/lib/prisma";\nimport { auth } from "@/auth";\n'
+             "export async function GET(req: Request, { params }: { params: { id: string } }) {\n"
+             "  const session = await auth();\n  const id = params.id;\n"
+             "  const project = await prisma.project.findFirst({ where: %s });\n"
+             "  return Response.json(project);\n}\n")
+    ME = "session.user.id"
+
+    def check(self, where_clause):
+        files = {"prisma/schema.prisma": self.SCHEMA, "app/api/projects/[id]/route.ts": self.ROUTE % where_clause}
+        with TempProject(files) as root:
+            return run_check(pw_011, root)
+
+    def test_the_reported_filters_pass(self):
+        for clause in ("{ id, members: { some: { userId: %s } } }" % self.ME,
+                       "{ id, owner: { id: %s } }" % self.ME,
+                       "{ AND: [{ id }, { ownerId: %s }] }" % self.ME):
+            with self.subTest(clause):
+                self.assertEqual(self.check(clause)["outcome"], "passed")
+        found = self.check("{ AND: [{ id }, { name: 'x' }] }")["findings"][0]
+        self.assertIn("reads a row of project by id through Prisma", found["actually"], "not by AND")
+
+    def test_relations_that_tie_the_row_to_the_user(self):
+        for clause in ("{ id, owner: { is: { email: session.user.email } } }",
+                       "{ id, members: { some: { user: { id: %s } } } }" % self.ME,
+                       "{ id, team: { members: { some: { userId: %s } } } }" % self.ME,
+                       "{ id, team: { id: session.user.teamId } }",
+                       "{ AND: [{ id }, { members: { some: { userId: %s } } }] }" % self.ME,
+                       "{ id, OR: [{ ownerId: %s }, { published: true }] }" % self.ME,
+                       "{ id, OR: [{ ownerId: %s }, { members: { some: { userId: %s } } }] }" % (self.ME, self.ME),
+                       "{ id, ownerId: { equals: %s } }" % self.ME,
+                       "{ id_ownerId: { id: params.id, ownerId: %s } }" % self.ME):
+            with self.subTest(clause):
+                self.assertEqual(self.check(clause)["outcome"], "passed")
+
+    def test_filters_that_tie_nothing(self):
+        for clause in ("{ id, members: { every: { userId: %s } } }" % self.ME,     # an empty relation meets it
+                       "{ id, members: { none: { userId: %s } } }" % self.ME,
+                       "{ id, owner: { isNot: { id: %s } } }" % self.ME,
+                       "{ id, NOT: { ownerId: %s } }" % self.ME,
+                       "{ OR: [{ id }, { ownerId: %s }] }" % self.ME,
+                       "{ id, OR: [{ ownerId: %s }, { name: 'x' }] }" % self.ME,
+                       "{ id, ownerId: { not: %s } }" % self.ME,
+                       "{ id, ownerId: undefined }",
+                       "{ id_ownerId: { id: params.id, ownerId: params.owner } }",
+                       "{ id, members: { some: { userId: params.userId } } }",
+                       "{ id, members: { some: {} } }",
+                       "{ id, owner: { id: params.ownerId } }"):
+            with self.subTest(clause):
+                self.assertEqual(self.check(clause)["outcome"], "failed")
+
+    def test_owner_evidence_names_the_relation(self):
+        files = {"prisma/schema.prisma": self.SCHEMA,
+                 "app/api/projects/[id]/route.ts": self.ROUTE % ("{ id, members: { some: { userId: %s } } }" % self.ME)}
+        with TempProject(files) as root:
+            from lib import context
+            ctx = context.Context(root)
+            self.assertEqual(pw_011.owner_evidence(ctx, "app/api/projects/[id]/route.ts", 3, filters_only=True),
+                             "filters prisma:project through members by a value the server holds")
+
+
 if __name__ == "__main__":
     unittest.main()

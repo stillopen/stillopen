@@ -76,5 +76,45 @@ class RuleTest(unittest.TestCase):
         self.assertEqual(where(self.check({"route.ts": source})), [("route.ts", 1)])
 
 
+class PlainWordsTest(unittest.TestCase):
+    """The review of PAY-004: SUBSCRIBED, RENEWAL and PRODUCT_CHANGE are plain statuses outside the stores."""
+
+    def check(self, files):
+        with TempProject(files) as root:
+            return run_check(pay_004, root)
+
+    def test_a_newsletter_is_no_purchase_handler(self):
+        news = ("export async function POST(req: Request) {\n  const { email } = await req.json();\n"
+                "  const subscriber = await prisma.subscriber.findUnique({ where: { email } });\n"
+                '  if (subscriber?.status === "SUBSCRIBED") return Response.json({ already: true });\n}\n')
+        self.assertEqual(self.check({"app/api/newsletter/route.ts": news})["outcome"], "passed")
+        python = ("@app.post('/newsletter')\nasync def subscribe(request: Request):\n    body = await request.json()\n"
+                  "    if get_subscriber(body['email']).status == 'SUBSCRIBED':\n        return {'already': True}\n")
+        self.assertEqual(self.check({"news.py": python})["outcome"], "passed")
+        domains = ("export async function POST(req) {\n  const body = await req.json();\n"
+                   '  if (body.type === "RENEWAL") await renewDomain(body.product_id);\n}\n')
+        self.assertEqual(self.check({"domains.ts": domains})["outcome"], "passed")
+
+    def test_store_handlers_with_those_words_still_fail(self):
+        apple = ("def handle(payload):\n    kind = payload['notificationType']\n"
+                 "    if kind == 'SUBSCRIBED':\n        grant(payload['data']['appAccountToken'])\n")
+        self.assertEqual(where(self.check({"apple.py": apple})), [("apple.py", 3)])
+        revenuecat = HANDLER.replace("INITIAL_PURCHASE", "RENEWAL")
+        self.assertEqual(where(self.check({"route.ts": revenuecat})), [("route.ts", 3)])
+        library = ('import { SignedDataVerifier } from "@apple/app-store-server-library";\n'
+                   "export async function POST(req) {\n  const n = await decode(await req.json());\n"
+                   '  if (n.type === "SUBSCRIBED") await grant(n.user);\n}\n')
+        self.assertEqual(where(self.check({"apple.ts": library})), [("apple.ts", 4)])
+        mixed = ("export async function POST(req) {\n  const body = await req.json();\n"
+                 '  if (body.type === "RENEWAL" || body.type === "DID_RENEW") await grant(body.user);\n}\n')
+        self.assertEqual(where(self.check({"mixed.ts": mixed})), [("mixed.ts", 3)], "a store-only type with them")
+
+    def test_a_store_field_in_a_comment_does_not_count(self):
+        news = ("export async function POST(req: Request) {\n  // like RevenueCat's app_user_id\n"
+                "  const { email } = await req.json();\n"
+                '  if ((await find(email))?.status === "SUBSCRIBED") return Response.json({ already: true });\n}\n')
+        self.assertEqual(self.check({"app/api/newsletter/route.ts": news})["outcome"], "passed")
+
+
 if __name__ == "__main__":
     unittest.main()
