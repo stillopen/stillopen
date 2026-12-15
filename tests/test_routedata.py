@@ -83,6 +83,16 @@ class RequestReadsTest(unittest.TestCase):
         self.assertEqual(found, {"/api/w": [(["raw"], False), (["data"], True)],
                                  "/w": [(["raw"], False), (["data"], True)]})
 
+    def test_the_rest_of_a_body_without_its_siblings(self):
+        source = ("export async function PATCH(req: Request) {\n  const { id, plan: p, ...changes } = await req.json();\n"
+                  "  const body = await req.json();\n  const { role, ...rest } = body;\n  return Response.json({});\n}\n")
+        with TempProject({"app/api/w/route.ts": source}) as root:
+            ctx = context.Context(root)
+            reads = routedata.request_reads(ctx, handlers.handlers(ctx)[0])
+        self.assertEqual([(r.key, r.names, sorted(r.without)) for r in reads],
+                         [("id", ["id"], []), ("plan", ["p"], []), ("*", ["changes"], ["id", "plan"]),
+                          ("*", ["body"], []), ("role", ["role"], []), ("*", ["rest"], ["role"])])
+
     def test_api_key_checks_are_not_a_signed_in_user(self):
         source = NEXT.replace("getUser", "verifyApiKey")
         self.assertFalse(by_route({"app/api/a/route.ts": source})["/api/a"][0])
@@ -2002,6 +2012,141 @@ class EitherSideTest(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(all_states(files).get(key), routedata.READS, name)
 
+
+# Calls whose shape stands for a write (a Knex builder's update, a record's save, a model's create) on what a library
+# that only computes in memory gives, or into a buffer in memory: not writes, so not reported as changes on a GET.
+def writes_of(files):
+    """{"METHOD path": [what]} of writes() for every handler."""
+    with TempProject(files) as root:
+        ctx = context.Context(root)
+        return {"%s %s" % (h.method, h.path): [w.what for w in routedata.writes(ctx, h)]
+                for h in handlers.handlers(ctx)}
+
+
+R6_PY_HEAD = "import io\nfrom io import BytesIO\n"
+R6_MODEL_JS = {"models/user.ts": 'import mongoose from "mongoose";\n'
+                                 'export const User = mongoose.model("User", new mongoose.Schema({}));\n'}
+R6_IN_MEMORY = {
+    "js: createHmac(...).update(...)": (ts_route(
+        '  const sig = createHmac("sha256", process.env.SECRET!).update(req.url).digest("hex");',
+        'import { createHmac } from "crypto";\n'), "GET /api/x", routedata.READS),
+    "js: createHash(...).update(...) of node:crypto": (ts_route(
+        '  const h = createHash("md5").update("a@b.example").digest("hex");',
+        'import { createHash } from "node:crypto";\n'), "GET /api/x", routedata.READS),
+    "js: a required crypto's createHash(...).update(...)": (ts_route(
+        '  const h = crypto.createHash("md5").update("x").digest("hex");', 'const crypto = require("crypto");\n'),
+        "GET /api/x", routedata.READS),
+    "js: Next 14's cookies().delete(...)": (ts_route(
+        '  cookies().delete("oauth_state");', 'import { cookies } from "next/headers";\n'), "GET /api/x",
+        routedata.READS),
+    "js: pdf-lib's PDFDocument.create() and save()": (ts_route(
+        "  const pdfDoc = await PDFDocument.create();\n  const bytes = await pdfDoc.save();",
+        'import { PDFDocument } from "pdf-lib";\n'), "GET /api/x", routedata.READS),
+    "js: express's Router().delete(path, fn)": (ts_route(
+        '  Router().delete("/x", () => {});', 'import { Router } from "express";\n'), "GET /api/x", routedata.READS),
+    "js: new URL(...).searchParams.delete(...)": (ts_route(
+        '  const u = new URL(req.url).searchParams.delete("token");'), "GET /api/x", routedata.READS),
+    "js: new Headers(...).delete(...) and new Map(...).delete(...)": (ts_route(
+        '  new Headers(req.headers).delete("cookie");\n  new Map(Object.entries({})).delete("k");'), "GET /api/x",
+        routedata.READS),
+    "py: a set named for sessions, added to": (r5_py("    active_sessions.add('s')", "active_sessions = set()\n"),
+                                                "GET /y", routedata.READS),
+    "py: qrcode.make(data).save(buf)": (r5_py(
+        "    buf = io.BytesIO()\n    qrcode.make('x').save(buf, format='PNG')", R6_PY_HEAD + "import qrcode\n"),
+        "GET /y", routedata.UNRESOLVED),
+    "py: an openpyxl workbook saved into a stream": (r5_py(
+        "    wb = Workbook()\n    stream = io.BytesIO()\n    wb.save(stream)",
+        R6_PY_HEAD + "from openpyxl import Workbook\n"), "GET /y", routedata.UNRESOLVED),
+    "py: an image saved into BytesIO()": (r5_py("    img.save(BytesIO(), format='PNG')", R6_PY_HEAD), "GET /y",
+                                          routedata.UNRESOLVED),
+    "py: an image saved into a with's buffer": (r5_py(
+        "    with io.BytesIO() as buf:\n        img.save(buf)", R6_PY_HEAD), "GET /y", routedata.UNRESOLVED),
+    "py: a reportlab canvas made with a buffer, saved": (r5_py(
+        "    buffer = io.BytesIO()\n    p = canvas.Canvas(buffer)\n    p.save()",
+        R6_PY_HEAD + "from reportlab.pdfgen import canvas\n"), "GET /y", routedata.UNRESOLVED),
+}
+R6_STILL_WRITES = {
+    "js: Knex's db(t).update(...)": ts_route(
+        '  await db("users").where({ id: 1 }).update({ a: 1 });',
+        'import knex from "knex";\nconst db = knex({ client: "pg" });\n'),
+    "js: knex.from(t).delete()": ts_route(
+        '  await k.from("users").where({ id: 1 }).delete();', 'import knex from "knex";\nconst k = knex({});\n'),
+    "js: Knex kept on the global object": ts_route('  await globalThis.knex("users").update({ a: 1 });'),
+    "js: a project function's Knex builder, updated": dict({
+        "lib/db.ts": 'import knex from "knex";\nexport function getDb() { return knex({ client: "pg" }); }\n'},
+        **ts_route('  await getDb()("users").update({ a: 1 });', 'import { getDb } from "@/lib/db";\n')),
+    "js: a Mongoose document's save": dict(R6_MODEL_JS, **ts_route(
+        '  const u = await User.findById("1");\n  await u.save();', 'import { User } from "@/models/user";\n')),
+    "js: a Mongoose model's create": dict(R6_MODEL_JS, **ts_route(
+        "  await User.create({});", 'import { User } from "@/models/user";\n')),
+    "js: a model from a package of the workspace, created": ts_route(
+        "  await User.create({});", 'import { User } from "@acme/db";\n'),
+    "js: a Sequelize model's create": ts_route(
+        "  await User.create({});", 'import { Model } from "sequelize";\nclass User extends Model {}\n'),
+    "js: a Prisma create": ts_route("  await prisma.user.create({ data: {} });",
+                                    'import { PrismaClient } from "@prisma/client";\nconst prisma = new PrismaClient();\n'),
+    "py: a Django model's save": r5_py("    u = User(name='a')\n    u.save()", "from .models import User\n"),
+    "py: a SQLAlchemy session's add": r5_py("    session.add(Visit())\n    session.commit()"),
+    "py: a file field saved from a buffer": r5_py(
+        "    buf = io.BytesIO()\n    u = User.objects.get(id=1)\n    u.avatar.save('a.png', buf)",
+        R6_PY_HEAD + "from .models import User\n"),
+    "py: an image saved to a path": r5_py("    img.save('/srv/out.png')", R6_PY_HEAD),
+    "py: a save into a name also given a file": r5_py(
+        "    buf = io.BytesIO()\n    buf = open('x', 'wb')\n    img.save(buf)", R6_PY_HEAD),
+    "py: a save into a parameter": r5_py("    img.save(request)", R6_PY_HEAD),
+    "py: a session made by a factory, added to": r5_py("    session.add(Visit())",
+                                                       "from db import SessionLocal\nsession = SessionLocal()\n"),
+    "py: a set given a session later": r5_py("    sessions.add(Visit())", "sessions = set()\nsessions = Session()\n"),
+    "py: a save into a buffer class of the project": r5_py(
+        "    buf = BytesIO2()\n    img.save(buf)", R6_PY_HEAD + "from .buffers import BytesIO2\n"),
+    "py: a project model made with a buffer, saved": r5_py(
+        "    buffer = io.BytesIO()\n    p = Upload(buffer)\n    p.save()", R6_PY_HEAD + "from .models import Upload\n"),
+}
+
+
+class InMemoryCallsTest(unittest.TestCase):
+    """A Knex builder's update, a record's save and a model's create are told by their shape; on what a library that
+    only computes in memory gives (crypto's hashes, next/headers' cookies, pdf-lib) or into a buffer in memory they
+    are not writes, and the routes are scanned as the library table says. Real writes of the same shapes stay."""
+
+    def test_not_writes(self):
+        for name, (files, key, state) in R6_IN_MEMORY.items():
+            with self.subTest(name):
+                self.assertEqual(writes_of(files).get(key), [], name)
+                self.assertEqual(all_states(files).get(key), state, name)
+
+    def test_real_writes_of_the_same_shapes(self):
+        for name, files in R6_STILL_WRITES.items():
+            with self.subTest(name):
+                found = writes_of(files)
+                self.assertEqual(len(found), 1, name)
+                self.assertTrue(list(found.values())[0], name)
+                self.assertEqual(set(all_states(files).values()), {routedata.WRITES}, name)
+
+
+class ImplicitMethodTest(unittest.TestCase):
+    """The safety review: a project class made in a route runs code no call names (with, a property, iteration,
+    an index), so those methods are followed with __init__."""
+
+    CLASS = "import sqlite3\nDB = sqlite3.connect('app.db')\n\n\nclass C:\n%s\n"
+
+    def state(self, body, use):
+        return list(safety(py_route(use, extra=self.CLASS % body)).values())[0][0]
+
+    def test_methods_python_runs_on_its_own(self):
+        delete = "        DB.execute('DELETE FROM t')\n"
+        cases = {
+            "with": ("    def __enter__(self):\n%s        return self\n\n    def __exit__(self, *a):\n"
+                     "        return False" % delete, "    with C():\n        pass"),
+            "property": ("    @property\n    def v(self):\n%s        return 1" % delete, "    x = C().v"),
+            "iteration": ("    def __iter__(self):\n%s        return iter([])" % delete, "    x = list(C())"),
+            "index": ("    def __getitem__(self, k):\n%s        return 1" % delete, "    x = C()['a']"),
+        }
+        for name, (body, use) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.state(body, use), routedata.WRITES)
+        self.assertEqual(self.state("    def __repr__(self):\n        return 'C'\n\n    @property\n"
+                                    "    def v(self):\n        return 1", "    x = C().v"), routedata.READS)
 
 if __name__ == "__main__":
     unittest.main()
