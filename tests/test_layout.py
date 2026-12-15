@@ -1,6 +1,7 @@
 """Repository hygiene: required files, no real-format secrets, nothing on the local denylist."""
 import os
 import re
+import subprocess
 import unittest
 
 import _path  # noqa: F401
@@ -46,7 +47,25 @@ def private_names():
         return [line.strip().lower() for line in handle if line.strip() and not line.startswith("#")]
 
 
+def committable():
+    """The files git could commit (tracked, or new and not ignored), or None outside a git checkout."""
+    try:
+        listed = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+                                cwd=ROOT, capture_output=True, check=True, timeout=60).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return [os.path.join(ROOT, *rel.split("/")) for rel in listed.decode("utf-8", "surrogateescape").split("\0") if rel]
+
+
 def repo_text_files():
+    """The text files the repository holds. In a git checkout that is what git could commit, so what it ignores
+    (.git/info/exclude included) is left out: local notes may name what the repository must not."""
+    listed = committable()
+    if listed is not None:
+        for path in listed:
+            if os.path.isfile(path) and not path.endswith(BINARY):
+                yield path
+        return
     for folder, dirs, names in os.walk(ROOT):
         dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
         for name in names:

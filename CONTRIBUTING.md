@@ -14,7 +14,7 @@ python3 -m unittest discover -s tests
 python3 demo/render_demo.py
 ```
 
-The Sigma rule validation test also needs pySigma (`pip install pysigma==2.3.0`). It is skipped without it, and CI requires it. On Windows, use `py -3`.
+The Sigma rule validation test also needs pySigma (`pip install pysigma==2.3.0`), and the report's tests load the report in a headless Chrome or Edge. The tests find the browser where it usually installs, or at the path in `STILLOPEN_BROWSER`. Without them those tests are skipped, and CI requires both. On Windows, use `py -3`.
 
 ## Adding a check
 

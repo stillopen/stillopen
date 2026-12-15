@@ -1,11 +1,11 @@
 # Reading provider settings
 
-Thirteen checks read how the user's providers and domain are set up:
+Fifteen checks read how the user's providers and domain are set up:
 
 | Provider | Operations | Checks |
 |---|---|---|
-| Supabase | `auth` | AUTH-002, AUTH-004, AUTH-007 |
-| Supabase | `tables`, `policies`, `update_columns`, `functions`, `buckets`, `storage_policies`, `migrations` | DB-002, DB-003, DB-005, DB-006 |
+| Supabase | `auth` | AUTH-002, AUTH-004, AUTH-007, AUTH-009, AUTH-010 |
+| Supabase | `tables`, `policies`, `update_columns`, `functions`, `buckets`, `storage_policies`, `migrations` | DB-002, DB-003, DB-005, DB-006, and AUTH-010 when the project has no migrations |
 | Stripe | `webhook_endpoints_live`, `webhook_endpoints_test` | WH-008 |
 | Vercel | `project` | CFG-005 |
 | GitHub | `repository`, `default_branch`, `branch_rules` | CI-004 |
