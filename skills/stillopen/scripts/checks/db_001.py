@@ -1,9 +1,11 @@
 """DB-001: public tables without row-level security, or always-true policies for anon.
 
 It judges the final state the migrations leave (lib.migrations, the model every database check shares):
-after every create, alter, drop, rename, table replacement, grant and revoke, in migration order. So a
-policy dropped or replaced later is not reported, a table dropped and made again starts over, and a
-table whose commands anon and authenticated may no longer run (REVOKE) is not open. A permissive policy
+after every create, alter, drop, rename, move to another schema, table replacement, grant, revoke and
+default privilege, in migration order. So a policy dropped or replaced later is not reported, a table
+dropped and made again starts over, a table moved out of public is not public, and a table whose
+commands anon and authenticated may no longer run (REVOKE) is not open. A policy's conditions are read
+with comments left out, so `-- was: using (true)` never counts. A permissive policy
 counts for the commands its always-true condition opens to anon (directly or through public), less
 those anon may not run and those a restrictive policy narrows for anon with a condition of its own.
 Each finding says it describes the state the migrations leave.

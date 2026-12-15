@@ -102,6 +102,44 @@ class RuleTest(unittest.TestCase):
         self.assertEqual(where(result), [(LATER, 1)])
         self.assertIn("enables row-level security on public.notes, which is off live", result["findings"][0]["actually"])
 
+    def test_every_shape_of_a_pending_fix(self):
+        """A revoke on a list or on a whole schema, and a drop, move or security invoker for a function, close too."""
+        made = NOTES + "create function public.f() returns void language sql security definer as $$ select 1 $$;\n"
+        live = {"tables": tables(("notes", True)), "remote_migrations": ["20260101000000"],
+                "functions": [{"schema": "public", "name": "f", "executable_by": ["anon", "authenticated"]}]}
+        fixes = {
+            "tables_in_a_list": ("revoke select on public.other, public.notes from anon;\n",
+                                 "revokes access to public.notes, which exists live"),
+            "all_tables": ("revoke all on all tables in schema public from anon, authenticated;\n",
+                           "revokes access to every table in schema public, which has tables live"),
+            "all_functions": ("revoke execute on all functions in schema public from public, anon;\n",
+                              "revokes access to every function in schema public"),
+            "functions_in_a_list": ("revoke execute on function public.g(), public.f() from public, anon;\n",
+                                    "revokes access to public.f, which the API roles can run live"),
+            "dropped": ("drop function if exists public.f();\n", "drops public.f"),
+            "moved": ("alter function public.f() set schema private;\n", "moves public.f out of its schema"),
+            "invoker": ("alter function public.f() security invoker;\n", "makes public.f security invoker"),
+            "multi_action": ("alter table public.off add column body text, enable row level security;\n",
+                             "enables row-level security on public.off, which is off live"),
+        }
+        off = dict(live, tables=tables(("notes", True), ("off", False)))
+        for name, (sql, what) in fixes.items():
+            with self.subTest(name):
+                result = self.check({INIT: made + "create table public.off (id int);\n", LATER: "\n" + sql}, off)
+                self.assertEqual(where(result), [(LATER, 2)])
+                self.assertIn(what, result["findings"][0]["actually"])
+        not_fixes = {
+            "grant_option_only": "revoke grant option for select on public.notes from anon;\n",
+            "other_roles": "revoke all on public.notes from service_role;\n",
+            "function_renamed": "alter function public.f() rename to g;\n",
+            "function_not_live": "drop function public.h();\n",
+            "same_schema": "alter function public.f() set schema public;\n",
+            "in_a_comment": "-- drop function public.f();\n",
+        }
+        for name, sql in not_fixes.items():
+            with self.subTest(name):
+                self.assertEqual(self.check({INIT: made, LATER: sql}, live)["outcome"], "passed")
+
     def test_created_in_other_ways(self):
         files = {INIT: "create table public.old (id int);\nalter table public.old enable row level security;\n"
                        "alter table public.old rename to renamed;\ncreate table public.copied as select 1;\n"

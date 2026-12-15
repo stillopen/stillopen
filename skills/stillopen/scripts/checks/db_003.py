@@ -7,8 +7,9 @@ has an UPDATE or ALL policy for signed-in users (or for everyone) lets them rewr
 column on any row the policy admits, usually their own.
 
 Code: the migrations, replayed in order. Not reported when table-level UPDATE is revoked
-from the role and the column grants that follow leave the entitlement columns out, when a
-BEFORE UPDATE trigger runs a function whose body names the column, when the policy's
+from the role (or default privileges left it out when the table was made) and the column
+grants that follow leave the entitlement columns out, when an enabled BEFORE UPDATE
+trigger runs a function whose body names the column, when the policy's
 WITH CHECK pins the column (compares it with `=`), or when the policy only admits admins
 or other staff roles. Snapshot: the live policies and the columns each role may UPDATE,
 for tables the migrations do not already decide.
@@ -57,7 +58,9 @@ def run(ctx, spec):
     for policy in state.policies:
         key = (policy.schema, policy.table)
         table = state.tables.get(key)
-        if table is None or policy.command not in _UPDATING or not set(policy.roles) & set(_ROLES):
+        # a restrictive policy only narrows what a permissive one allows, and lets nobody update by itself
+        if table is None or not policy.permissive or policy.command not in _UPDATING \
+                or not set(policy.roles) & set(_ROLES):
             continue
         decided.add(key)
         if _ADMIN_ONLY.search((policy.using or "") + " " + (policy.with_check or "")):
@@ -81,8 +84,8 @@ def run(ctx, spec):
 
 
 def _guarding(state, key, columns):
-    """(the BEFORE UPDATE triggers on the table, the columns one of their functions names)."""
-    triggers = state.triggers.get(key, [])
+    """(the enabled BEFORE UPDATE triggers on the table, the columns one of their functions names)."""
+    triggers = [trigger for trigger in state.triggers.get(key, []) if trigger.enabled]
     guarded = set()
     for trigger in triggers:
         function = state.functions.get(trigger.function) if trigger.function else None
@@ -99,14 +102,17 @@ def _open_columns(state, key, table, policy):
     if not columns:
         return [], triggers
     open_columns = set()
+    granted = state.update_columns.get(key, {})
     for role in policy.roles:
         for one in (("authenticated", "anon") if role == "public" else (role,)):
             if one not in _ROLES:
                 continue
-            if one in state.update_revoked.get(key, set()):
-                open_columns.update(c for c in columns if c in state.update_columns.get(key, {}).get(one, set()))
-            else:
+            # UPDATE on the whole table, its own or public's (default privileges included), opens every column; else
+            # only the columns granted to it or to public
+            if "update" in table.privileges.get(one, set()) | table.privileges.get("public", set()):
                 open_columns.update(columns)
+            else:
+                open_columns.update(c for c in columns if c in granted.get(one, set()) | granted.get("public", set()))
     return [c for c in columns if c in open_columns], triggers
 
 
@@ -147,7 +153,8 @@ def _live(spec, database, decided):
         key = (policy.get("schema") or "public", policy.get("table"))
         roles = [str(role).lower() for role in policy.get("roles") or []]
         command = str(policy.get("command") or "").lower()
-        if key in decided or command not in _UPDATING or not set(roles) & set(_ROLES):
+        if key in decided or command not in _UPDATING or not set(roles) & set(_ROLES) \
+                or str(policy.get("permissive") or "").upper() == "RESTRICTIVE":
             continue
         if _ADMIN_ONLY.search(str(policy.get("using") or "") + " " + str(policy.get("with_check") or "")):
             continue

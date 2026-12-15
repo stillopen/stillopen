@@ -9,9 +9,11 @@ files. Reported:
   `create table ... as`, partitions and extension tables such as PostGIS's spatial_ref_sys
   count as created), so it was made in the dashboard and DB-001 cannot see it;
 - unapplied: a migration missing from the live history that would close something open in
-  the live database: row-level security on a live table that has it off, or a revoke on a
-  live table or on a live function the API roles can run. A pending migration that only
-  adds new things is the normal state of a branch and is not reported.
+  the live database: row-level security on a live table that has it off; a revoke from the
+  API roles on a live table (named, in a list, or all tables in its schema); or a revoke
+  on, a drop of, a move out of its schema of, or security invoker for a live function the
+  API roles can run (named, in a list, or all functions in its schema). A pending migration
+  that only adds new things is the normal state of a branch and is not reported.
 
 A table with row-level security off in both places is DB-001's finding and is left to it.
 """
@@ -117,26 +119,33 @@ def _live_functions(database):
             for row in rows if isinstance(row, dict)}
 
 
-_ENABLE = re.compile(r"\balter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?" + migrations.QUALIFIED
-                     + r"\s+(?:enable|force)\s+row\s+level\s+security\b", re.I)
-_REVOKE_TABLE = re.compile(r"\brevoke\s+[^;]+?\s+on\s+(?:table\s+)?" + migrations.QUALIFIED + r"\s+from\b", re.I)
-_REVOKE_FUNCTION = re.compile(r"\brevoke\s+[^;]+?\s+on\s+(?:function|routine)\s+" + migrations.QUALIFIED, re.I)
+_ENABLE = re.compile(r"^\s*alter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?" + migrations.QUALIFIED
+                     + r"(?:\s*\*)?\s+(?:[^;]*?,\s*)?(?:enable|force)\s+row\s+level\s+security\b", re.I)
 
 
 def _tightened(blank, live, functions):
     """(offset, what) for the first statement in a pending migration that closes something open in the live
-    database: row-level security on a live table that has it off, a revoke on a live table, or a revoke on a live
-    function the API roles can run. None when it only touches things that are not live yet."""
-    for match in _ENABLE.finditer(blank):
-        key = migrations.qualified(match.group(1), match.group(2))
-        if live.get(key) is False:
-            return match.start(), "enables row-level security on %s.%s, which is off live" % key
-    for match in _REVOKE_TABLE.finditer(blank):
-        key = migrations.qualified(match.group(1), match.group(2))
-        if key in live:
-            return match.start(), "revokes access to %s.%s, which exists live" % key
-    for match in _REVOKE_FUNCTION.finditer(blank):
-        key = migrations.qualified(match.group(1), match.group(2))
-        if functions is not None and functions.get(key, set()) & set(migrations.DIRECT_ROLES):
-            return match.start(), "revokes access to %s.%s, which the API roles can run live" % key
+    database: row-level security on a live table that has it off; a revoke from the API roles on a live table (named,
+    or all in its schema); a revoke on, a drop of, a move of or security invoker for a live function the API roles
+    can run. Statements are read as the migrations model reads them, so a list of tables or functions counts for each.
+    None when it only touches things that are not live yet."""
+    callable_live = {key for key, roles in (functions or {}).items() if roles & set(migrations.DIRECT_ROLES)}
+    for start, end in migrations.statements(blank):
+        text = blank[start:end]
+        offset = start + len(text) - len(text.lstrip())
+        match = _ENABLE.match(text)
+        if match:
+            key = migrations.qualified(match.group(1), match.group(2))
+            if live.get(key) is False:
+                return offset, "enables row-level security on %s.%s, which is off live" % key
+        for what, kind, target in migrations.closing(text):
+            if kind == "table" and target in live:
+                return offset, what % ("%s.%s" % target) + ", which exists live"
+            if kind == "tables" and any(key[0] == target for key in live):
+                return offset, what % ("every table in schema %s" % target) + ", which has tables live"
+            if kind == "function" and target in callable_live:
+                return offset, what % ("%s.%s" % target) + ", which the API roles can run live"
+            if kind == "functions" and any(key[0] == target for key in callable_live):
+                return offset, what % ("every function in schema %s" % target) + (
+                    ", which has functions the API roles can run live")
     return None

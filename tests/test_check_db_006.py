@@ -96,6 +96,62 @@ class CodeTest(unittest.TestCase):
     def test_public_bucket_for_private_files(self):
         result = self.check(bucket("customer-invoices", "true"))
         self.assertEqual(where(result), [(MIGRATION, 2)])
+        made_public = self.check(bucket("invoices", "false") + "update storage.buckets set public = true\n"
+                                                               "where id in ('avatars', 'invoices');\n")
+        self.assertEqual(made_public["outcome"], "failed", "where id in (...) names the bucket too")
+        kept = self.check(bucket("invoices", "false") + "insert into storage.buckets (id, name, public)\n"
+                                                        "values ('invoices', 'invoices', true) on conflict (id) do "
+                                                        "nothing;\n")
+        self.assertEqual(kept["outcome"], "passed", "on conflict do nothing leaves the bucket as it was")
+        new = self.check("insert into storage.buckets (id, name, public)\nvalues ('invoices', 'invoices', true) "
+                         "on conflict (id) do nothing;\n")
+        self.assertEqual(new["outcome"], "failed", "the control: a new bucket is made public")
+        commented = self.check("insert into storage.buckets (id, name, public)\nvalues ('invoices', 'invoices', false)"
+                               "\n-- , ('receipts', 'receipts', true)\n;\n")
+        self.assertEqual(commented["outcome"], "passed", "a row in a comment never counts")
+
+    def test_a_restrictive_policy_lists_nothing(self):
+        """A restrictive policy only narrows the permissive ones, so it never lets anyone list a bucket."""
+        own = policy("bucket_id = 'invoices' and owner_id = (select auth.uid())::text", "authenticated")
+        narrowed = ("create policy \"Only invoices\" on storage.objects as restrictive for select to public\n"
+                    "  using (bucket_id = 'invoices');\n")
+        self.assertEqual(self.check(bucket("invoices", "false") + own + narrowed)["outcome"], "passed")
+        permissive = narrowed.replace("as restrictive ", "")
+        self.assertEqual(self.check(bucket("invoices", "false") + own + permissive)["outcome"], "failed")
+
+    def test_an_or_opens_the_bucket_it_names(self):
+        """`bucket_id = 'a' or owner = auth.uid()` lets every file of a through, whatever the other part says."""
+        self.assertEqual(db_006.disjuncts("((bucket_id = 'a') or (owner = auth.uid()))"),
+                         ["bucket_id = 'a'", "owner = auth.uid()"])
+        self.assertEqual(db_006.disjuncts("bucket_id = 'a or b' and owner = auth.uid()"),
+                         ["bucket_id = 'a or b' and owner = auth.uid()"])
+        self.assertEqual(db_006.disjuncts("(bucket_id = 'a' or x) or y"), ["bucket_id = 'a'", "x", "y"])
+        opened = {
+            "or_owner": "bucket_id = 'invoices' or owner = auth.uid()",
+            "and_binds_tighter": "bucket_id = 'avatars' and owner = auth.uid() or bucket_id = 'invoices'",
+            "nested": "((bucket_id = 'avatars' and owner_id = auth.uid()::text) or (bucket_id = 'invoices'))",
+            "or_true": "bucket_id = 'avatars' and owner = auth.uid() or true",
+        }
+        for name, using in opened.items():
+            with self.subTest(name):
+                result = self.check(bucket("invoices", "false") + policy(using))
+                self.assertEqual(result["outcome"], "failed")
+                self.assertIn("every file in invoices", result["findings"][0]["actually"])
+        scoped = {
+            "or_inside_and": "bucket_id = 'invoices' and (owner = auth.uid() or owner_id = auth.uid()::text)",
+            "or_admin": "bucket_id = 'invoices' and owner = auth.uid() or public.is_admin()",
+            "or_service_role": "bucket_id = 'invoices' and owner = auth.uid() or auth.role() = 'service_role'",
+            "two_scoped": "bucket_id = 'invoices' and owner = auth.uid() or bucket_id = 'avatars' and "
+                          "(storage.foldername(name))[1] = auth.uid()::text",
+            "or_in_a_name": "bucket_id = 'invoices' and owner = auth.uid() and orders_ok(name)",
+        }
+        for name, using in scoped.items():
+            with self.subTest(name):
+                self.assertEqual(self.check(bucket("invoices", "false") + policy(using))["outcome"], "passed")
+        signed_in = self.check(bucket("invoices", "false") + policy("bucket_id = 'invoices' and auth.uid() is not "
+                                                                    "null or owner = auth.uid()"))
+        self.assertEqual(signed_in["findings"][0]["headline"], "Any signed-in user can list other people's stored "
+                                                                "files")
 
 
 class LiveTest(unittest.TestCase):
@@ -118,6 +174,9 @@ class LiveTest(unittest.TestCase):
         self.assertEqual(where(result), [("supabase: database.buckets.statements", 1),
                                          ("supabase: database.storage_policies.Browse", 1)])
         self.assertEqual(self.check({"tables": []})["outcome"], "could_not_check")
+        restrictive = dict(live, buckets=[{"id": "avatars", "public": True}],
+                           storage_policies=[dict(live["storage_policies"][0], permissive="RESTRICTIVE")])
+        self.assertEqual(self.check(restrictive)["outcome"], "passed")
 
     def test_not_twice(self):
         live = {"buckets": [{"id": "files", "public": False}],

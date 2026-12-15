@@ -5,8 +5,10 @@ check. Listing a bucket, in a public bucket or not, needs a SELECT policy on
 storage.objects, and one that matches the whole bucket lets clients list every object;
 in a private bucket it also lets them download every file. Reported:
 
-- listable: a SELECT or ALL policy on storage.objects for everyone (or for any signed-in
-  user) whose condition checks only the bucket (no owner, user id or folder);
+- listable: a permissive SELECT or ALL policy on storage.objects for everyone (or for any
+  signed-in user) whose condition checks only the bucket (no owner, user id or folder).
+  Each part of a condition joined by OR is judged alone, so `bucket_id = 'a' or owner =
+  auth.uid()` opens bucket a; a restrictive policy opens nothing;
 - public: a public bucket whose name says it holds private files (invoices, receipts,
   exports, reports, backups, documents, private, attachments, statements, contracts,
   identity documents).
@@ -73,12 +75,47 @@ def whole_bucket(condition):
     return not _SCOPED.search(condition or "")
 
 
+def _unwrap(text):
+    text = (text or "").strip()
+    while text.startswith("(") and migrations._paren_end(text, 0) == len(text) - 1:
+        text = text[1:-1].strip()
+    return text
+
+
+def disjuncts(condition):
+    """The parts of a condition joined by OR at its top level, outer parentheses taken off and the ORs inside each
+    part opened too: `bucket_id = 'a' or owner = auth.uid()` lets every file of bucket a through, whatever the other
+    part says. AND binds tighter, so `bucket_id = 'a' and owner = auth.uid() or bucket_id = 'b'` has two parts."""
+    text = _unwrap(condition)
+    parts, depth, quote, start, k = [], 0, False, 0, 0
+    while k < len(text):
+        ch = text[k]
+        if quote or ch == "'":
+            quote = not quote if ch == "'" else quote
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        elif depth == 0 and re.match(r"or\b", text[k:k + 3], re.I) and (k == 0 or not (text[k - 1].isalnum()
+                                                                                        or text[k - 1] in "_.")):
+            parts.append(text[start:k])
+            start = k = k + 2
+            continue
+        k += 1
+    parts.append(text[start:])
+    if len(parts) == 1:
+        return [text]
+    return [inner for part in parts for inner in disjuncts(part)]
+
+
 def run(ctx, spec):
     findings = []
     reported = set()
     state = migrations.read(ctx)
     for policy in state.policies:
-        if (policy.schema, policy.table) != ("storage", "objects") or policy.command not in ("select", "all"):
+        # a restrictive policy only narrows the permissive ones and lets nobody list anything by itself
+        if (policy.schema, policy.table) != ("storage", "objects") or policy.command not in ("select", "all") \
+                or not policy.permissive:
             continue
         result = _judge(policy.roles, policy.using, state.buckets)
         for bucket_id, shape, text in result:
@@ -116,8 +153,30 @@ class _Bucket:
 
 
 def _judge(roles, condition, buckets):
-    """[(bucket id, shape, actually text with a %s for the rule)] for a storage SELECT policy that lists a whole bucket."""
+    """[(bucket id, shape, actually text with a %s for the rule)] for a storage SELECT policy that lists a whole bucket.
+    Each part of a condition joined by OR is judged alone; when there are several, a part counts only when it names
+    its buckets or is plainly true, so a part such as `is_admin()` beside a scoped one is not read as opening all."""
     roles = {str(role).lower() for role in roles}
+    parts = disjuncts(condition) if condition is not None else [condition]
+    found = {}
+    for part in parts:
+        if len(parts) > 1 and not (buckets_in(part) or _unwrap(part).lower() == "true"):
+            continue
+        for bucket_id, everyone in _judge_part(roles, part, buckets):
+            if bucket_id not in found or everyone:
+                found[bucket_id] = everyone
+    result = []
+    for bucket_id, everyone in found.items():
+        bucket = buckets.get(bucket_id)
+        public = bool(bucket and bucket.public)
+        who = "anyone" if everyone else "any signed-in user"
+        what = "list every file in %s" % bucket_id if public else "list and download every file in %s" % bucket_id
+        result.append((bucket_id, "listable" if everyone else "listable_signed_in", "%%s lets %s %s." % (who, what)))
+    return result
+
+
+def _judge_part(roles, condition, buckets):
+    """[(bucket id, open to everyone)] for one part of a condition that lets a whole bucket through."""
     everyone = bool(roles & _EVERYONE) and not _SIGNED_IN_ONLY.search(condition or "")
     if not everyone and roles & _EVERYONE:
         roles = roles | {"authenticated"}
@@ -126,15 +185,7 @@ def _judge(roles, condition, buckets):
     names = buckets_in(condition)
     if names is None:
         names = sorted(buckets) or ["every bucket"]
-    found = []
-    for bucket_id in names:
-        bucket = buckets.get(bucket_id)
-        public = bool(bucket and bucket.public)
-        who = "anyone" if everyone else "any signed-in user"
-        what = "list every file in %s" % bucket_id if public else "list and download every file in %s" % bucket_id
-        found.append((bucket_id, "listable" if everyone else "listable_signed_in",
-                      "%%s lets %s %s." % (who, what)))
-    return found
+    return [(bucket_id, everyone) for bucket_id in names]
 
 
 def _finding(spec, locations, kind, bucket_id, shape, actually, flaw):
@@ -155,7 +206,8 @@ def _live(spec, database, reported):
         if isinstance(row, dict) and row.get("id"):
             buckets[row["id"]] = _Bucket(row["id"], bool(row.get("public")))
     for policy in database["storage_policies"]:
-        if not isinstance(policy, dict) or str(policy.get("command") or "").lower() not in ("select", "all"):
+        if not isinstance(policy, dict) or str(policy.get("command") or "").lower() not in ("select", "all") \
+                or str(policy.get("permissive") or "").upper() == "RESTRICTIVE":
             continue
         for bucket_id, shape, text in _judge(policy.get("roles") or ["public"], policy.get("using"), buckets):
             if (bucket_id, "listable") in reported:

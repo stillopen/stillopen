@@ -4,7 +4,8 @@ select coalesce(json_agg(json_build_object(
   'name', policyname,
   'command', cmd,
   'roles', roles,
-  'using', qual
+  'using', qual,
+  'permissive', permissive
 ) order by policyname), '[]'::json) as result
 from pg_policies
 where schemaname = 'storage'

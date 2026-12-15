@@ -293,6 +293,68 @@ class FinalStateTest(unittest.TestCase):
         self.assertEqual(self.check(OPEN_TABLE + restrictive_true)["outcome"], "passed",
                          "a restrictive policy grants nothing")
 
+    def test_a_table_moved_out_of_public(self):
+        """The review's reproduction: a table moved to another schema was still reported as public."""
+        audit = "create table public.audit_log (id bigint primary key, event text);\n"
+        self.assertEqual(self.check(audit, "alter table public.audit_log set schema private;\n")["outcome"], "passed")
+        self.assertEqual(self.check(audit, "alter table if exists public.audit_log set schema private;\n")["outcome"],
+                         "passed")
+        self.assertEqual(self.check(OPEN_TABLE + OPEN_POLICY, "alter table public.reports set schema private;\n")
+                         ["outcome"], "passed", "its policies go with it")
+        state = self.state(OPEN_TABLE + OPEN_POLICY + "alter table public.reports set schema private;\n")
+        self.assertEqual([(policy.schema, policy.table) for policy in state.policies], [("private", "reports")])
+        back = "alter table public.audit_log set schema private;\nalter table private.audit_log set schema public;\n"
+        self.assertEqual(self.check(audit, back)["outcome"], "failed", "moved back, it is open again")
+        self.assertEqual(self.check(audit, "-- alter table public.audit_log set schema private;\n")["outcome"],
+                         "failed", "a statement in a comment never counts")
+        self.assertEqual(self.check(audit, "alter table public.other set schema private;\n")["outcome"], "failed")
+
+    def test_default_privileges_reach_only_what_they_can(self):
+        made = "create table public.notes (id int);\n"
+        for name, defaults, outcome in (
+                ("postgres_per_schema", "alter default privileges for role postgres in schema public revoke all on "
+                                        "tables from anon, authenticated;\n", "passed"),
+                # Supabase grants anon and authenticated per schema, which a global revoke cannot take away
+                ("global", "alter default privileges revoke all on tables from anon, authenticated;\n", "failed"),
+                # another role's defaults do not reach the tables the migrations make as postgres
+                ("other_role", "alter default privileges for role supabase_admin in schema public revoke all on "
+                               "tables from anon, authenticated;\n", "failed"),
+                ("granted_again", "alter default privileges in schema public revoke all on tables from anon, "
+                                  "authenticated;\nalter default privileges in schema public grant select on tables "
+                                  "to anon;\n", "failed")):
+            with self.subTest(name):
+                self.assertEqual(self.check(defaults + made)["outcome"], outcome)
+
+    def test_comments_in_a_policy_never_count(self):
+        """The review's reproduction: `-- was: using (true)` in a policy was read as its condition."""
+        table = ("create table public.notes (id int primary key, owner uuid);\n"
+                 "alter table public.notes enable row level security;\n")
+        commented = {
+            "line_comment": "create policy own on public.notes for select to anon\n  -- was: using (true)\n"
+                            "  using (owner = auth.uid());\n",
+            "block_comment": "create policy own on public.notes for select to anon /* using (true) */ "
+                             "using (owner = auth.uid());\n",
+            "inside": "create policy own on public.notes for select to anon using (\n  -- was: true\n"
+                      "  owner = auth.uid() -- ) or (true\n);\n",
+            "string": "create policy own on public.notes for select to anon using (owner = auth.uid() "
+                      "and 'using (true)' <> '');\n",
+            "altered": "create policy own on public.notes for select to anon using (owner = auth.uid());\n"
+                       "alter policy own on public.notes -- using (true)\n  to anon;\n",
+        }
+        for name, sql in commented.items():
+            with self.subTest(name):
+                self.assertEqual(self.check(table + sql)["outcome"], "passed")
+        still_open = {
+            "comment_after": "create policy own on public.notes for select to anon using (true) -- was: using "
+                             "(owner = auth.uid())\n;\n",
+            "comment_inside": "create policy own on public.notes for select to anon using (\n  -- anyone\n  true\n);\n",
+        }
+        for name, sql in still_open.items():
+            with self.subTest(name):
+                self.assertEqual(self.check(table + sql)["outcome"], "failed")
+        state = self.state(table + commented["inside"])
+        self.assertEqual(state.policies[0].using.split(), ["owner", "=", "auth.uid()"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -73,7 +73,8 @@ class ReadTest(unittest.TestCase):
         grant = self.state.functions[("public", "grant_pro")]
         self.assertEqual((grant.definer, grant.search_path, grant.returns, grant.line), (True, True, "void", 10))
         self.assertEqual(grant.arguments, "target uuid, note text default 'x;y'")
-        self.assertEqual(grant.executable, {"anon": False, "authenticated": True})
+        self.assertEqual(grant.executable, {"anon": False, "authenticated": True, "public": False})
+        self.assertEqual(grant.callers(), ["authenticated"])
         self.assertEqual(self.state.functions[("public", "touch")].returns, "trigger")
 
     def test_buckets(self):
@@ -99,7 +100,8 @@ class HardeningTest(unittest.TestCase):
         revoke = "revoke execute on function public.f(numeric(10,2)) from public, anon, authenticated;\n"
         later = {"supabase/migrations/20260201000000_b.sql": create.replace("create function", "create or replace function")}
         state = replay(create + revoke, extra=later)
-        self.assertEqual(state.functions[("public", "f")].executable, {"anon": False, "authenticated": False})
+        self.assertEqual(state.functions[("public", "f")].executable,
+                         {"anon": False, "authenticated": False, "public": False})
         self.assertEqual(state.functions[("public", "f")].file, "supabase/migrations/20260201000000_b.sql")
 
     def test_search_path_and_default_privileges(self):
@@ -109,11 +111,13 @@ class HardeningTest(unittest.TestCase):
         hardened = ("alter default privileges in schema public revoke execute on functions from anon, authenticated;\n"
                     + dump)
         self.assertEqual(replay(hardened).functions[("public", "g")].executable,
-                         {"anon": False, "authenticated": False})
+                         {"anon": False, "authenticated": False, "public": True})
+        globally = "alter default privileges for role postgres revoke execute on functions from public;\n" + hardened
+        self.assertEqual(replay(globally).functions[("public", "g")].callers(), [])
         before = dump + ("alter default privileges in schema public revoke execute on functions from anon, "
                          "authenticated;\n")
         self.assertEqual(replay(before).functions[("public", "g")].executable,
-                         {"anon": True, "authenticated": True})
+                         {"anon": True, "authenticated": True, "public": True})
 
     def test_all_tables_renames_and_other_creates(self):
         state = replay("create table public.a (id int, plan text);\n"
@@ -134,6 +138,81 @@ class HardeningTest(unittest.TestCase):
                        "insert into storage.buckets (id, name, public) values ('files', 'files', false)\n"
                        "on conflict (id) do update set public = true;\n")
         self.assertEqual({b.id: b.public for b in state.buckets.values()}, {"kyc-docs": True, "files": True})
+
+    def test_signatures(self):
+        self.assertEqual(migrations.signature("p_user uuid, p_amount int default 0, out total bigint"),
+                         ("uuid", "integer"))
+        self.assertEqual(migrations.signature('in uuid, variadic ids int4[], x double precision, "At" timestamptz, '
+                                              "z numeric(10,2), t public.my_type, c varchar(20) = 'a'"),
+                         ("uuid", "integer[]", "double precision", "timestamp with time zone", "numeric", "my_type",
+                          "character varying"))
+        self.assertEqual(migrations.signature(""), ())
+
+    def test_functions_dropped_moved_and_altered(self):
+        made = ("create function public.f(p uuid) returns void language sql security definer as $$ select 1 $$;\n"
+                "create function public.f(p uuid, n int) returns void language sql security definer as $$ select 1 $$;\n"
+                "create function public.g() returns trigger language plpgsql as $$ begin return new; end $$;\n")
+        state = replay(made + "drop function public.f(uuid, integer);\n")
+        self.assertEqual([f.signature for f in state.definitions[("public", "f")].values()], [("uuid",)])
+        self.assertEqual(state.functions[("public", "f")].signature, ("uuid",))
+        state = replay(made + "drop function public.f;\n")
+        self.assertEqual(len(state.definitions[("public", "f")]), 2, "a name with two definitions needs its arguments")
+        state = replay(made + "drop function if exists public.f(text), public.g();\n")
+        self.assertEqual((len(state.definitions[("public", "f")]), ("public", "g") in state.functions), (2, False))
+        state = replay(made + "alter function public.f(uuid) set schema private;\n"
+                              "alter function public.g() rename to h;\n"
+                              "alter function public.f(uuid, int) security invoker reset all;\n")
+        self.assertEqual(sorted(state.definitions), [("private", "f"), ("public", "f"), ("public", "h")])
+        self.assertEqual(state.functions[("public", "f")].definer, False)
+        moved = state.functions[("private", "f")]
+        self.assertEqual((moved.schema, moved.definer), ("private", True))
+        state = replay(made + "create trigger t before update on public.x for each row execute function public.g();\n"
+                              "alter function public.g() rename to h;\n")
+        self.assertEqual(state.triggers[("public", "x")][0].function, ("public", "h"), "the trigger runs it still")
+        state = replay(made + "revoke all on function public.f(uuid), public.f(uuid, int4) from public, anon;\n"
+                              "grant execute on function public.f to anon;\n")
+        self.assertEqual([f.executable for f in state.definitions[("public", "f")].values()],
+                         [{"anon": True, "authenticated": True, "public": False}] * 2,
+                         "a grant that PostgreSQL could not resolve is read as reaching each definition")
+        pinned = made + "alter function public.f(uuid) set search_path = '';\n"
+        self.assertTrue(replay(pinned).definitions[("public", "f")]["p uuid"].search_path)
+        reset = pinned + "alter function public.f(uuid) reset search_path;\n"
+        self.assertFalse(replay(reset).definitions[("public", "f")]["p uuid"].search_path)
+
+    def test_tables_moved_altered_and_their_triggers(self):
+        state = replay("create table public.a (id int, plan text, old text);\n"
+                       "alter table public.a add column credits int, add primary key (id), add constraint c check "
+                       "(true), drop column old, drop constraint c, rename column plan to tier;\n"
+                       "alter table public.a rename column credits to balance;\n"
+                       "create trigger t before update on public.a for each row execute function public.g();\n"
+                       "create trigger u before update on public.a for each row execute function public.g();\n"
+                       "alter table public.a disable trigger t, enable row level security;\n"
+                       "drop trigger u on public.a;\n"
+                       "alter table public.a set schema private;\n")
+        table = state.tables[("private", "a")]
+        self.assertEqual((table.columns, table.rls), (["id", "plan", "balance"], True),
+                         "a rename joined to other actions is not one PostgreSQL accepts")
+        self.assertEqual([(t.name, t.enabled) for t in state.triggers[("private", "a")]], [("t", False)])
+        self.assertNotIn(("public", "a"), state.tables)
+
+    def test_default_privileges_per_schema_and_globally(self):
+        sql = ("alter default privileges for role postgres in schema public revoke update, delete on tables from "
+               "authenticated;\n"
+               "alter default privileges grant select on tables to public;\n"
+               "alter default privileges for role postgres revoke all on tables from anon;\n"
+               "create table public.a (id int);\ncreate table private.b (id int);\n")
+        state = replay(sql)
+        self.assertEqual(state.tables[("public", "a")].privileges,
+                         {"anon": set(migrations.COMMANDS), "authenticated": {"select", "insert"},
+                          "public": {"select"}})
+        self.assertEqual(state.update_revoked[("public", "a")], {"authenticated"})
+        self.assertEqual(state.tables[("private", "b")].privileges["authenticated"], set(migrations.COMMANDS))
+        state = replay("create table public.a (id int);\ncreate table api.b (id int);\n"
+                       "revoke all on all tables in schema api, public from anon;\n"
+                       "revoke grant option for select on all tables in schema public from authenticated;\n")
+        self.assertEqual([state.tables[key].privileges["anon"] for key in (("public", "a"), ("api", "b"))],
+                         [set(), set()])
+        self.assertEqual(state.tables[("public", "a")].privileges["authenticated"], set(migrations.COMMANDS))
 
     def test_large_files_stay_quick(self):
         import time

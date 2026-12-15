@@ -41,10 +41,25 @@ class CodeTest(unittest.TestCase):
             "regranted": DEFINER + "revoke execute on function public.add_credits(uuid, int) from anon, "
                          "authenticated;\ngrant execute on function public.add_credits(uuid, int) to anon;\n",
             "no_schema": DEFINER.replace("public.add_credits", "add_credits", 1),
+            # public still holds EXECUTE, and anon and authenticated belong to it (Supabase: revoke from both)
+            "roles_only": DEFINER + "revoke execute on function public.add_credits(uuid, int) from anon, "
+                                    "authenticated;\n",
+            "all_in_schema_roles_only": DEFINER + "revoke execute on all functions in schema public from anon, "
+                                                  "authenticated;\n",
+            "regranted_to_public": DEFINER + "revoke execute on function public.add_credits(uuid, int) from public, "
+                                             "anon, authenticated;\ngrant execute on function public.add_credits(uuid, "
+                                             "integer) to public;\n",
         }
         for name, sql in cases.items():
             with self.subTest(name):
                 self.assertEqual(self.check({INIT: sql})["outcome"], "failed")
+
+    def test_only_public_left_says_so(self):
+        sql = DEFINER + "revoke execute on function public.add_credits(uuid, int) from anon, authenticated;\n"
+        found = self.check({INIT: sql})["findings"][0]
+        self.assertEqual(found["severity"], "high")
+        self.assertEqual(found["trace"][1]["text"], "EXECUTE is revoked from anon and authenticated but not from "
+                                                    "public, which every role belongs to")
 
     def test_signed_in_only_is_medium(self):
         sql = DEFINER + "revoke execute on function public.add_credits(uuid, int) from public, anon;\n"
@@ -57,8 +72,14 @@ class CodeTest(unittest.TestCase):
         cases = {
             "revoked": DEFINER + "revoke execute on function public.add_credits(uuid, int) from public, anon, "
                                  "authenticated;\n",
-            "all_in_schema": DEFINER + "revoke execute on all functions in schema public from anon, authenticated;\n",
-            "revoke_all": DEFINER + "revoke all on function public.add_credits from anon, authenticated;\n",
+            "all_in_schema": DEFINER + "revoke execute on all functions in schema public from public, anon, "
+                                       "authenticated;\n",
+            "all_in_two_schemas": DEFINER + "revoke execute on all functions in schema api, public from public, anon, "
+                                            "authenticated;\n",
+            "revoke_all": DEFINER + "revoke all on function public.add_credits from public, anon, authenticated;\n",
+            "separately": DEFINER + "revoke execute on function public.add_credits(uuid, int) from public;\n"
+                                    "revoke execute on function public.add_credits(uuid, int) from anon, "
+                                    "authenticated;\n",
             "invoker": DEFINER.replace("security definer", "security invoker"),
             "made_invoker": DEFINER + "alter function public.add_credits(uuid, int) security invoker;\n",
             "private_schema": DEFINER.replace("public.add_credits", "private.add_credits", 1),
@@ -78,9 +99,29 @@ class CodeTest(unittest.TestCase):
                  "as $$ select 1 $$;\nrevoke execute on function public.charge(numeric(10,2)) from public, anon, "
                  "authenticated;\n")
         self.assertEqual(self.check({INIT: typed})["outcome"], "passed")
-        hardened = ("alter default privileges in schema public revoke execute on functions from anon, authenticated;\n"
+        # Supabase's documented pair: public's EXECUTE is a global default, anon's and authenticated's per schema
+        hardened = ("alter default privileges for role postgres revoke execute on functions from public;\n"
+                    "alter default privileges in schema public revoke execute on functions from anon, authenticated;\n"
                     + DEFINER)
         self.assertEqual(self.check({INIT: hardened})["outcome"], "passed")
+        not_hardened = {
+            "roles_only": "alter default privileges in schema public revoke execute on functions from anon, "
+                          "authenticated;\n",
+            # a per-schema revoke cannot take away a global default (PostgreSQL, ALTER DEFAULT PRIVILEGES)
+            "public_per_schema": "alter default privileges in schema public revoke execute on functions from public, "
+                                 "anon, authenticated;\n",
+            # nor a global revoke a per-schema grant
+            "roles_globally": "alter default privileges revoke execute on functions from public, anon, authenticated;\n",
+            # another role's defaults never reach what the migrations create as postgres
+            "other_role": "alter default privileges for role supabase_admin revoke execute on functions from public;\n"
+                          "alter default privileges for role supabase_admin in schema public revoke execute on "
+                          "functions from anon, authenticated;\n",
+            "made_before": "",
+        }
+        for name, defaults in not_hardened.items():
+            with self.subTest(name):
+                sql = DEFINER + hardened if name == "made_before" else defaults + DEFINER
+                self.assertEqual(self.check({INIT: sql})["outcome"], "failed")
         dump = ('CREATE FUNCTION "public"."f"() RETURNS "void" LANGUAGE "sql" SECURITY DEFINER\n'
                 '    SET "search_path" TO \'\'\n    AS $$ select 1 $$;\n')
         found = self.check({INIT: dump})["findings"][0]
@@ -89,6 +130,66 @@ class CodeTest(unittest.TestCase):
     def test_revoked_in_a_later_migration(self):
         lock = "revoke execute on function public.add_credits(uuid, int) from public, anon, authenticated;\n"
         self.assertEqual(self.check({INIT: DEFINER, LATER: lock})["outcome"], "passed")
+
+    PINNED = ("create function public.add_credits(p_user uuid, p_amount int) returns void language plpgsql "
+              "security definer set search_path = '' as $$ begin null; end; $$;\n")
+    RESET = ("create function public.reset_usage(p_user uuid) returns void language plpgsql "
+             "security definer set search_path = '' as $$ begin null; end; $$;\n")
+
+    def test_dropped_moved_or_revoked_in_a_list(self):
+        closed = {
+            "dropped": "drop function if exists public.add_credits(uuid, int);\n",
+            "dropped_by_name": "drop function public.add_credits;\n",
+            "dropped_with_names": "drop function public.add_credits(p_user uuid, in p_amount integer) cascade;\n",
+            "dropped_in_a_list": "drop function public.reset_usage(uuid), public.add_credits(uuid, int4);\n",
+            "moved": "alter function public.add_credits(uuid, int) set schema private;\n",
+            "revoked_in_a_list": "revoke execute on function public.add_credits(uuid, int), public.reset_usage(uuid) "
+                                 "from public, anon, authenticated;\n",
+        }
+        for name, sql in closed.items():
+            with self.subTest(name):
+                result = self.check({INIT: self.PINNED, LATER: sql})
+                self.assertEqual(result["outcome"], "passed")
+        both = self.check({INIT: self.PINNED + self.RESET,
+                           LATER: closed["revoked_in_a_list"] + "drop function if exists public.nothing();\n"})
+        self.assertEqual(both["outcome"], "passed")
+
+    def test_still_open_after_a_drop_or_move(self):
+        still_open = {
+            # drop function if exists of another signature drops nothing
+            "other_signature": "drop function if exists public.add_credits(uuid);\n",
+            "moved_back": "alter function public.add_credits(uuid, int) set schema private;\n"
+                          "alter function private.add_credits(uuid, int) set schema public;\n",
+            "renamed": "alter function public.add_credits(uuid, int) rename to grant_credits;\n",
+            "list_names_one": "revoke execute on function public.reset_usage(uuid), public.reset_usage(text) "
+                              "from public, anon, authenticated;\n",
+            "dropped_and_made_again": "drop function public.add_credits(uuid, int);\n" + self.PINNED,
+            "in_a_comment": "-- drop function public.add_credits(uuid, int);\n",
+        }
+        for name, sql in still_open.items():
+            with self.subTest(name):
+                result = self.check({INIT: self.PINNED, LATER: sql})
+                self.assertEqual(result["outcome"], "failed")
+                self.assertEqual(len(result["findings"]), 1)
+        renamed = self.check({INIT: self.PINNED, LATER: still_open["renamed"]})["findings"][0]
+        self.assertIn("public.grant_credits(", renamed["actually"])
+
+    def test_each_overload_keeps_its_own_privileges(self):
+        short = ("create function public.add_credits(p_user uuid) returns void language sql security definer\n"
+                 "as $$ select 1 $$;\n")
+        revoke_long = "revoke execute on function public.add_credits(uuid, int) from public, anon, authenticated;\n"
+        result = self.check({INIT: short + self.PINNED + revoke_long})
+        self.assertEqual(result["outcome"], "failed")
+        self.assertIn("add_credits(p_user uuid)", result["findings"][0]["actually"])
+        revoke_short = "revoke execute on function public.add_credits(uuid) from public, anon, authenticated;\n"
+        self.assertEqual(self.check({INIT: short + self.PINNED + revoke_long + revoke_short})["outcome"], "passed")
+        # a new overload made with create or replace starts with the default privileges, not the other one's
+        replaced = short + revoke_short + self.PINNED.replace("create function", "create or replace function")
+        self.assertEqual(self.check({INIT: replaced})["outcome"], "failed")
+        # dropping one overload leaves the other
+        dropped = short + self.PINNED + "drop function public.add_credits(uuid);\n"
+        self.assertIn("add_credits(p_user uuid, p_amount int)",
+                      self.check({INIT: dropped})["findings"][0]["actually"])
 
 
 class LiveTest(unittest.TestCase):
