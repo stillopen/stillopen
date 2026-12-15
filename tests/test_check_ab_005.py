@@ -185,5 +185,66 @@ class ReviewTest(unittest.TestCase):
         self.assertTrue(result["findings"][0]["actually"].endswith("passes it to .limit() in get_users()."))
 
 
+class HuntTest(unittest.TestCase):
+    """Shapes found in review: imports under other names, tasks made from the project's coroutines, page sizes."""
+
+    def check(self, files):
+        with TempProject(files) as root:
+            return run_check(ab_005, root)
+
+    def test_blocking_calls_imported_under_other_names(self):
+        cases = {
+            "import requests as rq": ("rq.get('https://api.example/a')", "requests.get"),
+            "from requests import get": ("get('https://api.example/a')", "requests.get"),
+            "import time as clock": ("clock.sleep(1)", "time.sleep"),
+            "from subprocess import run": ("run(['ls'])", "subprocess.run"),
+        }
+        for imported, (call, label) in cases.items():
+            with self.subTest(imported):
+                source = route(call).replace("app = FastAPI()", imported + "\napp = FastAPI()")
+                result = self.check({API: source})
+                self.assertEqual(where(result), [(API, LINE + 1)])
+                self.assertIn("calls %s without await" % label, result["findings"][0]["actually"])
+        shadow = route("requests.get('https://api.example/a')").replace("import requests\n",
+                                                                        "from app import requests\n")
+        self.assertEqual(self.check({API: shadow})["outcome"], "passed")
+
+    def test_coroutines_of_the_project_handed_to_tasks_are_followed(self):
+        helper = ("async def fetch(url):\n    return requests.get(url).json()\n\n\n")
+        for body in ("await asyncio.gather(fetch('https://api.example/a'), fetch('https://api.example/b'))",
+                     "await asyncio.create_task(fetch('https://api.example/a'))",
+                     "await asyncio.wait_for(fetch('https://api.example/a'), 5)"):
+            with self.subTest(body):
+                source = route(body).replace("@app.get('/items')", helper + "@app.get('/items')")
+                result = self.check({API: source})
+                self.assertIn("calls fetch(), which uses requests.get", result["findings"][0]["actually"])
+        quiet = ("async def fetch(url):\n    async with httpx.AsyncClient() as client:\n"
+                 "        return (await client.get(url)).json()\n\n\n")
+        source = route("await asyncio.gather(fetch('https://api.example/a'))").replace(
+            "@app.get('/items')", quiet + "@app.get('/items')")
+        self.assertEqual(self.check({API: source})["outcome"], "passed")
+
+    def test_page_size_bounds_and_types(self):
+        query = "return db.execute(select(Item).limit(limit)).all()"
+        head = "from annotated_types import Le, Lt\nfrom pydantic import PositiveInt\n"
+        cases = {
+            "le": ("limit: Annotated[int, Le(100)] = 50", "passed"),
+            "lt": ("limit: Annotated[int, Lt(101)] = 50", "passed"),
+            "positive_int": ("limit: PositiveInt = 50", "failed"),
+        }
+        for name, (param, outcome) in cases.items():
+            with self.subTest(name):
+                source = route(query, kind="def", params=param).replace("app = FastAPI()", head + "app = FastAPI()")
+                self.assertEqual(self.check({API: source})["outcome"], outcome)
+
+    def test_what_a_log_line_says_is_no_sql(self):
+        said = ("logger.info(f'Listing items from cache with limit {limit}')\n    "
+                "print('rows from', limit, 'select limit')")
+        source = route(said, kind="def", params="limit: int = 50")
+        self.assertEqual(self.check({API: source})["outcome"], "passed")
+        query = route("print(db.execute(select(Item).limit(limit)).all())", kind="def", params="limit: int = 50")
+        self.assertEqual(where(self.check({API: query})), [(API, LINE - 1)])      # the parameter's line
+
+
 if __name__ == "__main__":
     unittest.main()

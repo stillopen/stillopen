@@ -1,4 +1,14 @@
-"""SEC-001: secrets in client bundles, public-prefixed env vars or committed env files."""
+"""SEC-001: secrets in client bundles, public-prefixed env vars or committed env files.
+
+An example env file (.env.example and the like) is committed on purpose: only a value in it
+that is a real key, and no Stripe test-mode key, is reported (_env_template).
+
+A value that is not a real key (sk_test_XXXX..., a run of zeros, "your-key-here", Supabase's
+published local-dev key) is no secret anywhere (placeholder).
+"""
+import base64
+import binascii
+import json
 import re
 
 from lib import finding, gitignore, jslex, redact, trace
@@ -26,6 +36,34 @@ _PLAIN_KIND = {
 
 def _plain(kind):
     return _PLAIN_KIND.get(kind, "secret key")
+
+
+_PLACEHOLDER = re.compile(r"(?i)x{6,}|0{8,}|your|example|dummy|fake|placeholder|redacted|changeme|replace")
+
+
+def _jwt_claims(value):
+    parts = value.split(".")
+    if len(parts) != 3:
+        return {}
+    try:
+        claims = json.loads(base64.urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4)))
+    except (ValueError, binascii.Error):
+        return {}
+    return claims if isinstance(claims, dict) else {}
+
+
+def placeholder(value):
+    """True for keys that are not real: sk_live_XXXX..., sk_live_0000..., or Supabase's published local-dev key."""
+    if value.startswith("eyJ"):
+        return _jwt_claims(value).get("iss") == "supabase-demo"
+    tail = value.split("_", 2)[-1]
+    return len(set(tail)) <= 3 or bool(_PLACEHOLDER.search(tail))
+
+
+def _real_kind(value):
+    """The kind of secret a value is (lib.redact.secret_kind), or None for one that is not real (placeholder)."""
+    kind = redact.secret_kind(value) if value else None
+    return None if kind is None or placeholder(value) else kind
 
 
 def _and(items):
@@ -72,7 +110,9 @@ def run(ctx, spec):
     public = {}
     for rel in ctx.files:
         base = rel.rsplit("/", 1)[-1]
-        if _ENV_FILE.match(base) and not _ENV_TEMPLATE.search(base):
+        if _ENV_FILE.match(base) and _ENV_TEMPLATE.search(base):
+            findings += _env_template(ctx, spec, rel, rules)
+        elif _ENV_FILE.match(base):
             findings += _env_file(ctx, spec, rel, rules, public)
         elif rel.endswith(JS_EXTS):
             findings += _code_file(ctx, spec, rel, vite, public)
@@ -110,7 +150,7 @@ def _env_file(ctx, spec, rel, rules, public):
         if not match:
             continue
         name, value = match.group(1), _env_value(match.group(2))
-        kind = redact.secret_kind(value) if value else None
+        kind = _real_kind(value)
         if _secret_name(name) or (kind and _public_prefix(name)):
             public.setdefault(name, (rel, number, kind))
         if kind:
@@ -140,6 +180,43 @@ def _env_file(ctx, spec, rel, rules, public):
     )]
 
 
+def _env_template(ctx, spec, rel, rules):
+    """An example env file (.env.example and the like) is committed on purpose, with empty values or placeholders: a
+    value in a real key's format that is no placeholder is a key leaked through it. Stripe test-mode keys are left
+    alone, as examples carry them on purpose, and so is a file .gitignore keeps out."""
+    secrets = []
+    for number, line in enumerate(ctx.read(rel).split("\n"), start=1):
+        match = _ENV_LINE.match(line)
+        if not match:
+            continue
+        value = _env_value(match.group(2))
+        kind = _real_kind(value)
+        if kind and not value.startswith(("sk_test_", "rk_test_")):
+            secrets.append((number, kind))
+    if not secrets or gitignore.ignored(rules, rel):
+        return []
+    kinds = sorted({kind for _, kind in secrets})
+    count = len(secrets)
+    loc = ctx.location(rel, secrets[0][0])
+    return [finding.make_finding(
+        spec, [loc], "code", key="env-template",
+        title="Real secret in an example env file",
+        should="An example env file holds only empty values or placeholders; real keys stay out of the repository.",
+        actually="%s, an example file meant to be committed, holds %d real secret value%s (%s)."
+        % (rel, count, "" if count == 1 else "s", ", ".join(kinds)),
+        headline="A real secret key is saved in your example settings file",
+        risk="Anyone who can see your code can copy your %s from the example file." % _and(
+            sorted({_plain(k) for k in kinds})),
+        fix_prompt="Fix {check_id}: in {path} line {line}, replace the real key with an empty value or a "
+                   "placeholder, and rotate the key it held.",
+        trace_steps=[
+            trace.step("flaw", "%d real secret value%s saved in %s" % (count, "s are" if count != 1 else " is", rel),
+                       loc),
+            trace.step("impact", "Anyone who can read the repository can copy the keys"),
+        ],
+    )]
+
+
 def _code_file(ctx, spec, rel, vite, public):
     tokens = ctx.tokens(rel)
     for token in tokens:
@@ -153,7 +230,7 @@ def _code_file(ctx, spec, rel, vite, public):
     for token in tokens:
         if token.kind != "str" or token.line in seen:
             continue
-        kind = redact.secret_kind(token.value)
+        kind = _real_kind(token.value)
         if not kind:
             continue
         seen.add(token.line)

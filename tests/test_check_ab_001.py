@@ -230,6 +230,38 @@ class ExpressTest(unittest.TestCase):
         everywhere = express(limiter + "app.use(loginLimiter);\n" + route % "")
         self.assertEqual(self.check({"server.js": everywhere})["outcome"], "passed")
 
+    def test_limiters_known_by_their_library_whatever_their_name(self):
+        """A reviewer's false positive: a limiter whose name does not say so (authLimit) was not seen."""
+        route = ('app.post("/api/login", %s async (req, res) => {\n'
+                 "  res.json({ ok: await bcrypt.compare(req.body.password, hashFor(req.body.email)) });\n});\n")
+        made = {
+            "require": 'const rateLimit = require("express-rate-limit");\n'
+                       "const authLimit = rateLimit({ windowMs: 15 * 60 * 1000, limit: 5 });\n",
+            "named_import": 'import { rateLimit } from "express-rate-limit";\n'
+                            "const authLimit = rateLimit({ windowMs: 15 * 60 * 1000, limit: 5 });\n",
+            "slow_down": 'const { slowDown } = require("express-slow-down");\n'
+                         "const authLimit = slowDown({ windowMs: 15 * 60 * 1000, delayAfter: 1 });\n",
+        }
+        for name, limiter in made.items():
+            with self.subTest(name):
+                on_route = express(limiter + route % "authLimit,")
+                self.assertEqual(self.check({"server.js": on_route})["outcome"], "passed")
+                on_prefix = express(limiter + 'app.use("/api/login", authLimit);\n' + route % "")
+                self.assertEqual(self.check({"server.js": on_prefix})["outcome"], "passed")
+        shared = {"middleware/limits.js": made["require"] + "module.exports = { authLimit };\n",
+                  "server.js": express('const { authLimit } = require("./middleware/limits");\n'
+                                       + route % "authLimit,")}
+        self.assertEqual(self.check(shared)["outcome"], "passed")
+
+    def test_middleware_that_is_no_limiter_still_fails(self):
+        route = ('app.post("/api/login", %s async (req, res) => {\n'
+                 "  res.json({ ok: await bcrypt.compare(req.body.password, hashFor(req.body.email)) });\n});\n")
+        own = "const authLimit = sizeCheck({ limit: 5 });\n"
+        self.assertEqual(self.check({"server.js": express(own + route % "authLimit,")})["outcome"], "failed")
+        elsewhere = ('const rateLimit = require("express-rate-limit");\nconst authLimit = rateLimit({ limit: 5 });\n'
+                     'app.use("/api/orders", authLimit);\n')
+        self.assertEqual(self.check({"server.js": express(elsewhere + route % "")})["outcome"], "failed")
+
 
 if __name__ == "__main__":
     unittest.main()

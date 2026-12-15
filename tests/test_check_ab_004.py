@@ -164,5 +164,67 @@ class ReviewTest(unittest.TestCase):
                 self.assertEqual(self.check({API: model(field)})["outcome"], "failed")
 
 
+class HuntTest(unittest.TestCase):
+    """Shapes found in review: Pydantic's other ways to set config, validators and types."""
+
+    def check(self, files):
+        with TempProject(files) as root:
+            return run_check(ab_004, root)
+
+    def test_finite_by_class_argument_dataclass_config_or_annotated_validator(self):
+        finite = ("import math\nfrom pydantic import AfterValidator\n\n\ndef finite(value):\n"
+                  "    if not math.isfinite(value):\n        raise ValueError('not a number')\n    return value\n\n\n")
+        cases = {
+            "class_argument": HEAD + "class Body(BaseModel, allow_inf_nan=False):\n    amount: float\n" + ROUTE,
+            "dataclass_config": HEAD + "from pydantic.dataclasses import dataclass\n\n\n"
+                                       "@dataclass(config=ConfigDict(allow_inf_nan=False))\nclass Body:\n"
+                                       "    amount: float\n" + ROUTE,
+            "with_config": HEAD + "from dataclasses import dataclass\nfrom pydantic import with_config\n\n\n"
+                                  "@with_config({'allow_inf_nan': False})\n@dataclass\nclass Body:\n"
+                                  "    amount: float\n" + ROUTE,
+            "after_validator": HEAD + finite + "class Body(BaseModel):\n"
+                                               "    amount: Annotated[float, AfterValidator(finite)]\n" + ROUTE,
+            "lambda_validator": HEAD + "import math\nfrom pydantic import AfterValidator\n\n\nclass Body(BaseModel):\n"
+                                       "    amount: Annotated[float, AfterValidator(lambda v: v if math.isfinite(v) "
+                                       "else 0.0)]\n" + ROUTE,
+            "bounded_alias": HEAD + "Money = Annotated[float, Field(gt=0, lt=1e9)]\n\n\nclass Body(BaseModel):\n"
+                                    "    amount: Money\n" + ROUTE,
+            "decimal_alias": HEAD + "Money = Decimal\n\n\nclass Body(BaseModel):\n    amount: Money\n" + ROUTE,
+        }
+        for name, source in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.check({API: source})["outcome"], "passed")
+
+    def test_floats_behind_other_names_and_types(self):
+        cases = {
+            "strict_float": (HEAD.replace("confloat", "confloat, StrictFloat")
+                             + "class Body(BaseModel):\n    amount: StrictFloat\n" + ROUTE, 9, "high"),
+            "alias": (HEAD + "Money = Annotated[float, Field(gt=0)]\n\n\nclass Body(BaseModel):\n    amount: Money\n"
+                      + ROUTE, 12, "medium"),
+            "dataclass": (HEAD + "from dataclasses import dataclass\n\n\n@dataclass\nclass Body:\n"
+                                 "    amount: float\n" + ROUTE, 13, "high"),
+            "other_validator": (HEAD + "from pydantic import AfterValidator\n\n\nclass Body(BaseModel):\n"
+                                       "    amount: Annotated[float, AfterValidator(round)]\n" + ROUTE, 12, "high"),
+        }
+        for name, (source, line, severity) in cases.items():
+            with self.subTest(name):
+                result = self.check({API: source})
+                self.assertEqual(where(result), [(API, line)])
+                self.assertEqual(result["findings"][0]["severity"], severity)
+        imported = {"api/types.py": "from typing import Annotated\nfrom pydantic import Field\n\n"
+                                    "Money = Annotated[float, Field(ge=0)]\n",
+                    API: HEAD + "from api.types import Money\n\n\nclass Body(BaseModel):\n    amount: Money\n" + ROUTE}
+        self.assertEqual(where(self.check(imported)), [(API, 12)])
+
+    def test_a_model_validator_counts_for_the_fields_it_names(self):
+        source = model("amount: float\n    tip: float\n\n    @model_validator(mode='after')\n    def finite(self):\n"
+                       "        if not math.isfinite(self.tip):\n            raise ValueError('not a number')\n"
+                       "        return self").replace("app = FastAPI()", "import math\nfrom pydantic import "
+                                                                         "model_validator\napp = FastAPI()")
+        result = self.check({API: source})
+        self.assertEqual(len(result["findings"]), 1)
+        self.assertTrue(result["findings"][0]["actually"].startswith("Body.amount "))
+
+
 if __name__ == "__main__":
     unittest.main()
