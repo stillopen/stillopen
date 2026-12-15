@@ -135,6 +135,95 @@ class CodeTest(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(self.outcome(rel, text), "passed")
 
+    def test_tests_whose_if_refuses(self):
+        """Reported: a .vercel.app regex or suffix test whose if refuses the preview."""
+        regex = "/" + BS + ".vercel" + BS + ".app$/"
+        express = "app.use((req, res, next) => {\n  const origin = req.headers.origin ?? '';\n%s\n  next();\n});\n"
+        passing = {
+            "a regex, 403": ("middleware.ts", "export function middleware(req) {\n  const origin = req.headers.get("
+                                              "'origin') ?? '';\n  if (" + regex + ".test(origin)) return new Response("
+                                              "'no', { status: 403 });\n}\n"),
+            "a regex, a block": ("server.ts", express % ("  if (" + regex + ".test(origin)) {\n    return "
+                                                         "res.status(403).end();\n  }")),
+            "a suffix, 403": ("server.ts", express % "  if (origin.endsWith('.vercel.app')) return res.sendStatus(403);"),
+            "a suffix, throw": ("lib/cors.ts", "export function check(origin: string) {\n  if (origin.endsWith("
+                                               "'.vercel.app')) throw new Error('previews not allowed');\n}\n"),
+            "a cors callback's error": ("server.ts", "app.use(cors({ origin: (origin, cb) => {\n  if (" + regex
+                                        + ".test(origin)) return cb(new Error('no'));\n  cb(null, ALLOWED.includes("
+                                          "origin));\n}, credentials: true }));\n"),
+            "python, raise": ("cors.py", "def check(origin):\n    if origin.endswith('.vercel.app'):\n"
+                                         "        raise HTTPException(status_code=403)\n    return True\n"),
+            "python, return False": ("cors.py", "def allowed(origin):\n    if origin.endswith('.vercel.app'):\n"
+                                                "        return False\n    return origin in ALLOWED\n"),
+            "a redirect away": ("middleware.ts", "export function middleware(req) {\n  const redirectTo = '/';\n"
+                                                 "  if (" + regex + ".test(req.headers.get('host') ?? '')) return "
+                                                 "NextResponse.redirect(new URL('https://app.example.com'));\n}\n"),
+            "python, a redirect away": ("views.py", "def view(request):\n    origin = request.headers.get('origin', '')"
+                                                    "\n    if origin.endswith('.vercel.app'):\n        return redirect("
+                                                    "'https://app.example.com')\n    return ok()\n"),
+        }
+        for name, (rel, text) in passing.items():
+            with self.subTest(name):
+                self.assertEqual(self.outcome(rel, text), "passed")
+        failing = {
+            "a regex that grants": ("server.ts", express % ("  if (" + regex + ".test(origin)) {\n    res.setHeader("
+                                                            "'Access-Control-Allow-Origin', origin);\n  }")),
+            "a negated regex that refuses": ("server.ts", express % ("  if (!" + regex + ".test(origin)) return "
+                                                                     "res.status(403).end();")),
+            "a suffix that grants": ("server.ts", express % ("  if (origin.endsWith('.vercel.app')) res.setHeader("
+                                                             "'Access-Control-Allow-Origin', origin);")),
+            "a negated suffix that refuses": ("server.ts", express % "  if (!origin.endsWith('.vercel.app')) return "
+                                                                     "res.sendStatus(403);"),
+            "a redirect to it": ("server.ts", "app.get('/login', (req, res) => {\n  const next = String(req.query.next);"
+                                              "\n  if (next.endsWith('.vercel.app')) return res.redirect(next);\n"
+                                              "  res.redirect('/');\n});\n"),
+            "a redirect to the tested address, a regex": ("server.ts", "app.get('/login', (req, res) => {\n"
+                                                                       "  const redirectTo = String(req.query.next);\n"
+                                                                       "  if (" + regex + ".test(redirectTo)) return "
+                                                                       "res.redirect(redirectTo);\n  res.redirect('/');"
+                                                                       "\n});\n"),
+            "python, a redirect to the tested address": ("views.py", "def view(request):\n    redirect_to = request.GET."
+                                                                     "get('next', '')\n    if redirect_to.endswith("
+                                                                     "'.vercel.app'):\n        return redirect("
+                                                                     "redirect_to)\n    return ok()\n"),
+            "python, grants": ("cors.py", "def allowed(origin):\n    if origin.endswith('.vercel.app'):\n"
+                                          "        return True\n    return False\n"),
+            "python, a negated test that returns": ("cors.py", "def add_cors(response, origin):\n    if not origin."
+                                                               "endswith('.vercel.app'):\n        return\n"
+                                                               "    response.headers['Access-Control-Allow-Origin'] = "
+                                                               "origin\n"),
+        }
+        for name, (rel, text) in failing.items():
+            with self.subTest(name):
+                self.assertEqual(self.outcome(rel, text), "failed")
+
+    def test_wildcards_the_framework_reads(self):
+        """Django's CSRF_TRUSTED_ORIGINS and better-auth's trustedOrigins take "https://*.example.com" for every
+        subdomain (Django settings reference; better-auth options reference)."""
+        failing = {
+            "django": ("site/settings.py", "CSRF_TRUSTED_ORIGINS = ['https://*.vercel.app']\n"),
+            "django, added": ("site/settings.py", "CSRF_TRUSTED_ORIGINS = []\n"
+                                                  "CSRF_TRUSTED_ORIGINS += ['https://*.vercel.app']\n"),
+            "better-auth": ("lib/auth.ts", 'import { betterAuth } from "better-auth";\nexport const auth = betterAuth({'
+                                           '\n  trustedOrigins: ["https://*.vercel.app"],\n});\n'),
+        }
+        for name, (rel, text) in failing.items():
+            with self.subTest(name):
+                self.assertEqual(self.outcome(rel, text), "failed")
+        passing = {
+            "django, one host": ("site/settings.py", "CSRF_TRUSTED_ORIGINS = ['https://acme.vercel.app']\n"),
+            "django-cors-headers, exact": ("site/settings.py", "CORS_ALLOWED_ORIGINS = ['https://*.vercel.app']\n"),
+            "better-auth, one host": ("lib/auth.ts", 'import { betterAuth } from "better-auth";\nexport const auth = '
+                                                     'betterAuth({\n  trustedOrigins: ["https://acme.vercel.app"],\n'
+                                                     "});\n"),
+            "trustedOrigins of something else": ("lib/x.ts", 'export const config = { trustedOrigins: '
+                                                             '["https://*.vercel.app"] };\n'),
+            "in a comment": ("site/settings.py", "# CSRF_TRUSTED_ORIGINS = ['https://*.vercel.app']\n"),
+        }
+        for name, (rel, text) in passing.items():
+            with self.subTest(name):
+                self.assertEqual(self.outcome(rel, text), "passed")
+
     def test_other_uses_pass(self):
         cases = {
             "fixed_host": ("lib/cors.ts", "export const allowedOrigins = [/^https:" + BS + "/" + BS + "/acme" + BS

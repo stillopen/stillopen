@@ -96,6 +96,26 @@ class ReviewTest(unittest.TestCase):
         with TempProject(files) as root:
             return run_check(app_001, root)
 
+    def test_a_cached_list_cut_to_a_length(self):
+        """Reported: a memo cache read into a local, then if len(items) > limit: items = items[:limit]."""
+        memo = ("_cache = {}\n\n\n@app.get('/items')\ndef items(limit: int = 20):\n    items = _cache.get('items')\n"
+                "    if items is None:\n        items = load()\n        _cache['items'] = items\n%s    return items\n")
+        for name, cut in (("a slice", "    if len(items) > limit:\n        items = items[:limit]\n"),
+                          ("the last ones", "    if len(items) >= limit:\n        items = items[-limit:]\n"),
+                          ("del", "    if len(items) > limit:\n        del items[limit:]\n")):
+            with self.subTest(name):
+                self.assertEqual(self.check(dict(WORKERS, **{API: HEAD + memo % cut}))["outcome"], "passed")
+        for name, cut in (("a refusal beside the cut", "    if len(items) > limit:\n        items = items[:limit]\n"
+                                                       "        return {'error': 'too many'}\n"),
+                          ("an else", "    if len(items) > limit:\n        items = items[:limit]\n    else:\n"
+                                      "        return {'error': 'too few'}\n")):
+            with self.subTest(name):
+                self.assertEqual(self.check(dict(WORKERS, **{API: HEAD + memo % cut}))["outcome"], "failed")
+        attempts = ("_attempts = {}\n\n\n@app.post('/login')\ndef login(ip: str):\n"
+                    "    tries = _attempts.setdefault(ip, [])\n    tries.append(1)\n    if len(tries) > 5:\n"
+                    "        return {'error': 'slow down'}\n    return {}\n")
+        self.assertEqual(where(self.check(dict(WORKERS, **{API: HEAD + attempts}))), [(API, 3)])
+
     def test_caches_shadows_and_caps_are_left_alone(self):
         python = {
             "fill": "_cache = {}\n\n\n@app.get('/price')\ndef price(sku: str):\n    if sku not in _cache:\n"

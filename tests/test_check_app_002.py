@@ -179,6 +179,58 @@ class ReviewTest(unittest.TestCase):
                   "    db.add(User(**payload))\n")
         self.assertEqual(where(self.check({"app/models.py": sqlmodel, "app/users.py": create})), [("app/users.py", 9)])
 
+    def test_keys_taken_out_before_the_rest(self):
+        """Reported: const { id, plan, role, ...changes } = await req.json(), then update(changes)."""
+        migration = (MIGRATION[0], "create table public.profiles (id uuid primary key, display_name text, plan text, "
+                                   "role text);\n")
+        admin = ("lib/admin.ts", 'import { createClient } from "@supabase/supabase-js";\nexport const supabaseAdmin = '
+                                 "createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, "
+                                 "process.env.SUPABASE_SERVICE_ROLE_KEY!);\n")
+        next_route = NEXT.replace("@/lib/supabaseAdmin", "@/lib/admin")
+        update = '  await supabaseAdmin.from("profiles").update(%s).eq("id", user.id);\n'
+
+        def outcome(body):
+            files = {migration[0]: migration[1], admin[0]: admin[1], ROUTE: next_route % body}
+            return self.check(files)
+
+        cases = {
+            "the reported case": ("  const { id, plan, role, ...changes } = await req.json();\n" + update % "changes",
+                                  "passed"),
+            "renamed keys": ("  const { plan: p, role: r, ...changes } = await req.json();\n" + update % "changes",
+                             "passed"),
+            "the rest of a stored body": ("  const body = await req.json();\n  const { plan, role, ...changes } = body;\n"
+                                          + update % "changes", "passed"),
+            "the rest spread again": ("  const { plan, role, ...changes } = await req.json();\n"
+                                      + update % "{ ...changes, updated_at: new Date() }", "passed"),
+            "role left in": ("  const { id, plan, ...changes } = await req.json();\n" + update % "changes", "failed"),
+            "the body itself": ("  const body = await req.json();\n  const { plan, role, ...changes } = body;\n"
+                                + update % "body", "failed"),
+        }
+        for name, (body, expected) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(outcome(body)["outcome"], expected)
+        found = outcome(cases["role left in"][0])["findings"][0]
+        self.assertTrue(found["actually"].endswith("so a user can set role."), found["actually"])
+
+    def test_model_dump_include(self):
+        model = ("from fastapi import APIRouter\nfrom pydantic import BaseModel\nrouter = APIRouter()\n"
+                 "_client = create_client(URL, 'SUPABASE_SERVICE_ROLE_KEY')\n\n\nclass Changes(BaseModel):\n"
+                 "    display_name: str\n    plan: str = 'free'\n\n\n@router.patch('/profile')\n"
+                 "def update(changes: Changes):\n%s")
+        update = "    _client.table('profiles').update(%s).eq('id', 'x').execute()\n"
+        cases = {
+            "include": (update % "changes.model_dump(include={'display_name'})", "passed"),
+            "include held in a name": ("    data = changes.dict(include={'display_name'})\n" + update % "data",
+                                       "passed"),
+            "include with the paid field": (update % "changes.model_dump(include={'display_name', 'plan'})", "failed"),
+            "include from a name": ("    fields = {'display_name'}\n" + update % "changes.model_dump(include=fields)",
+                                    "failed"),
+        }
+        for name, (body, expected) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.check({MIGRATION[0]: MIGRATION[1], "app/p.py": model % body})["outcome"],
+                                 expected)
+
     def test_row_security_clients_and_admin_routes(self):
         rls = ('import { createClient } from "@/utils/supabase/server";\nexport async function PATCH(req: Request) {\n'
                "  const supabase = await createClient();\n  const body = await req.json();\n"
