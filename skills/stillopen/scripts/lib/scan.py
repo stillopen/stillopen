@@ -1182,8 +1182,8 @@ def _p12_finding(scan, route, path, mine, theirs, whole=True, evidence=None):
              trace.step("request", "As the %s account, whose record it is, it answered %d" % (mine.account.name,
                                                                                             mine.status),
                         owner, verdict="safe", event=mine.event),
-             trace.step("request", "As the %s account it answered %d with %s the record (%s)"
-                        % (theirs.account.name, theirs.status, "the same" if whole else "part of",
+             trace.step("request", "As the %s account it answered %d with %s record (%s)"
+                        % (theirs.account.name, theirs.status, "the same" if whole else "part of the",
                            json_keys(theirs.json())), other, verdict="unsafe", event=theirs.event),
              trace.step("impact", "Any signed-in account reads other accounts' records by changing the id")]
     return finding.make_finding(

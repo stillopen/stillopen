@@ -10,9 +10,9 @@ Version `0.1.0-dev`, the work towards the first release, 0.1.0. It needs Python 
 ### Added
 
 - **Checks.** 57 checks in eleven areas read the code, migrations and workflows and, with your consent, the provider
-  settings and the domain's DNS records: logins and sessions, payments and checkout, messages from other services,
-  paid features, the database, abuse and limits, secret keys, website settings, build and deploy, how the app
-  behaves, and email and domain. Each check has CWE and OWASP ASVS 5.0 references, an exploit path, a fix ready to
+  settings and the domain's DNS records: authentication and sessions, payments and checkout, webhooks, paywall and
+  access control, database and row-level security, rate limiting and abuse, secrets, web configuration, CI/CD,
+  application logic, and email and DNS. Each check has CWE and OWASP ASVS 5.0 references, an exploit path, a fix ready to
   paste into Claude, log signals and a Sigma rule validated with pySigma. The full list is in
   [docs/checks.md](docs/checks.md).
 - **Reasoning.** A reasoning check in which Claude reads the code for what a pattern cannot see. A note that cites a

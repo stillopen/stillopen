@@ -257,7 +257,7 @@ class RealWorldTest(unittest.TestCase):
         refuse = ("export async function prepareDeletion(userId: string) {\n"
                   "  const running = await countRunning(subscription, userId);\n"
                   "  if (running > 0) throw new APIError(\"BAD_REQUEST\", { message: \"Cancel first\" });\n}\n")
-        refusing = dict(base, **{"lib/auth.ts": self.server(
+        refusing = dict(base, **{"lib/auth.ts": 'import { prepareDeletion } from "./delete";\n' + self.server(
             "{ enabled: true, beforeDelete: (user) => prepareDeletion(user.id) }"), "lib/delete.ts": refuse})
         self.assertEqual(self.check(refusing)["outcome"], "passed")
         cancelling = dict(base, **{"lib/auth.ts": self.server(
@@ -265,14 +265,16 @@ class RealWorldTest(unittest.TestCase):
             "        await stripe.subscriptions.cancel(await subOf(user.id));\n      },\n    }")})
         self.assertEqual(self.check(cancelling)["outcome"], "passed")
         named = dict(base, **{"lib/auth.ts": 'import { deletion } from "./deletion";\n' + self.server("deletion"),
-                              "lib/deletion.ts": "export const deletion = { enabled: true, beforeDelete: prepareDeletion };\n",
+                              "lib/deletion.ts": ('import { prepareDeletion } from "./delete";\n'
+                                                  "export const deletion = { enabled: true, beforeDelete: prepareDeletion };\n"),
                               "lib/delete.ts": refuse})
         self.assertEqual(self.check(named)["outcome"], "passed")
         self.assertEqual(self.check(dict(base, **{"lib/auth.ts": self.server("{ enabled: false }")}))["outcome"],
                          "passed", "deletion switched off")
         typed = dict(base, **{
             "lib/auth.ts": 'import { deletion } from "./deletion";\n' + self.server("deletion"),
-            "lib/deletion.ts": ("export const beforeDeletion: NonNullable<Config[\"beforeDelete\"]> = async (user) => {\n"
+            "lib/deletion.ts": ('import { deleteOrganization } from "./org";\n'
+                                "export const beforeDeletion: NonNullable<Config[\"beforeDelete\"]> = async (user) => {\n"
                                 "  await deleteOrganization(user.id);\n};\n"
                                 "export const deletion = { enabled: true, beforeDelete: beforeDeletion } satisfies Config;\n"),
             "lib/org.ts": ("export const deleteOrganization = async (id: string) => {\n  await cleanupCustomer(id);\n};\n"

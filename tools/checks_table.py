@@ -1,6 +1,7 @@
 """Write docs/checks.md, the list of every check, from the check documents.
 
-Areas use the report's own names (scripts/lib/viewmodel.py), in the report's order.
+Areas are listed in the report's order (scripts/lib/viewmodel.py), under the technical names below; the report's
+plain view keeps its own, plainer names.
 tests/test_docs.py fails when the file is out of date, so run this after adding or
 changing a check.
 
@@ -19,11 +20,18 @@ from lib import viewmodel  # noqa: E402
 OUT = os.path.join(ROOT, "docs", "checks.md")
 SEVERITY = {"critical": "Critical", "high": "High", "medium": "Medium", "low": "Low", "info": "Info"}
 FOUND_BY = {"code": "code", "config": "settings", "reasoning": "reasoning", "probe": "live test"}
+# The docs' name for each of the report's areas.
+LABELS = {
+    "auth": "Authentication and sessions", "payments": "Payments and checkout", "webhooks": "Webhooks",
+    "paywall": "Paywall and access control", "database": "Database and row-level security", "secrets": "Secrets",
+    "config": "Web configuration", "ci": "CI/CD", "mail": "Email and DNS", "native": "Mobile apps",
+    "app": "Application logic", "abuse": "Rate limiting and abuse",
+}
 
 
 def areas():
-    """{category: label} in the report's order: the view model's names, which every page of the report shows."""
-    return dict(viewmodel.AREAS)
+    """{category: label} in the report's order, with the docs' names."""
+    return {category: LABELS.get(category, name) for category, name in viewmodel.AREAS.items()}
 
 
 def cell(text):

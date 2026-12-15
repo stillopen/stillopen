@@ -26,7 +26,6 @@ passed to. A Supabase query is left alone: the Data API returns at most 1,000 ro
 default (max_rows).
 """
 import ast
-import posixpath
 import re
 import weakref
 
@@ -61,17 +60,16 @@ _CACHE = weakref.WeakKeyDictionary()
 
 def run(ctx, spec):
     findings = []
-    defs = events.definitions(ctx)
     for handler in handlers.handlers(ctx):
         if handler.framework != "fastapi":
             continue
         route = "%s %s" % (handler.method, handler.path)
         here = ctx.location(handler.file, handler.line)
         if isinstance(handler.body, ast.AsyncFunctionDef):
-            hit = _blocking_in_route(ctx, defs, handler)
+            hit = _blocking_in_route(ctx, handler)
             if hit is not None:
                 findings.append(_blocking_finding(ctx, spec, handler, route, here, hit))
-        for arg, target, rel, line in _unbounded_pages(ctx, defs, handler.file, handler.body):
+        for arg, target, rel, line in _unbounded_pages(ctx, handler.file, handler.body):
             spot = ctx.location(handler.file, arg.lineno)
             findings.append(finding.make_finding(
                 spec, [spot], "code", key="page:%s:%s" % (route, arg.arg),
@@ -123,29 +121,22 @@ def _imports(ctx, rel):
     return store[rel]
 
 
-def _stem(rel):
-    stem = posixpath.splitext(posixpath.basename(rel))[0]
-    return posixpath.basename(posixpath.dirname(rel)) if stem == "__init__" else stem
-
-
-def _resolve(ctx, defs, rel, call):
-    """[(file, function)] for a call to a function of the project: in the same module or the one it is imported from."""
+def _resolve(ctx, rel, call):
+    """[(file, function)] for a call to a function of the project, bound as Python binds names (events.resolve): the
+    module's own function, the one it imports, a method of self, a function of a project module it names."""
     func = call.func
     if isinstance(func, ast.Name):
-        name, module = func.id, _imports(ctx, rel).get(func.id, "")
-    elif isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
-        name, module = func.attr, _imports(ctx, rel).get(func.value.id, func.value.id)
+        name, receiver = func.id, ()
+    elif isinstance(func, ast.Attribute):
+        chain, value = [], func.value
+        while isinstance(value, ast.Attribute):
+            chain.insert(0, value.attr)
+            value = value.value
+        chain.insert(0, value.id if isinstance(value, ast.Name) else None)
+        name, receiver = func.attr, tuple(chain)
     else:
         return []
-    found = [(other, body) for other, language, body in defs.get(name, ()) if language == "py"]
-    if isinstance(func, ast.Name):
-        same = [item for item in found if item[0] == rel]
-        if same:
-            return same
-    parts = [part for part in module.split(".") if part]
-    if not parts:
-        return []
-    return [item for item in found if item[0] != rel and _stem(item[0]) in parts]
+    return [(other, body) for other, language, body in events.resolve(ctx, rel, name, receiver) if language == "py"]
 
 
 # Blocking calls
@@ -251,7 +242,7 @@ def _calls_on_loop(function):
     return found, waited
 
 
-def _blocking_in_route(ctx, defs, handler):
+def _blocking_in_route(ctx, handler):
     """(call text, line, helper or None) for the first blocking call; helper is (label, file, line)."""
     imported = _imports(ctx, handler.file)
     calls, waited = _calls_on_loop(handler.body)
@@ -260,7 +251,7 @@ def _blocking_in_route(ctx, defs, handler):
         if label is not None:
             return label, call.lineno, None
     for call, kind in [(c, ast.FunctionDef) for c in calls] + [(c, ast.AsyncFunctionDef) for c in waited]:
-        for other, body in _resolve(ctx, defs, handler.file, call):
+        for other, body in _resolve(ctx, handler.file, call):
             if not isinstance(body, kind):
                 continue
             helper_imports = _imports(ctx, other)
@@ -340,7 +331,7 @@ def _capped(function, name):
     return False
 
 
-def _unbounded_pages(ctx, defs, rel, function):
+def _unbounded_pages(ctx, rel, function):
     """(arg, where it goes, file, line) for page-size parameters with no upper bound that reach a query limit."""
     found = []
     defaults = _defaults(function)
@@ -353,7 +344,7 @@ def _unbounded_pages(ctx, defs, rel, function):
         if target is not None:
             found.append((arg, target[0], rel, target[1]))
             continue
-        passed = _passed_on(ctx, defs, rel, function, arg.arg)
+        passed = _passed_on(ctx, rel, function, arg.arg)
         if passed is not None:
             found.append((arg,) + passed)
     return found
@@ -398,12 +389,12 @@ def _limit_target(function, name):
     return None
 
 
-def _passed_on(ctx, defs, rel, function, name):
+def _passed_on(ctx, rel, function, name):
     """(what, file, line) when the name is passed to a project function where it reaches a query limit."""
     for node in ast.walk(function):
         if not isinstance(node, ast.Call):
             continue
-        for other, callee in _resolve(ctx, defs, rel, node):
+        for other, callee in _resolve(ctx, rel, node):
             params = [a.arg for a in callee.args.args]
             targets = [kw.arg for kw in node.keywords if kw.arg and _is(kw.value, name)]
             targets += [params[i] for i, value in enumerate(node.args) if _is(value, name) and i < len(params)]

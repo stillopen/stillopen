@@ -124,7 +124,7 @@ class DocsTest(unittest.TestCase):
         self.assertIn("%d Sigma rules run over" % total, readme)
         self.assertIn("a pack of %d hunt rules" % pack, readme)
         self.assertIn("a pack of %d hunt rules" % pack, read("skills/stillopen/references/hunt.md"))
-        rows = re.findall(r"\n\| [^|\n]+ \| (\d+) \| [^|\n]+ \|", readme.split("## Hunting your logs", 1)[1])
+        rows = re.findall(r"\n\| [^|\n]+ \| (\d+) \| [^|\n]+ \|", readme.split("## Log hunting", 1)[1])
         self.assertEqual(sum(int(count) for count in rows), pack)
 
     def test_the_readme_install_commands_match_the_manifests(self):
@@ -161,8 +161,14 @@ class DocsTest(unittest.TestCase):
                 self.assertTrue(os.path.exists(os.path.normpath(os.path.join(folder, target))), (rel, target))
 
     def test_house_style(self):
+        """Plain statements of what the tool does: no sales words."""
+        words = ("AI-powered", "purple-team", "blazing", "seamless", "effortless", "supercharge", "unleash",
+                 "game-changing", "cutting-edge", "world-class", "revolutionary", "next-generation", "state-of-the-art",
+                 "attack your", "catch the attack")
         for rel in DOCUMENTS:
-            self.assertFalse("AI-powered" in read(rel), "%s says AI-powered" % rel)
+            text = read(rel).lower()
+            for word in words:
+                self.assertNotIn(word.lower(), text, "%s says %s" % (rel, word))
 
     def test_no_em_dash_anywhere(self):
         from test_layout import repo_text_files
@@ -170,26 +176,6 @@ class DocsTest(unittest.TestCase):
         for path in repo_text_files():
             with open(path, encoding="utf-8", errors="replace") as handle:
                 self.assertFalse(dash in handle.read(), "%s has an em dash" % os.path.relpath(path, ROOT))
-
-
-# A finding shaped as the demo's showcase, with made-up values.
-SHOWCASE = {
-    "check_id": "PW-001", "severity": "high", "cwe": [201], "title": "Paid report sent to free users",
-    "trace": [
-        {"kind": "entry", "text": "The API answers every signed-in user", "location": {"path": "api/report.ts", "line": 3}},
-        {"kind": "flaw", "text": "It sends the paid report whatever the plan",
-         "location": {"path": "api/report.ts", "line": 9}},
-        {"kind": "request", "text": "As the free account, /api/report answered with report, the same as the paid account got",
-         "location": {"path": "GET /api/report as the free account",
-                      "snippet": "HTTP 200\nthe same as the paid account: report"}},
-    ],
-    "detection": {"sigma_rule": "title: Paid field served to a free account\nlogsource:\n    product: webapp\n"
-                                "detection:\n    selection:\n        event: paid_field_served\n        plan: free\n"
-                                "    condition: selection\nlevel: high\n"},
-    "hunt": {"hits": 3, "sources": ["App logs"], "first": "2026-12-02T09:00:00Z", "last": "2026-12-02T11:30:00Z"},
-    "fix": {"explanation": "Decide on the server: send the report only to paid plans, and show the upgrade prompt "
-                           "otherwise."},
-}
 
 
 def alt_of(readme, src):
@@ -217,136 +203,124 @@ def in_order(text, words):
     return -1 not in places and places == sorted(places)
 
 
+def section(readme, heading):
+    """The README's section under this heading, up to the next one."""
+    return readme.split("\n## %s\n" % heading, 1)[1].split("\n## ", 1)[0]
+
+
 class ImagesTest(unittest.TestCase):
-    """The README's images draw the words their alt texts say, and the loop with no step that is not built."""
+    """The README's images draw what their alt texts say, with the counts from the code."""
 
-    def test_the_banner_draws_its_words_and_the_loop(self):
-        data = dict(counts(), showcase=SHOWCASE)
-        self.assertEqual(readme_assets.LOOP, ("Find", "Prove", "Detect", "Hunt", "Respond"))
-        self.assertEqual(sum(count for _side, count in readme_assets.SIDES), len(readme_assets.LOOP))
-        for social, width, height in ((False, 880, 440), (True, 1280, 640)):
-            with self.subTest(social=social):
-                text = visible(readme_assets.banner_html("light", data, width, height, social))
-                for words in (readme_assets.TAGLINE,) + readme_assets.HEADLINE + (readme_assets.PITCH,):
-                    self.assertIn(words, text)
-                for number, label in ((data["checks"], "checks"), (data["probes"], "live probes"),
-                                      (data["rules"], "Sigma rules")):
-                    self.assertIn("%d %s" % (number, label), text)
-                self.assertTrue(in_order(text, ["%02d %s" % pair for pair in enumerate(readme_assets.LOOP, 1)]), text)
-                self.assertIn(" ".join(name for name, _count in readme_assets.SIDES) + " 01 Find", text)
-                self.assertNotIn("watch", text.lower())
-                self.assertNotIn(chr(0x2014), text)
+    def test_the_counts_are_the_code_s(self):
+        self.assertEqual(readme_assets.counts(), counts())
 
-    def test_the_banner_card_takes_each_line_from_the_finding(self):
-        self.assertEqual(readme_assets.loop_rows(SHOWCASE), [
-            ("Find", "It sends the paid report whatever the plan", "api/report.ts:9", False),
-            ("Prove", "As the free account, /api/report answered with report", "HTTP 200, the same as the paid account",
-             False),
-            ("Detect", "Paid field served to a free account", "event: paid_field_served, plan: free", False),
-            ("Hunt", "3 hits in your app logs", "2 Dec 2026, 09:00 to 11:30 UTC", True),
-            ("Respond", "Decide on the server: send the report only to paid plans", "Copy fix for Claude", False),
-        ])
-        self.assertEqual(readme_assets.span("2026-12-02T23:10:00Z", "2026-12-03T01:00:00Z"), "2 Dec to 3 Dec 2026")
-
-    def test_the_banner_alt_says_what_the_banner_draws(self):
-        alt = alt_of(read("README.md"), "docs/assets/banner-light.png")
-        self.assertTrue(alt, "positive control: the banner's alt text was found")
-        for words in (readme_assets.TAGLINE,) + readme_assets.HEADLINE + (readme_assets.PITCH,):
-            self.assertIn(words, alt)
-        self.assertIn("%(checks)d checks, %(probes)d live probes, %(rules)d Sigma rules and no dependencies" % counts(),
-                      alt)
-        self.assertTrue(in_order(alt, list(readme_assets.LOOP)), alt)
-        self.assertNotRegex(alt, r"(?i)\bwatch")
-        self.assertNotIn(chr(0x2014), alt)
-
-    def figures(self):
-        """What the flow counts, from the code: the image's counts, the log sources and the areas."""
-        from lib import logsources
-        areas = readme_assets.area_counts()
-        return dict(counts(), sources=len(logsources.SOURCES), areas=len(areas)), areas
-
-    def figure(self, item, figures):
-        """A step's count and the words under it, as the flow draws them."""
-        if item["figure"] in figures:
-            return "%d %s" % (figures[item["figure"]], item["label"] % figures)
-        return "%s %s" % (item["figure"], item["label"])
-
-    def test_the_flow_draws_the_loop_and_what_feeds_each_step(self):
-        figures, areas = self.figures()
-        self.assertEqual([item["step"] for item in readme_assets.FLOW], list(readme_assets.LOOP))
+    def test_the_pipeline_draws_every_box(self):
+        data = counts()
+        name, lines = readme_assets.AUDIT
         for theme in ("dark", "light"):
             with self.subTest(theme=theme):
-                text = visible(readme_assets.flow_html(theme, figures, areas))
-                self.assertTrue(in_order(text, ["%02d %s" % pair for pair in enumerate(readme_assets.LOOP, 1)]), text)
-                for item in readme_assets.FLOW:
-                    for words in item["feeds"] + (item["gives"], self.figure(item, figures)):
-                        self.assertIn(words, text)
-                self.assertIn("%d checks in %d areas" % (len(specs()), len(areas)), text)
-                self.assertNotIn("watch", text.lower())
-                self.assertNotIn(chr(0x2014), text)
+                text = visible(readme_assets.pipeline_html(theme, data))
+                self.assertTrue(in_order(text, list(readme_assets.HEADERS)), text)
+                for row in readme_assets.PIPELINE:
+                    for key in ("source", "detail", "script", "via", "writes"):
+                        if row.get(key):
+                            self.assertIn(row[key], text)
+                    if row.get("does"):
+                        self.assertIn(row["does"] % data, text)
+                self.assertEqual(text.count("ASKS FIRST"), sum(1 for row in readme_assets.PIPELINE if row["ask"]))
+                self.assertTrue(in_order(text, [name] + [line % data for line in lines]), text)
+                for output in readme_assets.OUTPUTS:
+                    self.assertIn(output, text)
+                for words in ("%(checks)d checks", "%(probes)d read-only probes", "%(rules)d Sigma rules"):
+                    self.assertIn(words % data, text)
+                self.assertIn(readme_assets.LEGEND, text)
 
-    def test_the_flow_alt_names_each_step_and_what_feeds_it(self):
-        figures, _areas = self.figures()
-        alt = alt_of(read("README.md"), "docs/assets/flow-light.png")
-        self.assertTrue(alt, "positive control: the flow's alt text was found")
-        self.assertTrue(in_order(alt, ["%s: " % step for step in readme_assets.LOOP]), alt)
-        for item in readme_assets.FLOW:
-            with self.subTest(item["step"]):
-                drawn = self.figure(item, figures)
-                if item["figure"] not in figures:
-                    drawn = drawn.replace(" ", ", ", 1)
-                self.assertIn("%s: %s" % (item["step"], drawn), alt)
-                for words in item["feeds"] + (item["gives"],):
-                    self.assertIn(words.lower(), alt.lower())
-        self.assertNotRegex(alt, r"(?i)\bwatch")
+    def test_the_pipeline_names_scripts_that_exist(self):
+        scripts = os.path.join(ROOT, "skills", "stillopen", "scripts")
+        names = [readme_assets.AUDIT[0]]
+        for row in readme_assets.PIPELINE:
+            names += row["script"].split(", ") if row.get("script") else []
+        self.assertGreater(len(names), 4, "positive control: the scripts were read")
+        for name in names:
+            self.assertTrue(os.path.isfile(os.path.join(scripts, name)), name)
+
+    def test_the_pipeline_alt_is_the_diagram_in_words(self):
+        readme = read("README.md")
+        self.assertEqual(alt_of(readme, "docs/assets/pipeline-light.png"), readme_assets.pipeline_alt(counts()))
+        self.assertIn('srcset="docs/assets/pipeline-dark.png"', readme)
+
+    def test_the_social_preview_draws_the_summary_and_the_counts(self):
+        text = visible(readme_assets.social_html(counts()))
+        self.assertTrue(text.startswith("stillopen " + readme_assets.SUMMARY), text)
+        self.assertIn(readme_assets.social_facts(counts()), text)
+
+    def test_every_image_in_assets_is_shown_with_an_alt_text(self):
+        readme = read("README.md")
+        shown = set(re.findall(r'(?:src|srcset)="docs/assets/([^"]+)"', readme))
+        folder = os.path.join(ROOT, "docs", "assets")
+        self.assertEqual(shown, set(os.listdir(folder)) - {"social-preview.png"},
+                         "an image in docs/assets that the README does not show, or the other way round")
+        for alt in re.findall(r'<img alt="([^"]*)" src="docs/assets/', readme):
+            self.assertTrue(alt.strip())
 
 
 def top_of(readme):
-    """The README above its first section, its alt texts left out: what a reader sees before "What it finds"."""
+    """The README above its first section, its alt texts left out."""
     return re.sub(r'alt="[^"]*"', 'alt=""', readme.split("\n## ", 1)[0])
 
 
 class ReadmeTopTest(unittest.TestCase):
-    """The README's top says what the tool is, and its loop names only what is built."""
+    """The README says what the tool is, with the counts from the code."""
 
     def setUp(self):
-        self.top = top_of(read("README.md"))
+        self.readme = read("README.md")
+        self.top = top_of(self.readme)
 
-    def test_the_headline_and_the_toolkit_line(self):
-        prose = [block for block in self.top.split("\n\n") if not block.startswith("<")]
-        self.assertEqual(prose[0], "**%s**" % " ".join(readme_assets.HEADLINE), "the headline leads")
-        self.assertTrue(prose[1].startswith("stillopen is an %s%s" % (readme_assets.TAGLINE[0].lower(),
-                                                                    readme_assets.TAGLINE[1:])), prose[1])
+    def test_the_title_and_the_summary(self):
+        lines = self.readme.splitlines()
+        self.assertEqual(lines[0], "# stillopen")
+        self.assertEqual(lines[2], readme_assets.SUMMARY)
         for name in ("Next.js", "Express", "FastAPI", "Supabase", "Stripe", "Vercel"):
-            self.assertIn(name, prose[1])
-        for words in ("framework", "modern SaaS", "AI-powered"):
-            self.assertNotIn(words, self.top)
+            self.assertIn(name, lines[2])
         self.assertIn("**Status: pre-release (%s).**" % version.TOOL_VERSION, self.top)
-        self.assertIn('<a href="#try-the-demo"><b>Try the demo</b></a>', self.top)
 
-    def test_the_loop_names_the_five_steps_in_order(self):
-        from lib import hunt_rules
-        steps = re.findall(r"^- \*\*(\w+)\.\*\* (.+)$", self.top, re.M)
-        self.assertEqual([name for name, _text in steps], list(readme_assets.LOOP))
-        says = dict(steps)
+    def test_the_stage_table_holds_the_counts(self):
+        stages = dict(re.findall(r"^\| ([A-Z][a-z ]+) \| (.+) \|$", self.top, re.M))
+        stages.pop("Stage")
+        self.assertEqual(list(stages), ["Static analysis", "Live verification", "Detection", "Log hunting",
+                                        "Reporting"])
+        data = counts()
         areas = len({spec["category"] for spec in specs().values()})
-        rules = hunt_rules.load_rules(specs=specs()).reported()
-        self.assertIn("%d checks in %s areas" % (len(specs()), _number(areas)), says["Find"])
-        self.assertIn("marks each finding it reproduces as confirmed live", says["Prove"])
-        self.assertIn("log signals and a Sigma rule validated with pySigma", says["Detect"])
-        self.assertIn("%d Sigma rules run over" % len(rules), says["Hunt"])
-        self.assertIn("a fix ready to paste into Claude", says["Respond"])
-        self.assertIn("each rule of the hunt pack that fires says what to do next", says["Respond"])
-        self.assertNotRegex(self.top, r"(?i)\bwatch")
-        self.assertNotRegex(read("README.md"), r"\bWatch\b")
-        # What the lines promise holds: every check has its fix, log signals and Sigma rule, and every rule of the
-        # pack says what to do next.
+        self.assertIn("%d checks in %s areas" % (data["checks"], _number(areas)), stages["Static analysis"])
+        self.assertIn("%d read-only probes" % data["probes"], stages["Live verification"])
+        self.assertIn("log signals and a Sigma rule, validated with pySigma", stages["Detection"])
+        self.assertIn("%d Sigma rules run over" % data["rules"], stages["Log hunting"])
+        # What the table and the example finding say each check has.
         for check_id, spec in specs().items():
             self.assertTrue(spec["fix_prompt"] and spec["log_signals"] and spec["sigma_rule"].strip(), check_id)
-        pack = [rule for rule in rules if rule.origin == "pack"]
-        self.assertEqual(len(pack), len(hunt_rules.pack_files()), "positive control: the pack was loaded")
-        for rule in pack:
-            self.assertTrue((rule.plain or {}).get("next"), rule.key)
+
+    def test_the_probe_table_names_every_probe_once(self):
+        rows = re.findall(r"^\| (P-\d\d) \| .+ \| ([A-Z0-9, -]+) \|$", section(self.readme, "Live verification"),
+                          re.M)
+        self.assertEqual([probe for probe, _checks in rows],
+                         ["P-01"] + sorted("P-" + key[1:] for key in scan.PROBES))
+        for probe, checks in rows:
+            for check_id in checks.split(", "):
+                self.assertIn(check_id, specs(), probe)
+
+    def test_the_example_finding_matches_its_check_and_the_demo(self):
+        import json
+        block = section(self.readme, "Example finding").split("```json\n", 1)[1].split("```", 1)[0]
+        finding = json.loads(block)
+        spec = specs()[finding["check_id"]]
+        for key in ("title", "severity", "cwe", "asvs"):
+            self.assertEqual(finding[key], spec[key], key)
+        place = finding["files"][0]
+        with open(os.path.join(ROOT, "demo", "vulnerable-app", *place["path"].split("/")), encoding="utf-8") as handle:
+            line = handle.read().splitlines()[place["line"] - 1]
+        self.assertIn("subscriptions", line)
+        self.assertEqual([step["kind"] for step in finding["trace"]],
+                         ["entry", "flaw", "missing", "request", "request", "impact"])
 
 
 def _number(count):

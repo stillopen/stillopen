@@ -1,6 +1,6 @@
 # Hunting your logs
 
-The audit finds holes. The hunt asks whether anyone has already used them. It runs Sigma rules over
+The audit finds flaws. The hunt asks whether anyone has already used them. It runs Sigma rules over
 your app's own logs and builds a forensic timeline, in the spirit of Hayabusa (which does the same
 for Windows event logs). It reads local files only and needs nothing but Python 3.9 or later.
 

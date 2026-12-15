@@ -183,9 +183,8 @@ def _billing_field(name):
 
 
 def run(ctx, spec):
-    defs = events.definitions(ctx)
     schema = _Schema(ctx)
-    reach = _Reach(ctx, defs)
+    reach = _Reach(ctx)
     findings = []
     sign_in = schema.sign_in_accounts()
     clients = _auth_clients(ctx)
@@ -198,7 +197,7 @@ def run(ctx, spec):
         deletes, clients_here = _js_deletes(tokens, sign_in, clients)
         client_calls += [(rel, line) for line in clients_here]
         deletes = [line for line, record in deletes if schema.holds_billing(record)]
-        if deletes and not reach.file_cancels(rel, events.js_calls(tokens), _js_jobs(tokens, 0, len(tokens))):
+        if deletes and not reach.file_cancels(rel, _js_sites(rel, tokens), _js_jobs(tokens, 0, len(tokens))):
             findings.append(_finding(ctx, spec, rel, deletes[0], trace.js_code_text))
     for rel in events.py_files(ctx):
         if _is_seed(rel):
@@ -207,7 +206,7 @@ def run(ctx, spec):
         if tree is None:
             continue
         deletes = [line for line, record in _py_deletes(tree) if schema.holds_billing(record)]
-        if deletes and not reach.file_cancels(rel, events.py_calls([tree]), []):
+        if deletes and not reach.file_cancels(rel, _py_sites(rel, [tree]), []):
             findings.append(_finding(ctx, spec, rel, deletes[0], trace.python_code_text))
     if schema.holds_billing("user"):
         known = [config for config in configs if config[3] is not None]
@@ -219,7 +218,7 @@ def run(ctx, spec):
             reported = {item["files"][0]["path"] for item in findings}
             for rel, line in client_calls:
                 tokens = ctx.tokens(rel)
-                if rel not in reported and not reach.file_cancels(rel, events.js_calls(tokens),
+                if rel not in reported and not reach.file_cancels(rel, _js_sites(rel, tokens),
                                                                   _js_jobs(tokens, 0, len(tokens))):
                     findings.append(_finding(ctx, spec, rel, line, trace.js_code_text))
                     reported.add(rel)
@@ -363,28 +362,37 @@ def _js_jobs(tokens, start, end):
 class _Reach:
     """Whether code cancels Stripe billing: itself, a file defining a function it calls, or a few calls further."""
 
-    def __init__(self, ctx, defs):
+    def __init__(self, ctx):
         self.ctx = ctx
-        self.defs = defs
         self.known = frozenset(ctx.files)
         self.files = {}
         self.points = {}
         self.strings = None
-        self.typed = None
+        self.typed = {}
 
-    def found(self, name):
-        """Where a function is defined: events.definitions, and a typed arrow constant it does not list
-        (`export const prepare: Hook = async (user) => {...}`)."""
-        found = self.defs.get(name, ())
-        if found:
+    def _typed_in(self, rel):
+        """{name: [(rel, "js", body)]} for the typed arrow constants of a file, which events does not list."""
+        if rel not in self.typed:
+            self.typed[rel] = {}
+            if rel.endswith(_JS_EXTS) and not _is_seed(rel):
+                for typed, body in _typed_arrows(self.ctx.tokens(rel)):
+                    self.typed[rel].setdefault(typed, []).append((rel, "js", body))
+        return self.typed[rel]
+
+    def found(self, site):
+        """Where the function a call site (rel, name, receiver, at) reaches is defined, bound as the language binds
+        names (events.resolve), never by name alone across the project. A typed arrow constant events does not list
+        (`export const prepare: Hook = async (user) => {...}`) is looked for in the same file, then in the files it
+        imports by a relative path."""
+        rel, name, receiver, at = site
+        found = events.resolve(self.ctx, rel, name, receiver, at)
+        if found or receiver or rel.endswith(".py"):
             return found
-        if self.typed is None:
-            self.typed = {}
-            for rel in events.js_files(self.ctx):
-                if not _is_seed(rel):
-                    for typed, body in _typed_arrows(self.ctx.tokens(rel)):
-                        self.typed.setdefault(typed, []).append((rel, "js", body))
-        return self.typed.get(name, ())
+        for path in [rel] + self._imports(rel):
+            typed = self._typed_in(path).get(name)
+            if typed:
+                return typed
+        return []
 
     def cancels(self, rel):
         """True when the file cancels a subscription or deletes the customer anywhere."""
@@ -407,15 +415,15 @@ class _Reach:
             return _py_cancels(body)
         return any(body[0] <= i < body[1] for i in self._points(rel))
 
-    def file_cancels(self, rel, calls, jobs):
-        """The file, or a file defining a function it calls, cancels; or a function some calls further does, or the
-        handler of a job the file enqueues."""
+    def file_cancels(self, rel, sites, jobs):
+        """The file, or a file defining a function it calls (sites: _js_sites, _py_sites), cancels; or a function some
+        calls further does, or the handler of a job the file enqueues."""
         files = {rel}
-        for name in calls:
-            files.update(other for other, _language, _body in self.found(name))
+        for site in sites:
+            files.update(other for other, _language, _body in self.found(site))
         if any(self.cancels(path) for path in files):
             return True
-        return self._deeper(calls, [(rel, job) for job in jobs])
+        return self._deeper(sites, [(rel, job) for job in jobs])
 
     def range_cancels(self, rel, span):
         """Code in tokens[span] cancels, or a function it calls or names as a hook does (its whole file counts), or
@@ -423,20 +431,21 @@ class _Reach:
         if any(span[0] <= i < span[1] for i in self._points(rel)):
             return True
         tokens = self.ctx.tokens(rel)
-        calls = events.js_calls(tokens, *span) + _hook_names(tokens, span)
-        if any(self.cancels(other) for name in calls for other, _language, _body in self.found(name)):
+        sites = _js_sites(rel, tokens, *span) + [(rel, name, (), None) for name in _hook_names(tokens, span)]
+        if any(self.cancels(other) for site in sites for other, _language, _body in self.found(site)):
             return True
-        return self._deeper(calls, [(rel, job) for job in _js_jobs(tokens, *span)])
+        return self._deeper(sites, [(rel, job) for job in _js_jobs(tokens, *span)])
 
-    def _deeper(self, calls, jobs):
-        """Follow function bodies, not whole files, up to _HOPS calls on from the given names. A name defined in many
-        places (run, update) says nothing about which one runs, so it is not followed."""
+    def _deeper(self, sites, jobs):
+        """Follow function bodies, not whole files, up to _HOPS calls on from the given call sites. A call that may
+        reach many functions (a method of an instance the analysis cannot place) says nothing about which one runs, so
+        it is not followed."""
         seen, seen_jobs, count = set(), set(), 0
-        frontier = list(dict.fromkeys(calls))
+        frontier = list(dict.fromkeys(sites))
         for _hop in range(_HOPS):
             following = []
-            for name in frontier:
-                found = self.found(name)
+            for site in frontier:
+                found = self.found(site)
                 if len(found) > _AMBIGUOUS:
                     continue
                 for other, language, body in found:
@@ -450,10 +459,10 @@ class _Reach:
                     if self._body_cancels(other, language, body):
                         return True
                     if language == "py":
-                        following += events.py_calls([body])
+                        following += _py_sites(other, [body])
                     else:
                         tokens = self.ctx.tokens(other)
-                        following += events.js_calls(tokens, *body)
+                        following += _js_sites(other, tokens, *body)
                         jobs += [(other, job) for job in _js_jobs(tokens, *body)]
             for source, job in jobs:
                 if (source, job) in seen_jobs:
@@ -463,9 +472,9 @@ class _Reach:
                     if self.cancels(path) or any(self.cancels(imported) for imported in self._imports(path)):
                         return True
                     tokens = self.ctx.tokens(path)
-                    following += _bare_calls(tokens, 0, len(tokens))
+                    following += [(path, name, (), None) for name in _bare_calls(tokens, 0, len(tokens))]
             jobs = []
-            frontier = [name for name in dict.fromkeys(following) if name]
+            frontier = [site for site in dict.fromkeys(following) if site[1]]
         return False
 
     def _job_files(self, job, source):
@@ -512,11 +521,12 @@ class _Reach:
         if _throws_on_subscription(tokens, *span):
             return True
         seen = set()
-        frontier = list(dict.fromkeys(events.js_calls(tokens, *span) + _names_only(tokens, span)))
+        frontier = list(dict.fromkeys(_js_sites(rel, tokens, *span)
+                                      + [(rel, name, (), None) for name in _names_only(tokens, span)]))
         for _hop in range(_HOPS):
             following = []
-            for name in frontier:
-                found = self.found(name)
+            for site in frontier:
+                found = self.found(site)
                 if len(found) > _AMBIGUOUS:
                     continue
                 for other, language, body in found:
@@ -526,7 +536,7 @@ class _Reach:
                     other_tokens = self.ctx.tokens(other)
                     if _throws_on_subscription(other_tokens, *body):
                         return True
-                    following += events.js_calls(other_tokens, *body)
+                    following += _js_sites(other, other_tokens, *body)
             frontier = list(dict.fromkeys(following))
         return False
 
@@ -566,6 +576,16 @@ def _typed_arrows(tokens):
             match = events.pairs(tokens) if match is None else match
             found.append((tokens[i].value, (k, events.statement_end(tokens, match, k))))
     return found
+
+
+def _js_sites(rel, tokens, start=0, end=None):
+    """(rel, name, receiver, index) for each call in tokens[start:end] (events.js_call_sites), for events.resolve."""
+    return [(rel, name, chain, k) for name, chain, k in events.js_call_sites(tokens, start, end)]
+
+
+def _py_sites(rel, nodes):
+    """(rel, name, receiver, None) for each call inside the nodes (events.py_call_sites), for events.resolve."""
+    return [(rel, name, chain, None) for name, chain, _node in events.py_call_sites(nodes)]
 
 
 def _bare_calls(tokens, start, end):

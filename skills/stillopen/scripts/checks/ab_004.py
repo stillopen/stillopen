@@ -57,7 +57,6 @@ _INF = dict(
 
 def run(ctx, spec):
     models = _models(ctx)
-    defs = events.definitions(ctx)
     findings = []
     seen = set()
     for handler in handlers.handlers(ctx):
@@ -71,7 +70,7 @@ def run(ctx, spec):
                 continue
             if _money(arg.arg):
                 verdict = _verdict(arg.annotation, defaults.get(arg.arg), _expand(ctx, handler.file, arg.annotation))
-                if verdict is not None and _checked(ctx, defs, handler.file, arg.annotation):
+                if verdict is not None and _checked(ctx, handler.file, arg.annotation):
                     verdict = None
                 if verdict is not None and (handler.file, arg.lineno) not in seen:
                     seen.add((handler.file, arg.lineno))
@@ -84,7 +83,7 @@ def run(ctx, spec):
                     verdict = _verdict(node.annotation, node.value, _expand(ctx, rel, node.annotation))
                     if verdict == "Infinity" and _validated(models, owner, node.target.id, capped=True):
                         verdict = None
-                    if verdict is not None and _checked(ctx, defs, rel, node.annotation):
+                    if verdict is not None and _checked(ctx, rel, node.annotation):
                         verdict = None
                     if verdict is None or (rel, node.lineno) in seen:
                         continue
@@ -322,17 +321,18 @@ def _mentions(function):
     return found
 
 
-def _checked(ctx, defs, rel, annotation):
+def _checked(ctx, rel, annotation):
     """True when the annotation (or a type alias it names) runs a validator that checks isfinite, isnan or isinf:
-    Annotated[float, AfterValidator(finite)], with the function written in place or defined in the project."""
-    for root in _expand(ctx, rel, annotation):
+    Annotated[float, AfterValidator(finite)], with the function written in place or one of the project's, bound in
+    the module that writes the validator as Python binds names (events.resolve)."""
+    for where, root in _placed(ctx, rel, annotation):
         for node in ast.walk(root):
             if not (isinstance(node, ast.Call) and _name(node) in _ANNOTATED_VALIDATORS and node.args):
                 continue
             target = node.args[0]
             bodies = [target] if isinstance(target, ast.Lambda) else [
-                body for _other, language, body in defs.get(_name(target), ()) if language == "py"] \
-                if isinstance(target, (ast.Name, ast.Attribute)) else []
+                body for _other, language, body in events.resolve(ctx, where, _name(target), _receiver(target))
+                if language == "py"] if isinstance(target, (ast.Name, ast.Attribute)) else []
             if any(isinstance(n, ast.Call) and _name(n) in _FINITE_CALLS for body in bodies for n in ast.walk(body)):
                 return True
     return False
@@ -362,10 +362,27 @@ def _aliases(ctx, rel):
     return store[rel]
 
 
-def _expand(ctx, rel, annotation, depth=0):
+def _receiver(node):
+    """The chain of names before an attribute (checks.finite gives ("checks",)), () for a plain name."""
+    chain = []
+    if isinstance(node, ast.Attribute):
+        node = node.value
+        while isinstance(node, ast.Attribute):
+            chain.insert(0, node.attr)
+            node = node.value
+        chain.insert(0, node.id if isinstance(node, ast.Name) else None)
+    return tuple(chain)
+
+
+def _expand(ctx, rel, annotation):
     """The annotation, and the values of the type aliases it names (in its module, or imported from one of the
     project), followed a few steps."""
-    roots = [annotation]
+    return [root for _where, root in _placed(ctx, rel, annotation)]
+
+
+def _placed(ctx, rel, annotation, depth=0):
+    """[(module, node)]: the annotation in rel, and each type alias value it names with the module that writes it."""
+    roots = [(rel, annotation)]
     if depth >= 4 or annotation is None:
         return roots
     for node in ast.walk(annotation):
@@ -379,7 +396,7 @@ def _expand(ctx, rel, annotation, depth=0):
                 if other is not None and other != rel:
                     where, value = other, _aliases(ctx, other).get(imported[1])
         if value is not None and value is not annotation:
-            roots.extend(_expand(ctx, where, value, depth + 1))
+            roots.extend(_placed(ctx, where, value, depth + 1))
     return roots
 
 

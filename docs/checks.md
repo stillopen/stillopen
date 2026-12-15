@@ -10,7 +10,7 @@ How each is found:
 - **reasoning**: Claude traces the code, and every cited line is checked against the source;
 - **live test**: an optional read-only probe confirms it from outside.
 
-## Logins and sessions (10)
+## Authentication and sessions (10)
 
 | Id | Check | Severity | Found by | CWE | ASVS 5.0 |
 |---|---|---|---|---|---|
@@ -36,7 +36,7 @@ How each is found:
 | [PAY-008](../skills/stillopen/checks/PAY-008.md) | A paid plan granted because the client says it paid | Critical | code | [602](https://cwe.mitre.org/data/definitions/602.html) | 8.3.1, 2.3.1 |
 | [PAY-011](../skills/stillopen/checks/PAY-011.md) | Account deletion leaves the subscription billing | Medium | code | [459](https://cwe.mitre.org/data/definitions/459.html) | 14.2.7 |
 
-## Messages from other services (6)
+## Webhooks (6)
 
 | Id | Check | Severity | Found by | CWE | ASVS 5.0 |
 |---|---|---|---|---|---|
@@ -47,7 +47,7 @@ How each is found:
 | [WH-005](../skills/stillopen/checks/WH-005.md) | Subscription statuses the database constraint rejects | Medium | code | [394](https://cwe.mitre.org/data/definitions/394.html) | 2.3.3, 16.5.3 |
 | [WH-008](../skills/stillopen/checks/WH-008.md) | Stripe webhook endpoint subscribed to events nothing handles, or in test mode for a production address | Low | settings | [1188](https://cwe.mitre.org/data/definitions/1188.html) | 13.4.2 |
 
-## Paid features (4)
+## Paywall and access control (4)
 
 | Id | Check | Severity | Found by | CWE | ASVS 5.0 |
 |---|---|---|---|---|---|
@@ -56,7 +56,7 @@ How each is found:
 | [PW-005](../skills/stillopen/checks/PW-005.md) | Paid access decided by a plan the request supplies | High | code | [807](https://cwe.mitre.org/data/definitions/807.html) | 8.3.1 |
 | [PW-011](../skills/stillopen/checks/PW-011.md) | Records fetched by id without checking they belong to the user | High | code, live test | [639](https://cwe.mitre.org/data/definitions/639.html) | 8.2.2 |
 
-## Your database (6)
+## Database and row-level security (6)
 
 | Id | Check | Severity | Found by | CWE | ASVS 5.0 |
 |---|---|---|---|---|---|
@@ -67,7 +67,7 @@ How each is found:
 | [DB-005](../skills/stillopen/checks/DB-005.md) | Privileged database functions callable by anonymous or signed-in users | High | code, settings | [250](https://cwe.mitre.org/data/definitions/250.html) | 8.2.1, 13.2.2 |
 | [DB-006](../skills/stillopen/checks/DB-006.md) | Storage buckets that anyone can list, or public buckets for private files | Medium | code, settings | [552](https://cwe.mitre.org/data/definitions/552.html), [548](https://cwe.mitre.org/data/definitions/548.html) | 8.2.2 |
 
-## Secret keys (4)
+## Secrets (4)
 
 | Id | Check | Severity | Found by | CWE | ASVS 5.0 |
 |---|---|---|---|---|---|
@@ -76,7 +76,7 @@ How each is found:
 | [SEC-003](../skills/stillopen/checks/SEC-003.md) | Secret-scanning blind spots, from allowlists that hide real files to scans that cannot fail the build | High | code | [1188](https://cwe.mitre.org/data/definitions/1188.html) | 13.3.1 |
 | [SEC-004](../skills/stillopen/checks/SEC-004.md) | Secrets in URLs or in log lines | Low | code | [598](https://cwe.mitre.org/data/definitions/598.html), [532](https://cwe.mitre.org/data/definitions/532.html) | 14.2.1, 16.2.5 |
 
-## Website settings (5)
+## Web configuration (5)
 
 | Id | Check | Severity | Found by | CWE | ASVS 5.0 |
 |---|---|---|---|---|---|
@@ -86,7 +86,7 @@ How each is found:
 | [CFG-004](../skills/stillopen/checks/CFG-004.md) | Error responses that carry internals, and debug modes that serve them | Low | code | [209](https://cwe.mitre.org/data/definitions/209.html) | 16.5.1, 13.4.2 |
 | [CFG-005](../skills/stillopen/checks/CFG-005.md) | Preview deployments without protection, and allowlists that admit a whole shared hosting domain | Medium | code, settings, live test | [306](https://cwe.mitre.org/data/definitions/306.html), [183](https://cwe.mitre.org/data/definitions/183.html) | 3.4.2, 15.2.3 |
 
-## Build and deploy (4)
+## CI/CD (4)
 
 | Id | Check | Severity | Found by | CWE | ASVS 5.0 |
 |---|---|---|---|---|---|
@@ -95,7 +95,7 @@ How each is found:
 | [CI-003](../skills/stillopen/checks/CI-003.md) | Unpinned third-party actions, production deploys from any branch, and the CI token uploaded with the workspace | Medium | code | [494](https://cwe.mitre.org/data/definitions/494.html) | 15.2.4, 13.3.1 |
 | [CI-004](../skills/stillopen/checks/CI-004.md) | Secret scanning, push protection or default-branch protection off | Low | settings | [1188](https://cwe.mitre.org/data/definitions/1188.html) | 13.3.1 |
 
-## Email and domain (4)
+## Email and DNS (4)
 
 | Id | Check | Severity | Found by | CWE | ASVS 5.0 |
 |---|---|---|---|---|---|
@@ -104,7 +104,7 @@ How each is found:
 | [MAIL-003](../skills/stillopen/checks/MAIL-003.md) | A site's certificate is expired, not for its host, or past the point where it should have been renewed | Medium | live test | [324](https://cwe.mitre.org/data/definitions/324.html) | 12.2.2 |
 | [MAIL-004](../skills/stillopen/checks/MAIL-004.md) | The domain does not name the certificate authorities that may issue for it (CAA) | Low | settings, live test | [1188](https://cwe.mitre.org/data/definitions/1188.html) | 12.2.2 |
 
-## How the app behaves (3)
+## Application logic (3)
 
 | Id | Check | Severity | Found by | CWE | ASVS 5.0 |
 |---|---|---|---|---|---|
@@ -112,7 +112,7 @@ How each is found:
 | [APP-002](../skills/stillopen/checks/APP-002.md) | Request bodies written whole to tables with server-owned columns | High | code | [915](https://cwe.mitre.org/data/definitions/915.html) | 15.3.3, 8.2.3 |
 | [APP-003](../skills/stillopen/checks/APP-003.md) | A GET route changes data | Medium | code | [650](https://cwe.mitre.org/data/definitions/650.html) | 3.5.3 |
 
-## Abuse and limits (5)
+## Rate limiting and abuse (5)
 
 | Id | Check | Severity | Found by | CWE | ASVS 5.0 |
 |---|---|---|---|---|---|

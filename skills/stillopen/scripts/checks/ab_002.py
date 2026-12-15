@@ -58,7 +58,6 @@ _MEMORY_IMPACT = "The real limit is the one set times the number of workers, and
 
 def run(ctx, spec):
     findings = []
-    defs = events.definitions(ctx)
     workers = _worker_settings(ctx)
     py_limiters, identifiers = _py_limiters(ctx)
     js_limiters = _js_limiters(ctx)
@@ -74,7 +73,7 @@ def run(ctx, spec):
     defaults = {}
     for limiter in py_limiters + js_limiters:
         here = ctx.location(limiter["file"], limiter["line"])
-        spoof = _spoofed_key(ctx, defs, limiter, identifiers)
+        spoof = _spoofed_key(ctx, limiter, identifiers)
         if spoof is not None and spoof[0] == _FASTAPI_DEFAULT:
             defaults.setdefault(limiter["file"], []).append(limiter["line"])
         elif spoof is not None:
@@ -212,15 +211,29 @@ def _pyrate_memory(tree, value):
     return None
 
 
-def _py_spoof(ctx, defs, rel, key):
-    """(what, file, line) when the Python key function keeps an address the client writes."""
+def _py_receiver(node):
+    """The chain of names before an attribute (limits.get_ip gives ("limits",)), None first when a call or an index
+    makes it."""
+    chain = []
+    while isinstance(node, ast.Attribute):
+        chain.insert(0, node.attr)
+        node = node.value
+    chain.insert(0, node.id if isinstance(node, ast.Name) else None)
+    return tuple(chain)
+
+
+def _py_spoof(ctx, rel, key):
+    """(what, file, line) when the Python key function (bound as the language binds names, events.resolve) keeps an
+    address the client writes."""
     if key is None:
         return None
     name = key.attr if isinstance(key, ast.Attribute) else getattr(key, "id", None)
     if name == "get_ipaddr":
         return _GET_IPADDR, rel, key.lineno
+    receiver = _py_receiver(key.value) if isinstance(key, ast.Attribute) else ()
     bodies = [(rel, key)] if isinstance(key, ast.Lambda) else [
-        (other, body) for other, language, body in defs.get(name or "", ()) if language == "py"]
+        (other, body) for other, language, body in (events.resolve(ctx, rel, name, receiver) if name else ())
+        if language == "py"]
     for other, body in bodies:
         prose = {id(n.value) for n in ast.walk(body) if isinstance(n, ast.Expr)}     # a docstring or a lone string
         reads = [n for n in ast.walk(body) if isinstance(n, ast.Constant) and isinstance(n.value, str)
@@ -277,7 +290,7 @@ def _js_limiters(ctx):
     return found
 
 
-def _js_spoof(ctx, defs, limiter):
+def _js_spoof(ctx, limiter):
     key = limiter["key"]
     if key is None:
         return None
@@ -286,7 +299,7 @@ def _js_spoof(ctx, defs, limiter):
     ranges = [(rel, tokens, start, stop)]
     if stop - start == 1 and tokens[start].kind == "name":
         ranges = [(other, ctx.tokens(other), body[0], body[1])
-                  for other, language, body in defs.get(tokens[start].value, ()) if language == "js"]
+                  for other, language, body in events.resolve(ctx, rel, tokens[start].value) if language == "js"]
     for other, toks, a, b in ranges:
         reads = [t for t in toks[a:b] if t.kind == "str" and _FORWARDED.search(t.value)]
         if reads and not _js_takes_last(toks, a, b):
@@ -324,18 +337,18 @@ def _trust_proxy_true(ctx):
     return found
 
 
-def _spoofed_key(ctx, defs, limiter, identifiers):
+def _spoofed_key(ctx, limiter, identifiers):
     if limiter["language"] == "js":
-        return _js_spoof(ctx, defs, limiter)
+        return _js_spoof(ctx, limiter)
     if limiter["default"] == "fastapi-limiter" and limiter["key"] is None:
         if not identifiers:
             return _FASTAPI_DEFAULT, limiter["file"], limiter["line"]
         for rel, key in identifiers:
-            spoof = _py_spoof(ctx, defs, rel, key)
+            spoof = _py_spoof(ctx, rel, key)
             if spoof is not None:
                 return spoof
         return None
-    return _py_spoof(ctx, defs, limiter["file"], limiter["key"])
+    return _py_spoof(ctx, limiter["file"], limiter["key"])
 
 
 # Worker settings

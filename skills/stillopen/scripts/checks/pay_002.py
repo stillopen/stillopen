@@ -29,14 +29,13 @@ _LOOK_FOR = r"checkout\.session\.completed"
 
 
 def run(ctx, spec):
-    defs = events.definitions(ctx)
     gates = {}
     findings = []
     for rel in events.js_files(ctx):
         tokens = ctx.tokens(rel)
         match = events.pairs(tokens)
         for line, (start, end) in _js_branches(tokens, match):
-            if _flagged(ctx, defs, gates, rel, _js_words(tokens, start, end), events.js_calls(tokens, start, end)):
+            if _flagged(ctx, gates, rel, _js_words(tokens, start, end), events.js_call_sites(tokens, start, end)):
                 findings.append(_finding(ctx, spec, rel, line, trace.js_code_text))
                 break
     for rel in events.py_files(ctx):
@@ -45,7 +44,7 @@ def run(ctx, spec):
             continue
         parents = events.py_parents(tree)
         for node in events.py_compared(tree):
-            if node.value == COMPLETED and _flagged(ctx, defs, gates, rel, *_py_branch(parents, node)):
+            if node.value == COMPLETED and _flagged(ctx, gates, rel, *_py_branch(parents, node)):
                 findings.append(_finding(ctx, spec, rel, node.lineno, trace.python_code_text))
                 break
     if not findings:
@@ -55,11 +54,12 @@ def run(ctx, spec):
     return finding.from_findings(CHECK_ID, findings, spec["passed_note"])
 
 
-def _flagged(ctx, defs, gates, rel, found_words, calls):
-    """True when the branch grants something and nothing it can reach checks the payment."""
+def _flagged(ctx, gates, rel, found_words, sites):
+    """True when the branch grants something and nothing it can reach checks the payment. sites are the branch's
+    calls (events.js_call_sites, events.py_call_sites), each followed to the function it binds (events.resolve)."""
     files = {rel}
-    for name in calls:
-        for other, language, body in defs.get(name, ()):
+    for name, receiver, at in sites:
+        for other, language, body in events.resolve(ctx, rel, name, receiver, at if isinstance(at, int) else None):
             files.add(other)
             found_words |= _js_words(ctx.tokens(other), *body) if language == "js" else _py_words([body])
     if not found_words & GRANT_WORDS:
@@ -170,7 +170,7 @@ def _member_range(tokens, match, k):
 def _py_branch(parents, node):
     """(words, called names) of the statements that run when the comparison holding node is true."""
     body = _py_body(parents, node)
-    return _py_words(body), events.py_calls(body)
+    return _py_words(body), events.py_call_sites(body)
 
 
 def _py_body(parents, node):

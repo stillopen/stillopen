@@ -69,7 +69,6 @@ class Query:
 
 def run(ctx, spec):
     tables = routedata.tables(ctx)
-    defs = events.definitions(ctx)
     findings = []
     for handler in handlers.handlers(ctx):
         if not routedata.serves_user(ctx, handler) or routedata.admin_only(ctx, handler):
@@ -90,7 +89,7 @@ def run(ctx, spec):
                 continue
             if query.proof is not None and _proves(query.proof, keys, set(owners)):
                 continue
-            if _compares_owner(ctx, defs, handler, owners):
+            if _compares_owner(ctx, handler, owners):
                 continue
             findings.append(_finding(ctx, spec, handler, query, keyed[0], owners))
     return finding.from_findings(CHECK_ID, findings, spec["passed_note"])
@@ -437,11 +436,12 @@ def _py_chain_calls(parents, base):
 
 # Ownership compared in code
 
-def _compares_owner(ctx, defs, handler, owners):
-    """True when the route, or a function it calls, compares an owner column with something (row.user_id !== user.id)."""
+def _compares_owner(ctx, handler, owners):
+    """True when the route, or a function it calls (bound as the language binds names, events.reached), compares an
+    owner column with something (row.user_id !== user.id)."""
     bodies = [(handler.source, handler.language, handler.body)]
-    for name in handlers._calls(ctx, handler):
-        bodies.extend(defs.get(name, ()))
+    for _name, reached in events.reached(ctx, handler.source, handler.body):
+        bodies.extend(reached)
     wanted = set(owners)
     for rel, language, body in bodies:
         if language == "py":

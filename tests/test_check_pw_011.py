@@ -148,7 +148,7 @@ class ReviewTest(unittest.TestCase):
             "published": next_route(table="docs", extra='.eq("published", true)'),
             "token": next_route(table="docs").replace('.eq("id", params.id)', '.eq("token", params.id)'),
             "team": next_route(table="docs", extra='.eq("team_id", member.team_id)'),
-            "helper": next_route(after="  assertOwner(data, user);\n"),
+            "helper": 'import { assertOwner } from "@/lib/guards";\n' + next_route(after="  assertOwner(data, user);\n"),
             "admin": next_route().replace("const user = await getUser(req);", "const user = await requireAdmin(req);"),
         }
         guard = ("lib/guards.ts", "export function assertOwner(row, user) {\n"

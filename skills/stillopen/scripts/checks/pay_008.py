@@ -66,7 +66,6 @@ def _grants(column, record):
 
 def run(ctx, spec):
     findings = []
-    defs = events.definitions(ctx)
     for handler in handlers.handlers(ctx):
         if not routedata.serves_user(ctx, handler) or routedata.admin_only(ctx, handler):
             continue
@@ -76,7 +75,7 @@ def run(ctx, spec):
         paying = any(_PAYMENT_WORDS & set(events.words(text)) for read in reads for text in [read.key] + read.names)
         writes = _py_writes(handler, reads) if handler.language == "py" else _js_writes(ctx, handler, reads)
         writes = [w for w in writes if w["from_request"] or (w["paid_literal"] and paying)]
-        if not writes or _verifies(ctx, defs, handler):
+        if not writes or _verifies(ctx, handler):
             continue
         write = writes[0]
         route = "%s %s" % (handler.method, handler.path)
@@ -109,11 +108,12 @@ def _starts_checkout(ctx, handler):
                for k in range(start, min(end, len(tokens)) - 2))
 
 
-def _verifies(ctx, defs, handler):
-    """True when the route, or a function it calls, checks the payment with the provider."""
+def _verifies(ctx, handler):
+    """True when the route, or a function it calls (bound as the language binds names, events.reached), checks the
+    payment with the provider."""
     bodies = [(handler.source, handler.language, handler.body)]
-    for name in handlers._calls(ctx, handler):
-        bodies.extend(defs.get(name, ()))
+    for _name, reached in events.reached(ctx, handler.source, handler.body):
+        bodies.extend(reached)
     for rel, language, body in bodies:
         if language == "py":
             for node in ast.walk(body):

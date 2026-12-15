@@ -1,6 +1,6 @@
 # Hunting the logs
 
-The audit finds holes. The hunt asks whether anyone has already used them. It runs Sigma rules over the app's own logs and builds a timeline:
+The audit finds flaws. The hunt asks whether anyone has already used them. It runs Sigma rules over the app's own logs and builds a timeline:
 - the rule of every check;
 - a pack of 148 hunt rules, a folder for each log source (Supabase's seven, web requests, Vercel activity, Stripe events and activity, GitHub, and chains);
 - any rules the user adds.

@@ -1,6 +1,6 @@
 ---
 name: stillopen
-description: Security audit for your own SaaS codebase, covering the paywall, payment, webhook, auth, database and CI flaws scanners miss, plus a log hunt. Use when asked to audit or security-review a web app.
+description: Security audit for your own SaaS codebase, covering paywall, payment, webhook, auth, database and CI flaws, plus a log hunt. Use when asked to audit or security-review a web app.
 license: MIT
 compatibility: Needs Python 3.9 or later and nothing else. Reading provider settings and DNS records, live probes and log collection need network access, and provider settings and logs need the provider's own CLI; the code audit works offline.
 metadata:

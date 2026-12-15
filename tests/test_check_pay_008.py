@@ -63,7 +63,8 @@ class NextTest(unittest.TestCase):
                       '  await supabaseAdmin.from("profiles").update({ plan: "pro" }).eq("id", user.id);\n')
         cases = {
             "retrieve": route(retrieve),
-            "helper": dict(route(via_helper), **{"lib/billing.ts": helper}),
+            "helper": dict({path: 'import { confirmCheckout } from "@/lib/billing";\n' + source
+                            for path, source in route(via_helper).items()}, **{"lib/billing.ts": helper}),
             "coupon": route("  const { code } = await req.json();\n  await redeem(code);\n"
                             '  await supabaseAdmin.from("profiles").update({ plan: "pro" }).eq("id", user.id);\n'),
             "downgrade": route("  const { sessionId } = await req.json();\n"
@@ -217,6 +218,20 @@ class PrismaUpsertTest(unittest.TestCase):
                             'update: { plan: "free" }, create: { id: user.id, plan: "free" }')
         self.assertEqual(self.check(route(free))["outcome"], "passed")
 
+
+class BindingTest(unittest.TestCase):
+    """A helper is the one the route's file binds, not any function of that name in the project: a same-named
+    helper in another file that checks the payment does not cover a route whose own helper does not."""
+
+    def test_a_same_named_helper_elsewhere_covers_nothing(self):
+        body = ("  const { sessionId } = await req.json();\n  await confirmCheckout(sessionId);\n"
+                '  await supabaseAdmin.from("profiles").update({ plan: "pro" }).eq("id", user.id);\n')
+        files = route(body)
+        files[ROUTE] += "\nasync function confirmCheckout(id: string) {\n  console.log(id);\n}\n"
+        files["lib/billing.ts"] = ("export async function confirmCheckout(id: string) {\n"
+                                   "  return stripe.checkout.sessions.retrieve(id);\n}\n")
+        with TempProject(files) as root:
+            self.assertEqual(run_check(pay_008, root)["outcome"], "failed")
 
 if __name__ == "__main__":
     unittest.main()
