@@ -13,10 +13,20 @@ it names those roles and `public` too, as Supabase documents, and a later grant 
 again; so do default privileges (a global revoke from public, a per-schema one from the
 roles). A function dropped, moved out of `public` or made security invoker is not
 reported. A definer function without a pinned search_path gets a note.
+
+A helper of the access rules (policy_helper) is reported low: a function that answers yes or no
+(returns boolean), whose body only reads (lib.routedata.definition_writes, the reading APP-003
+uses), and that a policy calls (on a table or on storage.objects). Called over the API it tells
+only whether some row exists, and EXECUTE cannot simply be revoked, since a policy's conditions
+run with the privileges of the role that queries (PostgreSQL's manual, Row Security Policies): its
+fix is to move it to a schema the Data API does not expose, as Supabase advises. A definer
+function that may write, answers anything else, or that no policy calls, keeps its severity.
 Snapshot: live functions with security_definer and anon or authenticated in executable_by.
 A function the code already reports is not reported twice.
 """
-from lib import finding, migrations, trace
+import re
+
+from lib import finding, migrations, routedata, trace
 
 CHECK_ID = "DB-005"
 _NOT_CALLABLE = frozenset(("trigger", "event_trigger"))
@@ -29,7 +39,17 @@ _PLAIN = {
         headline="Any signed-in user can run a database function that skips your access rules",
         risk="A database function that runs with full rights can be called by any signed-in user, so its own checks "
              "are all that stands between them and everyone's data."),
+    "helper": dict(
+        headline="A helper your access rules use can be called directly from the browser",
+        risk="A yes or no helper that your access rules call runs with full rights and can be called directly with "
+             "your public key. It only reads, so it reveals little, but it should not be reachable that way.",
+        fix_prompt="Fix {check_id}: in {path} line {line}, move the function to a schema the Data API does not "
+                   "expose (Supabase uses private), grant usage on that schema and execute on the function to the "
+                   "roles its policies serve, point those policies at the new name, and pin its search_path with set "
+                   "search_path = ''. Do not just revoke execute: the policies run with the caller's rights and "
+                   "would stop working."),
 }
+_BOOLEAN = frozenset(("boolean", "bool", "pg_catalog.bool", "pg_catalog.boolean"))
 
 
 def run(ctx, spec):
@@ -44,7 +64,7 @@ def run(ctx, spec):
             if not function.definer or function.returns in _NOT_CALLABLE or not callers:
                 continue
             reported.add(key)
-            findings.append(_code_finding(ctx, spec, key, function, callers))
+            findings.append(_code_finding(ctx, spec, key, function, callers, policy_helper(state, key, function)))
             break
     unknown = None
     snapshot = ctx.snapshot("supabase")
@@ -63,7 +83,26 @@ def _shape(callers):
     return "anon" if "anon" in callers else "authenticated"
 
 
-def _code_finding(ctx, spec, key, function, callers):
+def _calls(key):
+    """A pattern for a call of the function in a policy's condition: public.name(...) or name(...), quoted or not, not
+    a function of the same name in another schema."""
+    name = re.escape(key[1])
+    schema = re.escape(key[0])
+    return re.compile(r'(?<![\w$."])(?:(?:%s|"%s")\s*\.\s*)?(?:%s|"%s")\s*\(' % (schema, schema, name, name), re.I)
+
+
+def policy_helper(state, key, function):
+    """The policies that call a definer function which answers yes or no (returns boolean) and whose body only reads
+    (lib.routedata.definition_writes), or [] when it is no such helper."""
+    returns = (function.returns or "").strip().lower()
+    if returns not in _BOOLEAN or routedata.definition_writes(function) is not None:
+        return []
+    pattern = _calls(key)
+    return [policy for policy in state.policies
+            if any(pattern.search(migrations.blank_sql(text)) for text in (policy.using, policy.with_check) if text)]
+
+
+def _code_finding(ctx, spec, key, function, callers, policies=()):
     here = ctx.location(function.file, function.line)
     who = " and ".join(callers)
     if any(function.executable.get(role) for role in callers):
@@ -77,15 +116,23 @@ def _code_finding(ctx, spec, key, function, callers):
                    % key, here),
         missing,
     ]
+    actually = "%s.%s(%s) is SECURITY DEFINER and %s can still run it." % (key[0], key[1], function.arguments, who)
+    if policies:
+        named = policies[0]
+        actually += (" It only reads and answers yes or no, and the policy \"%s\" on %s.%s calls it, so it reveals "
+                     "only whether a row exists; move it to a schema the API does not expose rather than revoke it, "
+                     "which would break the policy." % (named.name, named.schema, named.table))
+        steps.append(trace.step("note", "The policy \"%s\" on %s.%s calls it, and a policy runs with the rights of "
+                                        "the role that queries, so that role must keep EXECUTE"
+                                % (named.name, named.schema, named.table), ctx.location(named.file, named.line)))
     if not function.search_path:
         steps.append(trace.step("note", "Its search_path is not pinned either; Supabase advises set search_path = ''"))
     steps.append(trace.step("impact", "%s can call it at /rest/v1/rpc/%s with the public key" % (
         "Anyone" if "anon" in callers else "Any signed-in user", key[1])))
     return finding.make_finding(
         spec, [here], "code", key="code:%s.%s" % key,
-        severity="high" if "anon" in callers else "medium",
-        actually="%s.%s(%s) is SECURITY DEFINER and %s can still run it." % (key[0], key[1], function.arguments, who),
-        trace_steps=steps, **_PLAIN[_shape(callers)])
+        severity="low" if policies else "high" if "anon" in callers else "medium",
+        actually=actually, trace_steps=steps, **_PLAIN["helper" if policies else _shape(callers)])
 
 
 def _live(spec, functions, reported):

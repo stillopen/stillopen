@@ -96,6 +96,32 @@ class RuleTest(unittest.TestCase):
         self.assertEqual(where(result), [("lib/a.ts", 1)])
         self.assertEqual(result["findings"][0]["confidence"], "medium")
 
+    def test_switches_and_declarations_are_not_secrets(self):
+        """Reported: NEXT_PUBLIC_DISABLE_EMAIL_PASSWORD_SIGNUP (a switch for signing up with an email and a
+        password), declared in a .d.ts file and read in code."""
+        declared = ("declare namespace NodeJS {\n  interface ProcessEnv {\n"
+                    "    NEXT_PUBLIC_DISABLE_EMAIL_PASSWORD_SIGNUP?: string;\n"
+                    "    NEXT_PUBLIC_STRIPE_SECRET?: string;\n  }\n}\n")
+        self.assertEqual(self.check({"types/process-env.d.ts": declared})["outcome"], "passed")
+        names = ("NEXT_PUBLIC_DISABLE_EMAIL_PASSWORD_SIGNUP", "NEXT_PUBLIC_DISABLE_EMAIL_PASSWORD_SIGNIN",
+                 "NEXT_PUBLIC_ENABLE_PASSWORD_RESET", "VITE_PASSWORD_LOGIN_ENABLED",
+                 "NEXT_PUBLIC_SECRET_LINKS_DISABLED")
+        for name in names:
+            with self.subTest(name):
+                code = "export const off = process.env.%s === \"true\";\n" % name
+                self.assertEqual(self.check({"lib/auth.ts": code})["outcome"], "passed")
+                self.assertEqual(self.check({".gitignore": ".env*\n", ".env": "%s=true\n" % name})["outcome"],
+                                 "passed")
+        still = ("NEXT_PUBLIC_ENABLE_ADMIN_PASSWORD", "NEXT_PUBLIC_DISABLE_SIGNUP_SECRET",
+                 "NEXT_PUBLIC_SIGNUP_PASSWORD", "NEXT_PUBLIC_ENABLED_PRIVATE_KEY",
+                 "NEXT_PUBLIC_SIGNUP_SERVICE_ROLE_KEY")
+        for name in still:
+            with self.subTest(name):
+                code = "export const k = process.env.%s;\n" % name
+                self.assertEqual(where(self.check({"lib/auth.ts": code})), [("lib/auth.ts", 1)])
+        both = {"types/env.d.ts": declared, "lib/pay.ts": "const k = process.env.NEXT_PUBLIC_STRIPE_SECRET;\n"}
+        self.assertEqual(where(self.check(both)), [("lib/pay.ts", 1)])
+
     def test_pages_and_vite_sources_are_client_code(self):
         literal = 'export const k = "%s";\n' % STRIPE
         result = self.check({

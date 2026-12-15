@@ -67,6 +67,21 @@ class RuleTest(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(self.check({"route.ts": source})["outcome"], "passed")
 
+    def test_helpers_named_for_the_check_in_any_inflection(self):
+        """A real-world false positive: formbricks' getValidatedCallbackUrl compares the origin, but only valid and
+        validate were known."""
+        source = ('import { NextResponse } from "next/server";\n'
+                  "export async function middleware(request) {\n"
+                  '  const callbackUrl = request.nextUrl.searchParams.get("callbackUrl");\n'
+                  "  const target = %s(callbackUrl, process.env.WEBAPP_URL);\n"
+                  "  if (target) return NextResponse.redirect(target);\n  return NextResponse.next();\n}\n")
+        for name in ("getValidatedCallbackUrl", "validatedUrl", "toSanitizedUrl", "urlValidator", "getValidCallbackUrl"):
+            with self.subTest(name):
+                self.assertEqual(self.check({"middleware.ts": source % name})["outcome"], "passed")
+        for name in ("getInvalidatedUrl", "decodeCallbackUrl"):
+            with self.subTest(name):
+                self.assertEqual(self.check({"middleware.ts": source % name})["outcome"], "failed")
+
     def test_destructured_parameters(self):
         cases = {
             "next15": ("app/login/page.tsx", "export default async function Page({ searchParams }) {\n"

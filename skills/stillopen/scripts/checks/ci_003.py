@@ -5,7 +5,8 @@
   without a digest. One finding per file, naming each. An action that GitHub's workflow
   lockfile (.github/workflows/actions.lock, generally available since 28 October 2026)
   locks to a commit for that workflow counts as pinned: listed under the workflow's path
-  in `workflows`, with a full commit SHA as the `commit` of its `dependencies` entry. A
+  in `workflows`, with a full commit SHA as the `commit` of its `dependencies` entry (bare,
+  or after `sha1-` as GitHub writes it). A
   composite action's own actions count only when every workflow that runs it (directly or
   through another composite action) is listed and locks them. The lockfile does not pin
   reusable workflows or images, so those still need a SHA or a digest. A lockfile that
@@ -120,9 +121,9 @@ class Lockfile:
         dependencies:
             'octo-org/deploy-action@v3.1.0':
                 ref: 'v3.1.0'
-                commit: '...'
-    The same as JSON is read too. A reference counts only with a full commit SHA recorded for it, and a
-    workflow path may be written with a leading ./ or /."""
+                commit: 'sha1-...'
+    The same as JSON is read too. A reference counts only with a full commit SHA recorded for it, bare or as
+    GitHub writes it, after `sha1-` (locked_commit), and a workflow path may be written with a leading ./ or /."""
 
     def __init__(self, present=False, per_workflow=None, locked=None, problem=None):
         self.present = present
@@ -156,7 +157,7 @@ class Lockfile:
         dependencies = data.get("dependencies") if isinstance(data.get("dependencies"), dict) else {}
         locked = {_ref_key(name) for name, entry in dependencies.items()
                   if isinstance(entry, dict) and isinstance(entry.get("commit"), str)
-                  and workflows.is_sha(entry["commit"].strip())}
+                  and locked_commit(entry["commit"])}
         per_workflow = {}
         flows = data.get("workflows") if isinstance(data.get("workflows"), dict) else {}
         for path, refs in flows.items():
@@ -174,6 +175,13 @@ class Lockfile:
         if workflow:
             return key in self.per_workflow.get(rel, ())
         return bool(users) and all(key in self.per_workflow.get(flow, ()) for flow in users)
+
+
+def locked_commit(value):
+    """True when a lockfile's `commit` records a full commit SHA: 40 hex characters, bare or after the `sha1-` that
+    GitHub's documented lockfile writes (commit: 'sha1-...'). Another algorithm's prefix is not read."""
+    value = value.strip()
+    return workflows.is_sha(value[len("sha1-"):] if value.startswith("sha1-") else value)
 
 
 def _local_action(ctx, uses):

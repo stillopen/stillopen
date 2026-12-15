@@ -2148,5 +2148,118 @@ class ImplicitMethodTest(unittest.TestCase):
         self.assertEqual(self.state("    def __repr__(self):\n        return 'C'\n\n    @property\n"
                                     "    def v(self):\n        return 1", "    x = C().v"), routedata.READS)
 
+class RealWorldWritesTest(unittest.TestCase):
+    """False positives found on real projects. Each narrowing of what counts as a write keeps the live scan away from
+    a route that may still write: a real write of the same shape stays a write, and a call the analysis cannot place
+    stays unresolved, never reads."""
+
+    PACKAGE = {"package.json": '{"dependencies": {"next": "15.0.0"}}\n'}
+
+    def found(self, files, path):
+        with TempProject(dict(self.PACKAGE, **files)) as root:
+            ctx = context.Context(root)
+            handler = next(h for h in handlers.handlers(ctx) if h.path == path)
+            return [item.what for item in routedata.writes_on_get(ctx, handler)], routedata.safety(ctx, handler).state
+
+    def test_a_method_taken_out_of_the_request(self):
+        """const { method } = req; switch (method) { case 'PUT': ... } runs the change for PUT only."""
+        pages = ("export default async function handler(req, res) {\n  const { method } = req;\n"
+                 "  switch (method) {\n    case 'PUT':\n      await supabase.from('p').update({ a: 1 });\n"
+                 "      return res.status(204).end();\n    default:\n      return res.status(405).end();\n  }\n}\n")
+        self.assertEqual(self.found({"pages/api/a.ts": pages}, "/api/a"), ([], routedata.READS))
+        for name, route in (
+                ("the GET case", pages.replace("case 'PUT':", "case 'GET':")),
+                ("set again", pages.replace("const { method } = req;", "let { method } = req;\n  method = 'PUT';")),
+                ("a member of the method", pages.replace("switch (method)", "switch (method.x)")),
+                ("from the query", pages.replace("const { method } = req;", "const { method } = req.query;")),
+                ("assigned, then destructured again", pages.replace(
+                    "const { method } = req;", "const method = req.method;\n  if (req.body) {\n    const { method } = "
+                                               "req.body;\n  }"))):
+            with self.subTest(name):
+                self.assertEqual(self.found({"pages/api/a.ts": route}, "/api/a"),
+                                 (["a Supabase update on p"], routedata.WRITES))
+
+    def test_stripe_sessions_are_no_data_change_but_are_not_asked(self):
+        route = ("import Stripe from 'stripe';\nconst stripe = new Stripe(process.env.STRIPE_KEY!);\n"
+                 "export async function GET() {\n  const s = await stripe.%s;\n  return Response.json({});\n}\n")
+        for call in ("billingPortal.sessions.create({ customer: 'cus_1' })", "checkout.sessions.create({})"):
+            with self.subTest(call):
+                found, state = self.found({"app/api/s/route.ts": route % call}, "/api/s")
+                self.assertEqual(found, [])
+                self.assertEqual(state, routedata.UNRESOLVED, "the scan never calls a Stripe create")
+        for call in ("customers.create({})", "checkout.sessions.expire('cs_1')", "subscriptions.update('sub_1', {})"):
+            with self.subTest(call):
+                self.assertEqual(self.found({"app/api/s/route.ts": route % call}, "/api/s")[1], routedata.WRITES)
+
+    def test_compiler_options_of_plpgsql(self):
+        directive = "#variable_conflict use_variable\nbegin\n  return query select t.id from public.t;\nend;"
+        self.assertIsNone(routedata.body_writes(directive, "plpgsql"))
+        self.assertIsNone(routedata.body_writes("#print_strict_params on\n#option dump\nbegin\n  return;\nend;",
+                                                "plpgsql"))
+        self.assertEqual(routedata.body_writes(directive.replace("return query select t.id from public.t",
+                                                                 "delete from public.t"), "plpgsql"),
+                         "runs a DELETE")
+        self.assertEqual(routedata.body_writes("#print_strict_params maybe\nbegin\n  return;\nend;", "plpgsql"),
+                         "holds a statement it does not read as a read (one beginning #), so it may write")
+        self.assertEqual(routedata.body_writes("#variable_conflict use_variable\nselect 1", "sql"),
+                         "holds a statement it does not read as a read (one beginning #), so it may write",
+                         "only PL/pgSQL has compiler options")
+
+    def test_the_calls_that_lead_to_a_write(self):
+        files = {"lib/a.ts": 'import { b } from "./b";\nexport async function a() {\n  await b();\n}\n',
+                 "lib/b.ts": "export async function b() {\n  await supabase.from('p').delete();\n}\n",
+                 "app/api/t/route.ts": 'import { a } from "@/lib/a";\nexport async function GET() {\n  await a();\n'
+                                       "  return Response.json({});\n}\n"}
+        with TempProject(dict(self.PACKAGE, **files)) as root:
+            ctx = context.Context(root)
+            handler = handlers.handlers(ctx)[0]
+            item = routedata.writes(ctx, handler)[0]
+            lines = [(rel, ctx.tokens(rel)[at].line) for rel, at in item.trail]
+            self.assertEqual(lines, [("app/api/t/route.ts", 3), ("lib/a.ts", 3)])
+            self.assertEqual((item.file, ctx.tokens(item.file)[item.at].value), ("lib/b.ts", "delete"))
+
+
+class TsConfigTest(unittest.TestCase):
+    """Imports that are not relative, resolved as TypeScript does from the nearest tsconfig.json or jsconfig.json:
+    paths (the longest prefix wins), then baseUrl; extends followed; comments and trailing commas allowed."""
+
+    def resolve(self, files, module, rel="app/page.ts"):
+        files = dict({"app/page.ts": "", "lib/db.ts": "", "src/lib/db.ts": "", "models/user.ts": "",
+                      "packages/web/src/lib/db.ts": "", "packages/web/app/page.ts": "", "shared/x/index.ts": ""},
+                     **files)
+        with TempProject(files) as root:
+            return routedata._aliased(context.Context(root), module, rel)
+
+    def test_base_url_and_paths(self):
+        config = '{"compilerOptions": {"baseUrl": ".", "paths": {"@/*": ["src/*"], "@/lib/db": ["lib/db.ts"]}}}'
+        self.assertEqual(self.resolve({"tsconfig.json": config}, "models/user"), "models/user.ts")
+        self.assertEqual(self.resolve({"tsconfig.json": config}, "@/lib/db"), "lib/db.ts", "an exact pattern first")
+        self.assertEqual(self.resolve({"tsconfig.json": config}, "@/lib/x"), None, "a pattern owns its imports")
+        self.assertEqual(self.resolve({"tsconfig.json": config}, "shared/x"), "shared/x/index.ts")
+        self.assertIsNone(self.resolve({"tsconfig.json": config}, "next/server"), "a package stays a package")
+        self.assertIsNone(self.resolve({"tsconfig.json": '{"compilerOptions": {"baseUrl": ".."}}'}, "etc/passwd"))
+
+    def test_the_nearest_config_and_its_folder(self):
+        nested = '{\n  // the app\'s own\n  "compilerOptions": {"paths": {"@/*": ["./src/*",],},},\n}\n'
+        files = {"packages/web/tsconfig.json": nested, "tsconfig.json": '{"compilerOptions": {"baseUrl": "."}}'}
+        self.assertEqual(self.resolve(files, "@/lib/db", "packages/web/app/page.ts"), "packages/web/src/lib/db.ts")
+        self.assertEqual(self.resolve(files, "models/user", "app/page.ts"), "models/user.ts")
+        self.assertEqual(self.resolve({"jsconfig.json": '{"compilerOptions": {"baseUrl": "src"}}'}, "lib/db"),
+                         "src/lib/db.ts")
+
+    def test_extends(self):
+        files = {"tsconfig.base.json": '{"compilerOptions": {"baseUrl": "src"}}',
+                 "packages/web/tsconfig.json": '{"extends": "../../tsconfig.base.json"}'}
+        self.assertEqual(self.resolve(files, "lib/db", "packages/web/app/page.ts"), "src/lib/db.ts",
+                         "a path is resolved from the file it is written in")
+        files["packages/web/tsconfig.json"] = '{"extends": "../../tsconfig.base", "compilerOptions": {"baseUrl": "."}}'
+        self.assertIsNone(self.resolve(files, "lib/db", "packages/web/app/page.ts"), "its own options come last")
+
+    def test_without_a_config_the_alias_is_guessed(self):
+        self.assertEqual(self.resolve({}, "@/lib/db"), "lib/db.ts")
+        self.assertEqual(self.resolve({"tsconfig.json": "{ not json"}, "@/lib/db"), "lib/db.ts")
+        self.assertIsNone(self.resolve({}, "models/user"), "no baseUrl, no import of the project")
+
+
 if __name__ == "__main__":
     unittest.main()

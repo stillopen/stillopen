@@ -224,5 +224,84 @@ class LimitsTest(unittest.TestCase):
         self.assertEqual(set(coverage(regex)), {("POST", "/api/chat"), ("POST", "/api/login")})
 
 
+
+class MountsTest(unittest.TestCase):
+    """Real-world shapes: routers mounted two levels deep, through a loop over a list of {path, route}, and
+    controllers wrapped in a pass-through (catchAsync)."""
+
+    APP = ('const express = require("express");\nconst routes = require("./routes");\nconst app = express();\n'
+           '%sapp.use("/v1", routes);\nmodule.exports = app;\n')
+    INDEX = ('const express = require("express");\nconst authRoute = require("./auth.route");\n'
+             "const router = express.Router();\n%s\nmodule.exports = router;\n")
+    LOOP = ("const defaultRoutes = [\n  { path: \"/auth\", route: authRoute },\n];\n"
+            "defaultRoutes.forEach((route) => {\n  router.use(route.path, route.route);\n});\n")
+    AUTH = ('const express = require("express");\nconst router = express.Router();\n'
+            'router.post("/login", (req, res) => res.json({}));\nmodule.exports = router;\n')
+
+    def files(self, app="", index=None):
+        return {"src/app.js": self.APP % app, "src/routes/index.js": self.INDEX % (index or self.LOOP),
+                "src/routes/auth.route.js": self.AUTH}
+
+    def test_prefixes_of_every_level_are_joined(self):
+        for name, index in (("loop", self.LOOP), ("literal", 'router.use("/auth", authRoute);'),
+                            ("slash", 'router.use("/", authRoute);')):
+            with self.subTest(name):
+                found = [path for _f, _m, path, _r, _l in listed(self.files(index=index))]
+                self.assertEqual(found, ["/v1/login" if name == "slash" else "/v1/auth/login"])
+
+    def test_limiters_on_the_app_or_a_parent_router(self):
+        limiter = 'const rateLimit = require("express-rate-limit");\nconst authLimiter = rateLimit({ max: 5 });\n'
+        on_app = self.files(limiter + 'app.use("/v1/auth", authLimiter);\n')
+        self.assertEqual(coverage(on_app), {("POST", "/v1/auth/login"): True})
+        on_parent = self.files(index=limiter.replace("express-rate-limit", "express-rate-limit")
+                               + 'router.use("/auth", authLimiter);\n' + self.LOOP)
+        self.assertEqual(coverage(on_parent), {("POST", "/v1/auth/login"): True})
+        other = self.files(limiter + 'app.use("/v2/auth", authLimiter);\n')
+        self.assertEqual(coverage(other), {("POST", "/v1/auth/login"): False})
+
+    def test_limiters_that_skip_successful_requests(self):
+        limiter = ('const rateLimit = require("express-rate-limit");\n'
+                   "const authLimiter = rateLimit({ max: 5, skipSuccessfulRequests: true });\n"
+                   'app.use("/v1/auth", authLimiter);\n')
+        with TempProject(self.files(limiter)) as root:
+            ctx = context.Context(root)
+            login = handlers.handlers(ctx)[0]
+            self.assertTrue(handlers.limited(ctx, login))
+            self.assertFalse(handlers.limited(ctx, login, successes=True))
+        counted = limiter.replace(", skipSuccessfulRequests: true", ", skipSuccessfulRequests: false")
+        with TempProject(self.files(counted)) as root:
+            ctx = context.Context(root)
+            self.assertTrue(handlers.limited(ctx, handlers.handlers(ctx)[0], successes=True))
+
+    def test_wrapped_controllers(self):
+        controller = ('const catchAsync = require("../utils/catchAsync");\nconst { authService } = '
+                      'require("../services");\n'
+                      "const login = catchAsync(async (req, res) => {\n  res.send(await authService.login(req.body));\n});\n"
+                      "const logout = catchAsync(async (req, res) => {\n  await authService.logout(req.body.token);\n"
+                      "  res.status(204).send();\n});\nmodule.exports = { login, logout };\n")
+        service = "const login = async (body) => body;\nconst logout = async (token) => token;\n" \
+                  "module.exports = { login, logout };\n"
+        catch = "module.exports = (fn) => (req, res, next) => {\n  Promise.resolve(fn(req, res, next)).catch(next);\n};\n"
+        route = ('const express = require("express");\nconst authController = require("../controllers/auth");\n'
+                 "const router = express.Router();\n"
+                 'router.post("/login", authController.login);\nrouter.post("/logout", authController.logout);\n'
+                 "module.exports = router;\n")
+        files = {"src/controllers/auth.js": controller, "src/services/auth.js": service,
+                 "src/services/index.js": 'module.exports.authService = require("./auth");\n',
+                 "src/utils/catchAsync.js": catch, "src/routes/auth.js": route}
+        with TempProject(files) as root:
+            ctx = context.Context(root)
+            found = {h.path: h.source for h in handlers.handlers(ctx)}
+        self.assertEqual(found, {"/login": "src/controllers/auth.js", "/logout": "src/controllers/auth.js"})
+
+    def test_a_limiter_helper_counts_only_where_it_is_imported(self):
+        guard = "export async function guard(req) {\n  return ratelimit.limit(req.ip);\n}\n"
+        route = "export async function POST(req: Request) {\n  await guard(req);\n  return Response.json({});\n}\n"
+        imported = {"app/api/chat/route.ts": 'import { guard } from "@/lib/guard";\n' + route, "lib/guard.ts": guard}
+        self.assertEqual(coverage(imported), {("POST", "/api/chat"): True})
+        own = route + "async function guard(req) {\n  return req.ip;\n}\n"
+        self.assertEqual(coverage({"app/api/chat/route.ts": own, "lib/guard.ts": guard}), {("POST", "/api/chat"): False})
+
+
 if __name__ == "__main__":
     unittest.main()

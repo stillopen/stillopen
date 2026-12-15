@@ -109,6 +109,52 @@ class RuleTest(unittest.TestCase):
             with self.subTest(files):
                 self.assertEqual(self.check(files)["outcome"], "passed")
 
+    def test_seed_scripts_are_left_out(self):
+        """A real-world false positive: prisma/seed.ts gave the seeded admin@example.com user the owner role in
+        sample data, which no request reaches."""
+        seed = ('const ADMIN_EMAIL = "admin@example.com";\nasync function seedMembers(users) {\n'
+                "  return users.map((user) => ({ role: user.email === ADMIN_EMAIL ? \"OWNER\" : \"MEMBER\" }));\n}\n")
+        for path in ("prisma/seed.ts", "prisma/seeds/members.ts", "db/fixtures/users.ts", "scripts/seeder.py"):
+            with self.subTest(path):
+                source = seed if path.endswith(".ts") else "def admins(user):\n    return user.email in ADMINS\n"
+                self.assertEqual(self.check({path: source})["outcome"], "passed")
+        self.assertEqual(where(self.check({"lib/members.ts": seed})), [("lib/members.ts", 3)])
+
+    def test_an_address_shown_verified_first(self):
+        """A real-world false positive: Wasp's open-saas gives admin rights at sign-up to addresses in ADMIN_EMAILS,
+        only once the provider says the address is verified, and Wasp's email sign-in requires a verified address
+        before the user can log in (Wasp's docs, Email auth)."""
+        fields = ('import { env } from "wasp/server";\nfunction isAdminEmail(email: string): boolean {\n'
+                  "  return env.ADMIN_EMAILS.includes(email);\n}\n"
+                  "export const getGoogleUserFields = defineUserSignupFields({\n  isAdmin: (data) => {\n"
+                  "    if (!data.profile.email_verified) {\n      return false;\n    }\n"
+                  "    return isAdminEmail(data.profile.email);\n  },\n});\n%s")
+        email = ("export const getEmailUserFields = defineUserSignupFields({\n"
+                 "  isAdmin: (data) => isAdminEmail(data.email),\n});\n")
+        self.assertEqual(self.check({"src/auth/userSignupFields.ts": fields % ""})["outcome"], "passed")
+        unverified = fields.replace("    if (!data.profile.email_verified) {\n      return false;\n    }\n", "")
+        self.assertEqual(where(self.check({"src/auth/userSignupFields.ts": unverified % ""})),
+                         [("src/auth/userSignupFields.ts", 3)])
+        config = ("const emailAuthMethod: EmailAuthConfig = {\n  emailVerification: { clientRoute: \"Verify\" },\n"
+                  "  userSignupFields: getEmailUserFields,\n};\n")
+        wasp = {"src/auth/userSignupFields.ts": fields % email, "src/auth/auth.wasp.ts": config}
+        self.assertEqual(self.check(wasp)["outcome"], "passed")
+        dsl = {"src/auth/userSignupFields.ts": fields % email,
+               "main.wasp": "app A {\n  auth: {\n    methods: {\n      email: {\n        emailVerification: {},\n"
+                            "        userSignupFields: import { getEmailUserFields } from \"@src/auth/userSignupFields\",\n"
+                            "      },\n    },\n  },\n}\n"}
+        self.assertEqual(self.check(dsl)["outcome"], "passed")
+        unknown = {"src/auth/userSignupFields.ts": fields % email}
+        self.assertEqual(where(self.check(unknown)), [("src/auth/userSignupFields.ts", 3)])
+        social = {"src/auth/userSignupFields.ts": fields % email,
+                  "src/auth/auth.wasp.ts": config.replace("  emailVerification: { clientRoute: \"Verify\" },\n", "")}
+        self.assertEqual(where(self.check(social)), [("src/auth/userSignupFields.ts", 3)])
+        python = ("def is_admin(user):\n    if not user.email_verified:\n        return False\n"
+                  "    return user.email in settings.ADMIN_EMAILS\n")
+        self.assertEqual(self.check({"a.py": python})["outcome"], "passed")
+        self.assertEqual(where(self.check({"a.py": python.replace("not user.email_verified", "user.banned")})),
+                         [("a.py", 4)])
+
     def test_emails_outside_admin_decisions_pass(self):
         source = ('export function sendInvite(user) {\n  if (user.email === "test@acme.example") return;\n'
                   '  return user.email.endsWith("@acme.example");\n}\n')

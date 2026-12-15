@@ -32,7 +32,10 @@ REDIRECT_PARAMS = frozenset((
     "returnto", "return_to", "returnurl", "return_url", "callbackurl", "callback_url", "continue", "goto",
     "dest", "destination", "target", "back", "from",
 ))
-_SAFE_WORDS = frozenset(("safe", "allowed", "valid", "validate", "sanitize", "sanitise", "trusted", "internal"))
+# A function named for checking a target, in any inflection: isSafeRedirect, getValidatedCallbackUrl, sanitizedNext.
+_SAFE_WORDS = frozenset(("safe", "allowed", "valid", "validate", "validated", "validates", "validating", "validation",
+                         "validator", "sanitize", "sanitized", "sanitizes", "sanitizing", "sanitizer", "sanitise",
+                         "sanitised", "sanitises", "sanitising", "sanitiser", "trusted", "internal"))
 _JS_SINK_CALLS = frozenset(("redirect", "permanentRedirect", "assign", "replace", "push"))
 _PY_SINKS = frozenset(("redirect", "RedirectResponse", "HttpResponseRedirect", "HttpResponsePermanentRedirect"))
 _PY_SOURCES = frozenset(("args", "GET", "POST", "query_params", "values", "form"))

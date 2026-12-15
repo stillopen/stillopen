@@ -185,6 +185,102 @@ class RuleTest(unittest.TestCase):
                      "  return expected === header;\n}\n")
         self.assertEqual(where(self.check({"verify.ts": webcrypto})), [("verify.ts", 4)])
 
+    SLACK = ('import { createHmac } from "crypto";\nimport { timingSafeCompare } from "./timing-safe-compare";\n'
+             "export function verifySlack(header: string, stamp: string, body: string, secret: string) {\n"
+             '  const [signatureVersion, signatureHash] = header.split("=");\n'
+             '  if (signatureVersion !== "v0") throw new Error("unknown signature version");\n'
+             '  const hmac = createHmac("sha256", secret);\n  hmac.update(`${signatureVersion}:${stamp}:${body}`);\n'
+             '  const expectedSignature = hmac.digest("hex");\n'
+             '  if (!timingSafeCompare(signatureHash, expectedSignature)) throw new Error("signature mismatch");\n}\n')
+    HELPER = ('import crypto from "crypto";\nexport function timingSafeCompare(provided: string, expected: string) {\n'
+              "  const a = Buffer.from(provided);\n  const b = Buffer.from(expected);\n"
+              "  if (a.length !== b.length) return false;\n  return crypto.timingSafeEqual(a, b);\n}\n")
+
+    def test_a_version_constant_and_a_constant_time_helper(self):
+        """A real false positive (dub's Slack verifier): the signature's version compared with "v0", and the HMAC
+        compared through the project's timingSafeCompare, which wraps crypto.timingSafeEqual."""
+        helper = "lib/timing-safe-compare.ts"
+        self.assertEqual(self.check({"lib/verify.ts": self.SLACK, helper: self.HELPER})["outcome"], "passed")
+        plain = self.HELPER.replace("crypto.timingSafeEqual(a, b)", "provided === expected")
+        self.assertEqual(where(self.check({"lib/verify.ts": self.SLACK, helper: plain})), [],
+                         "the helper's own === is in a file with no HMAC")
+        self.assertEqual(where(self.check({"lib/verify.ts": self.SLACK.replace(
+            '!timingSafeCompare(signatureHash, expectedSignature)', 'signatureHash !== expectedSignature'),
+            helper: self.HELPER})), [("lib/verify.ts", 9)], "the version line never; the HMAC compared with !==")
+        unsafe = self.SLACK.replace("timingSafeCompare(", "sameText(").replace(
+            'import { timingSafeCompare } from "./timing-safe-compare";', 'import { sameText } from "./same";')
+        self.assertEqual(where(self.check({"lib/verify.ts": unsafe, "lib/same.ts": plain.replace(
+            "timingSafeCompare", "sameText")})), [], "a helper is no signature comparison in this file")
+        template = TIMING_JS.replace("return header === expected;", "return header === `v0=${expected}`;")
+        self.assertEqual(where(self.check({"verify.ts": template})), [("verify.ts", 4)], "a template holds the value")
+        py = ("import hmac, hashlib\nfrom .safe import same\n\ndef verify(header, body, key):\n"
+              "    version, sent = header.split('=')\n    if version != 'v0':\n        return False\n"
+              "    expected = hmac.new(key, body, hashlib.sha256).hexdigest()\n    return same(sent, expected)\n")
+        safe = "import hmac\n\ndef same(a, b):\n    return hmac.compare_digest(a, b)\n"
+        self.assertEqual(self.check({"app/verify.py": py, "app/safe.py": safe, "app/__init__.py": ""})["outcome"],
+                         "passed")
+        self.assertEqual(where(self.check({"app/verify.py": py.replace("same(sent, expected)", "sent == expected"),
+                                           "app/__init__.py": ""})), [("app/verify.py", 9)])
+
+    def test_values_named_expected_that_hold_no_signature(self):
+        """A real false positive (formbricks' smoke test): `count !== expected` in a file that signs an API token with
+        createHmac elsewhere. expected, computed and hash name a signature only when they hold an HMAC."""
+        smoke = ('import { createHmac } from "node:crypto";\n'
+                 "const createToken = (secret, claims) => {\n"
+                 '  const signature = createHmac("sha256", secret).update(claims).digest("base64url");\n'
+                 "  return `${claims}.${signature}`;\n};\n"
+                 "export async function run(secret, expected) {\n  const token = createToken(secret, \"c\");\n"
+                 "  const response = await fetch(url, { headers: { Authorization: token } });\n"
+                 "  const count = (await response.json()).count;\n"
+                 '  if (count !== expected) fail("count mismatch");\n'
+                 "  const expectedGrouping = [...rows].sort();\n"
+                 "  if (JSON.stringify(grouped) !== JSON.stringify(expectedGrouping)) fail(\"grouping\");\n}\n")
+        self.assertEqual(self.check({"docker/smoke-test.mjs": smoke})["outcome"], "passed")
+        held = {
+            "  const expected = createToken(secret, header);\n  return expected === sent;\n": 3,
+            "  const hmac = createHmac(\"sha256\", secret);\n  const computed = hmac.digest(\"hex\");\n"
+            "  return computed === sent;\n": 4,
+            "  const hash = createHmac(\"sha256\", secret).update(header).digest(\"hex\");\n"
+            "  if (hash !== sent) return false;\n  return true;\n": 3,
+        }
+        for body, line in held.items():
+            with self.subTest(body):
+                source = smoke + "export function verify(secret, header, sent) {\n" + body + "}\n"
+                self.assertEqual(where(self.check({"verify.mjs": source})), [("verify.mjs", line + 13)])
+        same_function = ('import { createHmac } from "crypto";\nexport function verify(body, sent, expected) {\n'
+                         '  const mac = toHex(createHmac("sha256", k).update(body).digest());\n'
+                         "  if (sent !== expected) return false;\n  return check(mac);\n}\n")
+        self.assertEqual(where(self.check({"verify.ts": same_function})), [("verify.ts", 4)],
+                         "in the function that computes the HMAC, expected is taken as the signature")
+        py = ("import hmac, hashlib\n\ndef token(key, claims):\n"
+              "    return hmac.new(key, claims, hashlib.sha256).hexdigest()\n\n"
+              "def smoke(key, expected):\n    response = fetch(url, headers={'Authorization': token(key, b'c')})\n"
+              "    count = response.json()['count']\n    if count != expected:\n        fail('count mismatch')\n")
+        self.assertEqual(self.check({"smoke.py": py})["outcome"], "passed")
+        signed = py + "\ndef verify(key, body, sent):\n    expected = token(key, body)\n    return expected == sent\n"
+        self.assertEqual(where(self.check({"smoke.py": signed})), [("smoke.py", 14)])
+
+    def test_a_library_that_rejects_an_empty_secret(self):
+        """A real false positive (next-saas-stripe-starter): the fallback is handed to @better-auth/stripe, whose
+        /stripe/webhook endpoint throws when stripeWebhookSecret is empty, before constructEvent (better-auth's
+        packages/stripe source)."""
+        auth = ('import { betterAuth } from "better-auth";\nimport { stripe } from "@better-auth/stripe";\n'
+                "export const auth = betterAuth({\n  plugins: [\n    stripe({\n      stripeClient,\n"
+                '      stripeWebhookSecret: process.env.STRIPE_WEBHOOK_SECRET ?? "",\n'
+                "      subscription: { enabled: true },\n    }),\n  ],\n});\n")
+        self.assertEqual(self.check({"lib/auth/server.ts": auth})["outcome"], "passed")
+        aliased = auth.replace("import { stripe }", "import { stripe as stripePlugin }").replace(
+            "    stripe({", "    stripePlugin({")
+        self.assertEqual(self.check({"lib/auth/server.ts": aliased})["outcome"], "passed")
+        namespace = auth.replace("import { stripe }", "import * as plugins").replace("    stripe({", "    plugins.stripe({")
+        self.assertEqual(self.check({"lib/auth/server.ts": namespace})["outcome"], "passed")
+        for near in (auth.replace('"@better-auth/stripe"', '"./stripe-plugin"'),
+                     auth.replace("stripeWebhookSecret:", "webhookSecret:"),
+                     auth.replace("    stripe({", "    other({"),
+                     auth.replace("    stripe({", "    stripe(wrap({").replace("    }),\n  ],", "    })),\n  ],")):
+            with self.subTest(near):
+                self.assertEqual(where(self.check({"lib/auth/server.ts": near})), [("lib/auth/server.ts", 7)])
+
     def test_comments_and_strings_never_count(self):
         source = ('// const s = process.env.STRIPE_WEBHOOK_SECRET ?? "";\n'
                   'const help = "process.env.STRIPE_WEBHOOK_SECRET ?? empty";\n')

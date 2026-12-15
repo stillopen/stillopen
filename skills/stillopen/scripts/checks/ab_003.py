@@ -1,7 +1,8 @@
 """AB-003: costly routes (AI models, texts, emails, headless browsers) with no rate limit.
 
 A route the app serves (lib.handlers) is costly when it calls a paid or heavy service,
-directly or one step into the functions it calls. A call counts only when the object it
+directly or one step into the functions it calls (each followed to the function it is
+bound to, lib.events.resolve). A call counts only when the object it
 is made on comes from the service's SDK: a name imported from it (type-only imports left
 out), or a variable built from one (`const openai = new OpenAI()`, `client =
 genai.Client()`, `this.client = new Anthropic()`), in the file or in a file of the
@@ -13,12 +14,14 @@ as one (`client: OpenAI`). The shapes:
 - AI models: chat.completions.create (and .parse, .stream), responses.create (and
   .stream), messages.create (and .stream), embeddings.create, images.generate,
   completions.create, generate_content, generateContent, generateText, streamText,
-  generateObject, streamObject;
+  generateObject, streamObject, and OpenAIApi's createChatCompletion, createCompletion,
+  createEmbedding and createImage (openai-edge);
 - texts: Twilio messages.create;
 - emails: Resend emails.send (Emails.send in Python), SendGrid's send, Nodemailer's sendMail;
 - headless browsers: puppeteer's launch, playwright's chromium, firefox or webkit launch.
-It is reported when no rate limit covers the route. Sign-in, sign-up and reset routes
-(AB-001's) and webhook, callback, cron and OAuth paths are left alone.
+It is reported when no rate limit covers the route (a limiter that skips successful
+requests does not). Sign-in, sign-up and reset routes (AB-001's) and webhook, callback,
+cron and OAuth paths are left alone.
 """
 import ast
 import weakref
@@ -29,11 +32,14 @@ from lib import events, finding, handlers, jslex, routedata, trace
 CHECK_ID = "AB-003"
 _AI_MODULES = ("openai", "@anthropic-ai/sdk", "anthropic", "@google/generative-ai", "@google/genai",
                "google.generativeai", "google.genai", "ai", "groq-sdk", "groq", "@mistralai/mistralai", "mistralai",
-               "cohere-ai", "cohere", "together-ai", "together")
+               "cohere-ai", "cohere", "together-ai", "together", "openai-edge")
+# OpenAIApi (openai-edge, and the openai package before version 4) asks a model through methods of its own:
+# createChatCompletion, createCompletion, createEmbedding, createImage (openai-edge's README).
 _AI_CHAINS = (("chat", "completions", "create"), ("completions", "parse"), ("completions", "stream"),
               ("responses", "create"), ("responses", "stream"), ("messages", "create"), ("messages", "stream"),
               ("embeddings", "create"), ("images", "generate"), ("completions", "create"), ("generate_content",),
-              ("generateContent",), ("generateText",), ("streamText",), ("generateObject",), ("streamObject",))
+              ("generateContent",), ("generateText",), ("streamText",), ("generateObject",), ("streamObject",),
+              ("createChatCompletion",), ("createCompletion",), ("createEmbedding",), ("createImage",))
 _KINDS = (
     ("ai", _AI_MODULES, _AI_CHAINS),
     ("text", ("twilio",), (("messages", "create"),)),
@@ -74,15 +80,14 @@ _CACHE = weakref.WeakKeyDictionary()
 def run(ctx, spec):
     findings = []
     limits = handlers.global_limits(ctx)
-    defs = events.definitions(ctx)
     for handler in handlers.handlers(ctx):
         if ab_001._SKIP.search(handler.path):
             continue
-        costly = _costly(ctx, defs, handler)
-        if costly is None or handlers.limited(ctx, handler, limits):
+        costly = _costly(ctx, handler)
+        if costly is None or handlers.limited(ctx, handler, limits, successes=True):
             continue
-        if ab_001._auth_kind(ctx, defs, handler)[0] is not None:
-            continue
+        if ab_001._auth_kind(ctx, None, handler)[0] is not None:
+            continue        # AB-001's
         kind, call, rel, line = costly
         here = ctx.location(handler.file, handler.line)
         text = "%s %s calls %s (%s)" % (handler.method, handler.path, _WHAT[kind], call)
@@ -101,16 +106,17 @@ def run(ctx, spec):
     return finding.from_findings(CHECK_ID, findings, spec["passed_note"])
 
 
-def _costly(ctx, defs, handler):
-    """(kind, call text, file, line) for the first costly call in the handler or one step in, else None."""
+def _costly(ctx, handler):
+    """(kind, call text, file, line) for the first costly call in the handler or one step into the functions it
+    calls, each resolved where it is called (events.resolve), not by its name alone across the project."""
     if handler.language == "py":
         hit = _py_costly(ctx, handler.file, handler.body)
     else:
         hit = _js_costly(ctx, handler.source, *handler.body)
     if hit is not None:
         return hit
-    for name in handlers._calls(ctx, handler):
-        for other, language, body in defs.get(name, ()):
+    for _name, bodies in events.reached(ctx, handler.source, handler.body):
+        for other, language, body in bodies:
             hit = _py_costly(ctx, other, body) if language == "py" else _js_costly(ctx, other, *body)
             if hit is not None:
                 return hit

@@ -4,6 +4,12 @@ A branch on the event (an equality test, a case label or a membership test) is f
 into its body and one step into the functions it calls. It is reported when that code
 grants something (a plan, tier, credits, access, an upgrade or a fulfilment) and neither
 its file nor the files of the functions it calls compare payment_status with "paid".
+
+A list of handled events declared by name (`const relevantEvents = new Set([...])`) is no
+branch: the other names in it say nothing about what runs. When the file also tests the event
+by equality or a case label, those are the branches; otherwise the branch is where the list is
+read (`if (!relevantEvents.has(event.type)) return`, the rest of the function then). A list
+written inline in the test (`if ([...].includes(event.type))`) is a branch as before.
 """
 import ast
 
@@ -28,9 +34,10 @@ def run(ctx, spec):
     findings = []
     for rel in events.js_files(ctx):
         tokens = ctx.tokens(rel)
-        for token, index in events.js_compared(tokens):
-            if token.value == COMPLETED and _flagged(ctx, defs, gates, rel, *_js_branch(tokens, index)):
-                findings.append(_finding(ctx, spec, rel, token.line, trace.js_code_text))
+        match = events.pairs(tokens)
+        for line, (start, end) in _js_branches(tokens, match):
+            if _flagged(ctx, defs, gates, rel, _js_words(tokens, start, end), events.js_calls(tokens, start, end)):
+                findings.append(_finding(ctx, spec, rel, line, trace.js_code_text))
                 break
     for rel in events.py_files(ctx):
         tree = ctx.py_ast(rel)
@@ -97,11 +104,67 @@ def _py_words(nodes):
     return found
 
 
-def _js_branch(tokens, index):
-    """(words, called names) of the code that runs when the comparison at index holds."""
-    match = events.pairs(tokens)
-    start, end = events.js_branch_range(tokens, match, index)
-    return _js_words(tokens, start, end), events.js_calls(tokens, start, end)
+def _js_branches(tokens, match):
+    """(line, (start, end)) of each branch on checkout.session.completed: the code that runs when it holds.
+
+    A string in a list declared by name (`const relevantEvents = new Set([...])`) is no branch. Equality tests and
+    case labels are the branches when the file has any; otherwise each place the list is read
+    (`relevantEvents.has(event.type)`) is. A list written in the test itself counts as before."""
+    direct, declared = [], []
+    for token, index in events.js_compared(tokens):
+        if token.value != COMPLETED:
+            continue
+        name = _declared_list(tokens, match, index)
+        if name is None:
+            direct.append((token.line, events.js_branch_range(tokens, match, index)))
+        else:
+            declared.append((token.line, name))
+    if direct:
+        return direct
+    found = []
+    for line, name in declared:
+        sites = [k for k in range(len(tokens) - 3) if tokens[k].kind == "name" and tokens[k].value == name
+                 and jslex.is_punct(tokens[k + 1], ".", "?.") and tokens[k + 2].value in ("has", "includes", "indexOf")
+                 and jslex.is_punct(tokens[k + 3], "(") and not (k and jslex.is_punct(tokens[k - 1], ".", "?."))]
+        found += [(line, _member_range(tokens, match, k)) for k in sites]
+    return found
+
+
+def _declared_list(tokens, match, index):
+    """The name of the list or Set the string at index is declared in (`const NAME = [...]`, `new Set([...])`), or
+    None for a string tested where it stands."""
+    open_index = events.enclosing(tokens, match, index)
+    if open_index is None or not jslex.is_punct(tokens[open_index], "["):
+        return None
+    k = open_index
+    outer = events.enclosing(tokens, match, open_index)
+    if outer is not None and jslex.is_punct(tokens[outer], "(") and outer >= 2 and tokens[outer - 1].value == "Set" \
+            and tokens[outer - 2].value == "new" and match.get(outer) == match.get(open_index, -2) + 1:
+        k = outer - 2
+    if k < 2 or not jslex.is_punct(tokens[k - 1], "="):
+        return None
+    j = k - 2       # back over a type annotation: const NAME: Set<string> = new Set([...])
+    while j > 0 and k - j < 12 and not (tokens[j].kind == "name" and tokens[j].value in ("const", "let", "var")) \
+            and not jslex.is_punct(tokens[j], ";", "{", "}", "(", ")", "="):
+        j -= 1
+    if tokens[j].kind == "name" and tokens[j].value in ("const", "let", "var") and tokens[j + 1].kind == "name":
+        return tokens[j + 1].value
+    return None
+
+
+def _member_range(tokens, match, k):
+    """(start, end) of the code that runs when the list read at tokens[k] (`NAME.has(event.type)`) holds: an if's
+    statement, or for a negated test (`if (!NAME.has(...)) return`) the rest of the enclosing block."""
+    open_index = events.enclosing(tokens, match, k)
+    if open_index is not None and jslex.is_punct(tokens[open_index], "(") and open_index in match and open_index \
+            and tokens[open_index - 1].value in ("if", "while"):
+        then_end = events.statement_end(tokens, match, match[open_index] + 1)
+        if not (jslex.is_punct(tokens[open_index + 1], "!") and open_index + 2 == k):
+            return match[open_index] + 1, then_end
+        block = events.enclosing(tokens, match, open_index)
+        return then_end, (match[block] if block is not None and block in match else len(tokens))
+    block = events.enclosing(tokens, match, k)
+    return k + 1, (match[block] if block is not None and block in match else len(tokens))
 
 
 def _py_branch(parents, node):

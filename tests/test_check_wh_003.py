@@ -225,6 +225,138 @@ class RuleTest(unittest.TestCase):
         self.assertEqual(self.check({"hook.py": python.replace("processed_at = now()", "processed_events.add(1)")})[
             "outcome"], "passed")
 
+    EXPRESS = ('const stripe = require("stripe")(process.env.STRIPE_SECRET_KEY);\nconst app = require("express")();\n'
+               'app.get("/", (req, res) => res.sendFile("index.html"));\n'
+               'app.post("/create-customer", async (req, res) => {\n'
+               "  const customer = await stripe.customers.create({ email: req.body.email });\n"
+               "  res.send({ customer });\n});\n"
+               'app.post("/webhook", async (req, res) => {\n'
+               '  const event = stripe.webhooks.constructEvent(req.body, req.headers["stripe-signature"], s);\n'
+               '  if (event.type === "invoice.paid") {\n    console.log("paid");\n%s  }\n'
+               "  res.sendStatus(200);\n});\n")
+    FLASK = ("import stripe\nfrom flask import Flask, request, jsonify\napp = Flask(__name__)\n\n"
+             "@app.route('/create-customer', methods=['POST'])\ndef create_customer():\n"
+             "    return jsonify(stripe.Customer.create(email=request.json['email']))\n\n"
+             "@app.route('/webhook', methods=['POST'])\ndef webhook_received():\n"
+             "    event = stripe.Webhook.construct_event(request.data, request.headers.get('stripe-signature'), S)\n"
+             "    if event['type'] == 'invoice.paid':\n        print('paid')\n%s"
+             "    return jsonify({'status': 'success'})\n")
+
+    def test_only_the_webhooks_own_code_counts(self):
+        """Stripe's samples: one server with several routes. The calls that repeat (stripe.customers.create,
+        res.send) belong to other routes or answer the request; the webhook itself only logs."""
+        self.assertEqual(self.check({"server.js": self.EXPRESS % ""})["outcome"], "passed")
+        self.assertEqual(self.check({"server.py": self.FLASK % ""})["outcome"], "passed")
+        for effect in ('    await stripe.refunds.create({ charge: c });\n', "    await sendEmail(user);\n",
+                       "    await transporter.send(message);\n"):
+            with self.subTest(effect):
+                result = self.check({"server.js": self.EXPRESS % effect})
+                self.assertEqual(where(result), [("server.js", 10)])
+                self.assertEqual(steps(result["findings"][0])[:2], [("entry", "server.js", 9), ("flaw", "server.js", 10)])
+        result = self.check({"server.py": self.FLASK % "        send_mail('Paid', body, None, [to])\n"})
+        self.assertEqual(where(result), [("server.py", 12)])
+        self.assertEqual(steps(result["findings"][0])[0], ("entry", "server.py", 11))
+
+    def test_a_dispatch_is_followed_into_the_functions_it_calls(self):
+        """dub's webhook: the handler only dispatches (chargeSucceeded(event), invoicePaymentFailed(event)), and the
+        work that repeats is in the files it calls. A call named after the event it handles is followed, not
+        judged by its name, and the finding cites the effect."""
+        route = ('import { chargeSucceeded } from "./charge-succeeded";\n'
+                 'import { invoicePaymentFailed } from "./invoice-payment-failed";\n'
+                 "export async function POST(req: Request) {\n"
+                 '  const event = stripe.webhooks.constructEvent(await req.text(), req.headers.get("stripe-signature")!, s);\n'
+                 "  switch (event.type) {\n"
+                 '    case "charge.succeeded":\n      await chargeSucceeded(event);\n      break;\n'
+                 '    case "invoice.payment_failed":\n      await invoicePaymentFailed(event);\n      break;\n'
+                 '  }\n  return new Response("ok");\n}\n')
+        charge = ("export async function chargeSucceeded(event) {\n"
+                  "  await prisma.invoice.update({ where: { id: event.data.object.invoice }, data: { paid: true } });\n}\n")
+        failed = ('import { sendEmail } from "@acme/email";\nexport async function invoicePaymentFailed(event) {\n'
+                  "  const workspace = await prisma.project.findUnique({ where: { stripeId: event.data.object.customer } });\n"
+                  "  await sendEmail({ to: workspace.email, subject: \"Your payment failed\" });\n}\n")
+        base = "app/api/stripe/webhook/"
+        files = {base + "route.ts": route, base + "charge-succeeded.ts": charge, base + "invoice-payment-failed.ts": failed}
+        result = self.check(files)
+        self.assertEqual(where(result), [(base + "route.ts", 6)])
+        made = result["findings"][0]
+        self.assertIn(("flaw", base + "invoice-payment-failed.ts", 4), steps(made))
+        self.assertIn("sendEmail at %sinvoice-payment-failed.ts line 4" % base, made["actually"])
+        quiet = dict(files)
+        quiet[base + "invoice-payment-failed.ts"] = failed.replace("await sendEmail(", "await log(")
+        self.assertEqual(self.check(quiet)["outcome"], "passed", "a name like chargeSucceeded is no effect by itself")
+        unresolved = route.replace('"./charge-succeeded"', '"@acme/handlers"').replace(
+            '"./invoice-payment-failed"', '"@acme/handlers"')
+        self.assertEqual(self.check({base + "route.ts": unresolved})["outcome"], "passed",
+                         "a call named after the event, from elsewhere, is the event's handler")
+        credits = route.replace("await chargeSucceeded(event);", "await addCredits(event.data.object.customer);")
+        helper = "export async function addCredits(customer) {\n  await bump(customer);\n}\n"
+        result = self.check({base + "route.ts": credits.replace(
+            'import { chargeSucceeded } from "./charge-succeeded";', 'import { addCredits } from "./credits";'),
+            base + "credits.ts": helper, base + "invoice-payment-failed.ts": failed.replace("await sendEmail(", "await log(")})
+        self.assertEqual(steps(result["findings"][0])[:2], [("entry", base + "route.ts", 4), ("flaw", base + "route.ts", 6)],
+                         "a helper whose own code shows no effect is judged by its name, at the call")
+        recorded = dict(files)
+        recorded[base + "invoice-payment-failed.ts"] = failed.replace(
+            "  await sendEmail(", "  if (await prisma.processedEvent.findUnique({ where: { id: event.id } })) return;\n"
+                                  "  await sendEmail(")
+        self.assertEqual(self.check(recorded)["outcome"], "passed", "the called file recognises a repeat itself")
+        view = ("import stripe\nfrom billing.handlers import handle_invoice_paid\n\n\ndef stripe_webhook(request):\n"
+                "    event = stripe.Webhook.construct_event(request.body, request.META['HTTP_STRIPE_SIGNATURE'], S)\n"
+                "    if event['type'] == 'invoice.paid':\n        handle_invoice_paid(event)\n")
+        handlers = ("from django.core.mail import send_mail\n\n\ndef handle_invoice_paid(event):\n"
+                    "    send_mail('Receipt', 'Thanks', None, [event['data']['object']['customer_email']])\n")
+        python = {"billing/views.py": view, "billing/handlers.py": handlers, "billing/__init__.py": ""}
+        result = self.check(python)
+        self.assertEqual(where(result), [("billing/views.py", 7)])
+        self.assertIn(("flaw", "billing/handlers.py", 5), steps(result["findings"][0]))
+        python["billing/handlers.py"] = handlers.replace("send_mail('Receipt'", "logger.info('Receipt'")
+        self.assertEqual(self.check(python)["outcome"], "passed")
+
+    def test_an_insert_keyed_on_the_stripe_id_as_a_unique_key(self):
+        """boxyhq: the only effect inserts a row whose @id is the Stripe subscription's id, so a repeated event fails
+        on the primary key instead of inserting twice (Prisma: a create on a value a unique field holds throws
+        P2002)."""
+        route = ('import { createStripeSubscription } from "../../../models/subscription";\n'
+                 "export default async function POST(req, res) {\n"
+                 '  const event = stripe.webhooks.constructEvent(await getRawBody(req), req.headers["stripe-signature"], s);\n'
+                 "  try {\n    switch (event.type) {\n"
+                 '      case "customer.subscription.created":\n        await handleSubscriptionCreated(event);\n'
+                 "        break;\n    }\n  } catch (error) {\n    return res.status(400).json({ error: \"failed\" });\n  }\n"
+                 "  return res.status(200).json({ received: true });\n}\n"
+                 "async function handleSubscriptionCreated(event) {\n"
+                 "  const { customer, id, items } = event.data.object as Stripe.Subscription;\n"
+                 "  await createStripeSubscription({ customerId: customer as string, id, priceId: items.data[0].price.id });\n}\n")
+        model = ("export const createStripeSubscription = async ({ customerId, id, priceId }: "
+                 "{ customerId: string; id: string; priceId: string }) => {\n"
+                 "  return await prisma.subscription.create({ data: { customerId, id, priceId } });\n};\n")
+        schema = ("model Subscription {\n  id         String   @id\n  customerId String\n  priceId    String\n"
+                  "  createdAt  DateTime @default(now())\n\n  @@index([customerId])\n}\n")
+        files = {"pages/api/webhooks/stripe.ts": route, "models/subscription.ts": model, "prisma/schema.prisma": schema}
+        self.assertEqual(self.check(files)["outcome"], "passed")
+        cases = {
+            "no schema to show the key is unique": {"prisma/schema.prisma": None},
+            "the key is not unique": {"prisma/schema.prisma": schema.replace("@id\n", "\n  key String @id @default(cuid())\n")},
+            "a new id each time": {"models/subscription.ts": model.replace("data: { customerId, id, priceId }",
+                                                                           "data: { customerId, id: randomUUID(), priceId }")},
+            "keyed on the customer": {"pages/api/webhooks/stripe.ts": route.replace(
+                "{ customerId: customer as string, id, priceId", "{ customerId: customer as string, id: customer, priceId")},
+            "another effect before it": {"models/subscription.ts": model.replace(
+                "  return await prisma", "  await sendWelcomeEmail(customerId);\n  return await prisma")},
+            "a write before it, in a helper named for an insert": {"models/subscription.ts": model.replace(
+                "  return await prisma", "  await prisma.team.update({ where: { customerId }, data: { seats: "
+                                         "{ increment: 1 } } });\n  return await prisma")},
+        }
+        for label, change in cases.items():
+            with self.subTest(label):
+                changed = {path: text for path, text in dict(files, **change).items() if text is not None}
+                self.assertEqual(self.check(changed)["outcome"], "failed")
+        inline = self.FULFIL % ("    await prisma.purchase.create({ data: { stripeSessionId: session.id, "
+                                "userId: session.client_reference_id } });")
+        unique = "model Purchase {\n  id              String @id @default(cuid())\n  stripeSessionId String @unique\n}\n"
+        self.assertEqual(self.check({ROUTE: inline, "prisma/schema.prisma": unique})["outcome"], "passed")
+        self.assertEqual(self.check({ROUTE: inline, "prisma/schema.prisma": unique.replace(" @unique", "")})["outcome"],
+                         "failed")
+
     def test_helpers_without_a_request_are_skipped(self):
         helper = 'export function handle(event) {\n  if (event.type === "invoice.paid") return 1;\n}\n'
         self.assertEqual(self.check({"lib/handle.ts": helper})["outcome"], "passed")

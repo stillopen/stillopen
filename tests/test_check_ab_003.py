@@ -92,6 +92,29 @@ class NextTest(unittest.TestCase):
         flaw = [step for step in result["findings"][0]["trace"] if step["kind"] == "flaw"][0]
         self.assertEqual((flaw["location"]["path"], flaw["location"]["line"]), ("lib/ai.ts", 4))
 
+    def test_a_helper_of_the_same_name_elsewhere_is_not_followed(self):
+        """A real-world false positive class: helpers were found by name across the project, so a route inherited
+        another file's helper of the same name (each route file had its own handlePOST)."""
+        helper = (OPENAI + "\nexport async function summarise(text: string) {\n"
+                  '  return openai.chat.completions.create({ model: "m", messages: [] });\n}\n')
+        own = next_route("async function summarise(text: string) {\n  return text.slice(0, 80);\n}",
+                         "summarise(body.text)")
+        self.assertEqual(self.check({ROUTE: own, "lib/ai.ts": helper})["outcome"], "passed")
+        unbound = next_route("", "summarise(body.text)")
+        self.assertEqual(self.check({ROUTE: unbound, "lib/ai.ts": helper})["outcome"], "passed")
+
+    def test_openai_api_methods(self):
+        """openai-edge's OpenAIApi (and the openai package before version 4) asks a model through its own methods,
+        createChatCompletion and createEmbedding among them (openai-edge's README)."""
+        edge = ('import { Configuration, OpenAIApi } from "openai-edge";\n'
+                "const openai = new OpenAIApi(new Configuration({ apiKey: process.env.OPENAI_KEY }));")
+        self.assertIn("AI bill", self.kind_of(edge, 'openai.createEmbedding({ model: "m", input: body.q })'))
+        self.assertIn("AI bill", self.kind_of(edge, 'openai.createChatCompletion({ model: "m", messages: [] })'))
+        moderation = next_route(edge, "openai.createModeration({ input: body.q })")
+        self.assertEqual(self.check({ROUTE: moderation})["outcome"], "passed")
+        lookalike = next_route("", "createEmbedding({ text: body.q })")
+        self.assertEqual(self.check({ROUTE: lookalike})["outcome"], "passed")
+
     def test_auth_webhook_and_cron_routes_are_left_alone(self):
         resend = 'import { Resend } from "resend";\nconst resend = new Resend(process.env.RESEND_KEY);'
         reset = next_route(resend, "resend.emails.send({ to: body.email })").replace(

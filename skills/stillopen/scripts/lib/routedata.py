@@ -22,14 +22,17 @@
   one; and Prisma clients.
 - writes(ctx, handler): the data changes a route's code makes, in its body and through the
   functions of the project it calls, up to DEPTH steps in (defined in its file or imported from
-  the project): Supabase insert, update, upsert and delete on a table (a string, a variable or a
+  the project: relative imports, and those the nearest tsconfig.json or jsconfig.json maps through
+  its paths or baseUrl, as TypeScript resolves them, _ts_resolve), each with the calls that lead to
+  it (Write.trail): Supabase insert, update, upsert and delete on a table (a string, a variable or a
   query kept in a name), and rpc (a database function: one whose definitions the migrations hold, each overload,
   is left out only when every one is shown to only read, rpc_writes; one whose definition is not found may write);
   Prisma, Drizzle, Kysely, Knex,
   Mongoose and MongoDB, Firestore and Django ORM writes; SQLAlchemy add, delete and commit on a
   session and its insert, update and delete statements; raw INSERT, UPDATE, DELETE and MERGE in
   capitals or passed to a query call (a docstring aside); Stripe calls that create, update,
-  refund, cancel or delete; emails sent with Resend, SendGrid, Nodemailer or Postmark; outbound
+  refund, cancel or delete (creating a Checkout or customer portal session aside, _stripe_session);
+  emails sent with Resend, SendGrid, Nodemailer or Postmark; outbound
   requests with a writing method (fetch, axios, requests); and a call to a helper imported from
   elsewhere, which the project does not define, whose name says it changes data. What a logging
   call holds never counts, nor do the shapes of a Knex write, a save and a Model.create() on what a known library
@@ -37,7 +40,9 @@
   pdf-lib, new URL(...), new Map(...)), nor a
   Python save into a buffer in memory (_py_saved_in_memory: io.BytesIO(), Django's HttpResponse), nor an add on a
   name only ever given a container built in place (_py_container_name: active_sessions = set()). writes_on_get(ctx, handler) is the same for a GET handler, and for a
-  handler of every method the changes outside a branch for another method.
+  handler of every method the changes outside a branch for another method (on req.method, or on a
+  name the handler gives it once: const { method } = req, _js_method_names). definition_writes(function)
+  and body_writes(body, language) say what a database function's body may change.
 - safety(ctx, handler): the live scan's state for the code specific to a route (GET, HEAD and
   OPTIONS, scanned_methods): its body, its defaults, the dependencies, decorators, middleware and
   wrappers named on it, and the project's functions it calls across files and imports, up to
@@ -49,6 +54,7 @@
   its state; it does not block routes. A precaution, not a proof.
 """
 import ast
+import json
 import posixpath
 import re
 import weakref
@@ -596,14 +602,21 @@ def _imported_from_build(ctx, rel, name):
     for module in handlers.js_modules(tokens):
         local = jslex.imports_from(tokens, module)
         if name in local:
-            target = handlers.resolve_module(ctx, rel, module) or _aliased(ctx, module)
+            target = handlers.resolve_module(ctx, rel, module) or _aliased(ctx, module, rel)
             if target:
                 found.append((target, local[name] if local[name] not in ("default", "*") else name))
     return found
 
 
-def _aliased(ctx, module):
-    """A project file for an aliased import such as "@/lib/supabaseAdmin"."""
+def _aliased(ctx, module, rel=None):
+    """A project file for an import that is not relative, as the TypeScript compiler resolves it from the
+    tsconfig.json or jsconfig.json nearest to rel (_ts_resolve: its compilerOptions.paths, then its baseUrl), else for
+    "@/" and "~/" (when no config maps it) a file at the root or under src/."""
+    if module.startswith(".") or not module:
+        return None
+    found = _ts_resolve(ctx, module, rel)
+    if found is not None:
+        return found or None
     if not module.startswith(("@/", "~/")):
         return None
     base = module[2:]
@@ -611,6 +624,138 @@ def _aliased(ctx, module):
         for ext in (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", "/index.ts", "/index.js"):
             if prefix + base + ext in ctx.files:
                 return prefix + base + ext
+    return None
+
+
+# TypeScript's module resolution for imports that are not relative (the tsconfig reference, typescriptlang.org/tsconfig:
+# paths, baseUrl, extends): a pattern of compilerOptions.paths (one * at most; of those that match, the one with the
+# longest prefix) maps the import to its locations in order, relative to baseUrl when it is set, else to the config
+# file that holds paths; baseUrl alone resolves the import from that folder, before node_modules. A config that
+# extends another (by a relative path) takes its options, and each relative path is resolved from the file it is
+# written in. jsconfig.json works the same way for JavaScript projects.
+_TS_CONFIGS = ("tsconfig.json", "jsconfig.json")
+_TS_EXTS = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")     # a declaration file (.d.ts) holds no code
+
+
+def _jsonc(text):
+    """The value of JSON written with comments and trailing commas, as tsconfig.json allows, else None."""
+    out, k, n = [], 0, len(text)
+    while k < n:
+        ch = text[k]
+        if ch == '"':
+            j = k + 1
+            while j < n and text[j] != '"':
+                j += 2 if text[j] == "\\" else 1
+            out.append(text[k:j + 1])
+            k = j + 1
+        elif text.startswith("//", k):
+            k = text.find("\n", k)
+            k = n if k < 0 else k
+        elif text.startswith("/*", k):
+            k = text.find("*/", k + 2)
+            k = n if k < 0 else k + 2
+        else:
+            out.append(ch)
+            k += 1
+    cleaned = re.sub(r",(\s*[}\]])", r"\1", "".join(out))
+    try:
+        return json.loads(cleaned)
+    except ValueError:
+        return None
+
+
+def _ts_options(ctx, config, depth=0):
+    """{"baseUrl": folder, "paths": (folder, {pattern: [targets]})} of a config file, its extends followed (a
+    relative path only), each folder resolved from the file that names it. {} when it cannot be read."""
+    def build():
+        try:
+            value = _jsonc(ctx.read(config)) if config in _file_set(ctx) else None
+        except (OSError, ValueError):
+            value = None
+        if not isinstance(value, dict):
+            return {}
+        folder = posixpath.dirname(config)
+        found = {}
+        base = value.get("extends")
+        for parent in (base if isinstance(base, list) else [base]):
+            if isinstance(parent, str) and parent.startswith(".") and depth < 5:
+                path = posixpath.normpath(posixpath.join(folder, parent))
+                path = path if path.endswith(".json") else path + ".json"
+                found.update(_ts_options(ctx, path, depth + 1))
+        options = value.get("compilerOptions")
+        if isinstance(options, dict):
+            if isinstance(options.get("baseUrl"), str):
+                found["baseUrl"] = posixpath.normpath(posixpath.join(folder, options["baseUrl"]))
+            if isinstance(options.get("paths"), dict):
+                found["paths"] = (folder, options["paths"])
+        return found
+    return _cached(ctx, ("ts_options", config), build)
+
+
+def _ts_config(ctx, rel):
+    """The tsconfig.json or jsconfig.json that applies to rel: the nearest one in its folder or a folder above it."""
+    def configs():
+        return frozenset(path for path in _file_set(ctx) if posixpath.basename(path) in _TS_CONFIGS)
+    known = _cached(ctx, "ts_configs", configs)
+    if not known:
+        return None
+    folder = posixpath.dirname(rel or "")
+    while True:
+        for name in _TS_CONFIGS:
+            path = posixpath.join(folder, name) if folder else name
+            if path in known:
+                return path
+        if not folder:
+            return None
+        folder = posixpath.dirname(folder)
+
+
+def _file_set(ctx):
+    return _cached(ctx, "file_set", lambda: frozenset(ctx.files))
+
+
+def _ts_file(ctx, base):
+    """The project file a resolved import path names: itself, with an extension, or its folder's index."""
+    base = posixpath.normpath(base)
+    if base.startswith("../") or base == "..":
+        return None
+    known = _file_set(ctx)
+    for candidate in [base] + [base + ext for ext in _TS_EXTS] + [base + "/index" + ext for ext in _TS_EXTS]:
+        if candidate in known:
+            return candidate
+    return None
+
+
+def _ts_resolve(ctx, module, rel):
+    """The project file a config maps a non-relative import to, "" when a config maps the import's pattern but no
+    file of the project is there (an import a config owns), or None when no config applies to it."""
+    config = _ts_config(ctx, rel)
+    options = _ts_options(ctx, config) if config else {}
+    if not options:
+        return None
+    base_url = options.get("baseUrl")
+    if "paths" in options:
+        folder, paths = options["paths"]
+        best = None
+        for pattern, targets in paths.items():
+            if not isinstance(pattern, str) or not isinstance(targets, list) or pattern.count("*") > 1:
+                continue
+            prefix, star, suffix = pattern.partition("*")
+            if (module == pattern if not star else
+                    module.startswith(prefix) and module.endswith(suffix) and len(module) >= len(prefix + suffix)):
+                if best is None or len(prefix) > len(best[0]):
+                    best = (prefix, star, suffix, targets)
+        if best is not None:
+            prefix, star, suffix, targets = best
+            middle = module[len(prefix):len(module) - len(suffix)] if star else ""
+            for target in targets:
+                if isinstance(target, str):
+                    found = _ts_file(ctx, posixpath.join(base_url or folder, target.replace("*", middle, 1)))
+                    if found:
+                        return found
+            return ""
+    if base_url is not None:
+        return _ts_file(ctx, posixpath.join(base_url, module))
     return None
 
 
@@ -643,6 +788,17 @@ _PRISMA_WRITES = frozenset(("create", "createMany", "createManyAndReturn", "upda
 _STRIPE_WRITES = frozenset(("create", "update", "modify", "del", "delete", "cancel", "capture", "confirm", "refund",
                             "pay", "attach", "detach", "expire", "void", "finalize", "void_invoice", "voidInvoice",
                             "finalize_invoice", "finalizeInvoice"))
+# Stripe's session objects whose creation changes no customer, subscription or payment: a Checkout Session (it
+# expires after 24 hours by default, and makes a customer only when the customer confirms it on Stripe's page) and a
+# customer portal session (a short-lived link to the portal). Stripe's API reference: "Create a Checkout Session",
+# "Create a portal session". Their expire, and every other resource's create, still change data.
+_STRIPE_SESSION_PARENTS = frozenset(("checkout", "billingportal", "billing_portal"))
+
+
+def _stripe_session(lowered):
+    """True for the lowered names of a Stripe call's chain before its method that name a Checkout or customer portal
+    session: stripe.checkout.sessions, stripe.billingPortal.sessions, stripe.checkout.Session (Python)."""
+    return len(lowered) >= 3 and lowered[-1] in ("sessions", "session") and lowered[-2] in _STRIPE_SESSION_PARENTS
 _ORM_WRITES = frozenset(("add", "add_all", "delete", "commit", "merge", "bulk_save_objects", "bulk_insert_mappings",
                          "bulk_update_mappings"))
 # Method names that change data on any receiver: Kysely, Mongoose and the MongoDB drivers.
@@ -686,11 +842,15 @@ SAFETY_DEPTH = 8    # and for the live scan's state (dependencies and their help
 
 class Write:
     """A data change a route's code makes: what it is, where (file and line), the function of the project the route
-    calls to reach it when it is not in the route's own code (via), and where in the route's body it happens (site:
-    a token index for JavaScript, a node for Python), so a branch for other methods can be told apart."""
+    calls to reach it when it is not in the route's own code (via), where in the route's body it happens (site: a
+    token index for JavaScript, a node for Python), so a branch for other methods can be told apart, and where in its
+    own file the change is (at: the same kinds; None when only its line is known). trail: the calls that lead to it
+    from the route, [(file, where the call is)], the route's own call first ([] for a change in the route's code)."""
 
-    def __init__(self, what, rel, line, via=None, site=None):
+    def __init__(self, what, rel, line, via=None, site=None, at=None, trail=None):
         self.what, self.file, self.line, self.via, self.site = what, rel, line, via, site
+        self.at = site if at is None and via is None else at
+        self.trail = list(trail or ())
 
     def __repr__(self):
         return "<Write %s at %s:%d%s>" % (self.what, self.file, self.line, " via " + self.via if self.via else "")
@@ -746,7 +906,15 @@ _READ_ONLY_CALLS = frozenset((
     "array_cat", "array_dims", "array_lower", "array_upper", "array_ndims", "cardinality", "unnest", "array_replace",
     "array_fill", "generate_series", "generate_subscripts",
     # who is asking
-    "auth.uid", "auth.jwt", "auth.role", "auth.email", "current_setting"))
+    "auth.uid", "auth.jwt", "auth.role", "auth.email", "current_setting",
+    # Supabase Storage's path helpers, which only split the object's name at its slashes (the storage schema's
+    # migrations in github.com/supabase/storage define them with string_to_array)
+    "storage.foldername", "storage.filename", "storage.extension"))
+# PL/pgSQL's compiler options, written at the very start of a function's text before its block (PostgreSQL's
+# grammar, pl_gram.y: comp_option; the manual, 41.11.1 for #variable_conflict and 41.5.3 for #print_strict_params):
+# each tells the compiler how to read the body and runs nothing.
+_COMPILER_OPTIONS = {"variable_conflict": frozenset(("error", "use_variable", "use_column")),
+                     "print_strict_params": frozenset(("on", "off")), "option": frozenset(("dump",))}
 # Words a parenthesis follows that are not a call: SQL's own, and type names with a size (numeric(10, 2)).
 _NOT_CALLS = frozenset(("in", "exists", "any", "all", "some", "array", "values", "cast", "filter", "over", "within",
                         "row", "lateral", "using", "on", "and", "or", "not", "as", "from", "join", "where", "select",
@@ -933,14 +1101,26 @@ def _declarations(tokens):
     return out, None
 
 
+def _past_compiler_options(tokens):
+    """The tokens of a PL/pgSQL body after the compiler options it starts with (#variable_conflict use_variable,
+    #print_strict_params on, #option dump). A # followed by anything else is left in place, where it is a statement
+    that is not read."""
+    i = 0
+    while i + 2 < len(tokens) and tokens[i] == ("mark", "#") and tokens[i + 1][0] == "word" \
+            and tokens[i + 2][0] == "word" and tokens[i + 2][1] in _COMPILER_OPTIONS.get(tokens[i + 1][1], ()):
+        i += 3
+    return tokens[i:]
+
+
 def body_writes(body, language):
     """What a database function's body may change, as text ("runs an UPDATE"), or None when it only reads (the rules
-    above)."""
+    above). A PL/pgSQL body's compiler options at its start (#variable_conflict use_variable) are no statements."""
     if language not in ("sql", "plpgsql"):
         return "is written in %s, which is not read here, so it may write" % language
     plpgsql = language == "plpgsql"
     tokens = _sql_tokens(migrations.blank_sql(body))
     if plpgsql:
+        tokens = _past_compiler_options(tokens)
         tokens, found = _declarations(tokens)
         if found:
             return found
@@ -963,6 +1143,15 @@ def body_writes(body, language):
     return None
 
 
+def definition_writes(function):
+    """What one definition of a database function (a migrations.Function) may change, as body_writes says, or None
+    when its body only reads; a body that cannot be read may write."""
+    body = _function_source(function.body)
+    if body is None:
+        return "has a body that cannot be read, so it may write"
+    return body_writes(body, _language(function.body))
+
+
 def rpc_writes(ctx, called):
     """(what the body of a database function may change, found): ("runs an UPDATE", True) when a definition of it in
     the migrations may write, (None, True) when every definition (each overload) only reads, (None, False) when none
@@ -971,9 +1160,7 @@ def rpc_writes(ctx, called):
     key = migrations.qualified(schema or None, name)
     definitions = migrations.read(ctx).definitions.get(key, {})
     for arguments, function in definitions.items():
-        body = _function_source(function.body)
-        what = body_writes(body, _language(function.body)) if body is not None else \
-            "has a body that cannot be read, so it may write"
+        what = definition_writes(function)
         if what:
             if len(definitions) > 1:
                 what += " (as %s(%s), one of %d definitions)" % (name, arguments, len(definitions))
@@ -1032,8 +1219,9 @@ def _writes(ctx, handler):
     for name, site, line in called:
         if (id(site) if handler.language == "py" else site) in direct:
             continue        # a write in its own right (setDoc(...), delete(Model)), not a helper to follow
-        for item in _through(ctx, handler.language, handler.source, name, seen, 1, line):
-            found.append(Write(item.what, item.file, item.line, via=name, site=site))
+        for item in _through(ctx, handler.language, handler.source, name, seen, 1, line, site):
+            found.append(Write(item.what, item.file, item.line, via=name, site=site, at=item.at,
+                               trail=[(handler.source, site)] + item.trail))
     unique, kept = set(), []
     for item in found:
         if (item.file, item.line, item.what) not in unique:
@@ -1042,13 +1230,14 @@ def _writes(ctx, handler):
     return kept
 
 
-def _through(ctx, language, rel, name, seen, depth, line):
-    """The writes a call of `name` at a line of rel leads to, DEPTH steps in at most."""
+def _through(ctx, language, rel, name, seen, depth, line, at=None):
+    """The writes a call of `name` at a line of rel (at: the call, a token index or a node) leads to, DEPTH steps in
+    at most, each with the calls between (Write.trail)."""
     found = []
     definitions = _own_definitions(ctx, language, rel, name)
     if not definitions:
         if _imported(ctx, rel, name) and _says_it_writes(name):
-            found.append(Write("a call to %s, whose name says it changes data" % name, rel, line))
+            found.append(Write("a call to %s, whose name says it changes data" % name, rel, line, at=at))
         return found
     for other, body in definitions:
         mark = (other, getattr(body, "lineno", None) or tuple(body))
@@ -1061,8 +1250,10 @@ def _through(ctx, language, rel, name, seen, depth, line):
         else:
             found += _js_writes(ctx, other, ctx.tokens(other), *body)
             called = _js_called(ctx.tokens(other), *body) if depth < DEPTH else []
-        for inner, _site, inner_line in called:
-            found += _through(ctx, language, other, inner, seen, depth + 1, inner_line)
+        for inner, inner_site, inner_line in called:
+            for item in _through(ctx, language, other, inner, seen, depth + 1, inner_line, inner_site):
+                item.trail.insert(0, (other, inner_site))
+                found.append(item)
     return found
 
 
@@ -1318,7 +1509,8 @@ def _js_write(ctx, rel, tokens, match, k, held):
     if name == "create" and chain and chain[-1][:1].isupper() and chain[-1] not in _BUILTINS and len(chain) == 1 \
             and not _js_library_reads(ctx, rel, tokens, match, k):
         return "a record created on %s" % chain[-1]
-    if name in _STRIPE_WRITES and any("stripe" in part for part in lowered):
+    if name in _STRIPE_WRITES and any("stripe" in part for part in lowered) \
+            and not (name == "create" and _stripe_session(lowered)):
         return "a Stripe call (%s)" % ".".join(chain + [name])
     if name in _HTTP_WRITES and lowered and lowered[0] in _HTTP_CLIENTS and len(chain) == 1:
         return "a %s request to another service" % name.upper()
@@ -1357,32 +1549,45 @@ def _sendgrid_names(ctx, rel):
     return _cached(ctx, ("sendgrid", rel), lambda: set(jslex.imports_from(ctx.tokens(rel), "@sendgrid/mail")))
 
 
-def _method_test(tokens, start, end, request=None):
+def _js_method_alias(tokens, k, start, end, names):
+    """True when tokens[k] is a bare use of a name that holds the request's method (_js_method_names): not a member
+    (x.method), and not followed by a member, a call or an index."""
+    token = tokens[k]
+    return token.kind == "name" and token.value in names \
+        and not (k > start and jslex.is_punct(tokens[k - 1], ".", "?.")) \
+        and not (k + 1 < end and jslex.is_punct(tokens[k + 1], ".", "?.", "(", "["))
+
+
+def _method_test(tokens, start, end, request=None, names=frozenset()):
     """("==" or "!=", METHOD, exact) for a condition in tokens[start:end] that compares the handler's own request's
-    method (request.method) with a string, either side, else None. A condition with || (or ??) gives None: either
-    side may hold, so it tells no method apart (if (req.method === "POST" || req.method === "GET")); so does a
-    ternary, a true or false, a test of another value's method (cfg.method, req.query.method) and a ! anywhere but
-    before the parentheses around the test, which turns it round (if (!(req.method === "POST"))). exact is False
-    when && joins it to another test: the branch it guards still runs only for that method, but its else, or a
-    guard's return, is not a method's own."""
+    method (request.method, or a name in `names` that holds it: const { method } = req) with a string, either side,
+    else None. A condition with || (or ??) gives None: either side may hold, so it tells no method apart (if
+    (req.method === "POST" || req.method === "GET")); so does a ternary, a true or false, a test of another value's
+    method (cfg.method, req.query.method) and a ! anywhere but before the parentheses around the test, which turns it
+    round (if (!(req.method === "POST"))). exact is False when && joins it to another test: the branch it guards
+    still runs only for that method, but its else, or a guard's return, is not a method's own."""
     if any(jslex.is_punct(tokens[k], "||", "??", "?") or tokens[k].value in ("true", "false")
            for k in range(start, end)):
         return None
     exact = not any(jslex.is_punct(tokens[k], "&&") for k in range(start, end))
     for k in range(start, end):
-        if tokens[k].value != "method" or not (k >= 2 and jslex.is_punct(tokens[k - 1], ".", "?.")):
+        if tokens[k].value == "method" and k >= 2 and jslex.is_punct(tokens[k - 1], ".", "?."):
+            owner = tokens[k - 2]
+            if request is None or owner.kind != "name" or owner.value != request \
+                    or (k >= 3 and jslex.is_punct(tokens[k - 3], ".", "?.")):
+                return None
+            first = k - 2
+        elif _js_method_alias(tokens, k, start, end, names):
+            first = k
+        else:
             continue
-        owner = tokens[k - 2]
-        if request is None or owner.kind != "name" or owner.value != request \
-                or (k >= 3 and jslex.is_punct(tokens[k - 3], ".", "?.")):
-            return None
-        for j in (k + 1, k - 3):
+        for j in (k + 1, first - 1):
             if start <= j < end and jslex.is_punct(tokens[j], "===", "==", "!==", "!="):
                 other_at = j + 1 if j == k + 1 else j - 1
                 other = tokens[other_at] if start <= other_at < end else None
                 if other is None or other.kind != "str":
                     return None
-                low, high = min(other_at, k - 2), max(other_at, k)
+                low, high = min(other_at, first), max(other_at, k)
                 negated = _js_negated(tokens, start, end, low, high)
                 if negated is None:
                     return None
@@ -1433,12 +1638,14 @@ def _js_request_name(tokens, match, body):
 def _js_other_method(tokens, match, body, site):
     """True when tokens[site] runs only for another method than GET: under if (req.method === "POST"), an else of
     if (req.method === "GET"), a case "POST": of a switch on the method, or after a guard that returns for GET. Only
-    the handler's own request's method counts (req.method, not cfg.method or req.query.method): none does when the
-    handler gives the name another value or sets its method (an inner (req) => ..., const req, req.method = ...)."""
+    the handler's own request's method counts (req.method, or a name the body gives it once and for good: const {
+    method } = req, const method = req.method; not cfg.method or req.query.method): none does when the handler gives
+    the name another value or sets its method (an inner (req) => ..., const req, req.method = ...)."""
     start, end = body
     request = _js_request_name(tokens, match, body)
     if request is None or _js_request_rebound(tokens, match, body, request):
         return False
+    names = _js_method_names(tokens, match, body, request)
     k = site
     while True:
         opener = events.enclosing(tokens, match, k)
@@ -1449,19 +1656,19 @@ def _js_other_method(tokens, match, body, site):
             if jslex.is_punct(before, ")") and (opener - 1) in match:
                 paren = match[opener - 1]
                 if paren > 0 and tokens[paren - 1].value == "if" and _non_get(
-                        _method_test(tokens, paren, opener, request)):
+                        _method_test(tokens, paren, opener, request, names)):
                     return True
                 if paren > 0 and tokens[paren - 1].value == "switch" and _method_test_switch(tokens, paren, opener,
-                                                                                            request):
+                                                                                            request, names):
                     labels = _case_before(tokens, match, opener, site)
                     if labels and not labels & {"GET", "HEAD", "*"}:
                         return True
             if before.value == "else":
-                test = _if_before_else(tokens, match, opener - 1, request)
+                test = _if_before_else(tokens, match, opener - 1, request, names)
                 if test is not None and test[2] and test[0] == "==" and test[1] in ("GET", "HEAD"):
                     return True
         k = opener
-    return _guarded_before(tokens, match, start, site, request)
+    return _guarded_before(tokens, match, start, site, request, names)
 
 
 def _js_request_rebound(tokens, match, body, request):
@@ -1499,9 +1706,82 @@ def _js_request_rebound(tokens, match, body, request):
     return False
 
 
-def _method_test_switch(tokens, paren, opener, request=None):
-    """True for a switch on the handler's own request's method: switch (req.method)."""
+_JS_ASSIGNMENTS = frozenset(("=", "+=", "-=", "*=", "/=", "%=", "**=", "??=", "||=", "&&=", "<<=", ">>=", ">>>=",
+                             "&=", "|=", "^="))
+
+
+def _js_statement_ends(tokens, k, end):
+    """True when a declaration's value ends just before tokens[k]: a semicolon, the end of the block or body, or
+    (with no semicolon) the start of a new line that does not go on with the value."""
+    if k >= end or jslex.is_punct(tokens[k], ";", "}"):
+        return True
+    return tokens[k].line > tokens[k - 1].line and tokens[k].kind != "punct"
+
+
+def _js_method_names(tokens, match, body, request):
+    """The names a handler's body gives its own request's method, once and for good: const { method } = req, const {
+    method: verb } = req, const method = req.method (let and var too), the value being the request alone. A name the
+    body binds or sets anywhere else (a second declaration or destructuring, an assignment, ++ or --, a parameter of
+    a function, a catch) holds no method."""
+    start, end = body[0], min(body[1], len(tokens))
+    found = {}
+    patterns = []
+    for k in range(start, end - 3):
+        if tokens[k].kind != "name" or tokens[k].value not in ("const", "let", "var"):
+            continue
+        j = k + 1
+        if jslex.is_punct(tokens[j], "{", "[") and j in match:
+            close = match[j]
+            patterns.append((j, close))
+            if not (jslex.is_punct(tokens[j], "{") and close + 3 <= end and jslex.is_punct(tokens[close + 1], "=")
+                    and tokens[close + 2].kind == "name" and tokens[close + 2].value == request
+                    and _js_statement_ends(tokens, close + 3, end)):
+                continue
+            for s, e in _js_elements(tokens, match, j):
+                if tokens[s].value != "method" or tokens[s].kind != "name":
+                    continue
+                if e - s == 1 or (e - s >= 3 and jslex.is_punct(tokens[s + 1], "=")):
+                    found.setdefault("method", (s, 0))      # { method } or { method = "GET" }: its pattern counts
+                elif e - s == 3 and jslex.is_punct(tokens[s + 1], ":") and tokens[s + 2].kind == "name":
+                    found.setdefault(tokens[s + 2].value, (s + 2, 0))
+        elif tokens[j].kind == "name" and j + 4 < end and jslex.is_punct(tokens[j + 1], "=") \
+                and tokens[j + 2].kind == "name" and tokens[j + 2].value == request \
+                and jslex.is_punct(tokens[j + 3], ".", "?.") and tokens[j + 4].value == "method" \
+                and _js_statement_ends(tokens, j + 5, end):
+            found.setdefault(tokens[j].value, (j, 1))      # const method = req.method: its own binding
+    if not found:
+        return frozenset()
+    params = _js_param_names(tokens, match, body)
+    kept = set()
+    for name, (at, own) in found.items():
+        if name in params or name == request:
+            continue
+        bindings = own + sum(1 for a, b in patterns if name in _js_names_in(tokens, a + 1, b))
+        for k in range(start, end):
+            token = tokens[k]
+            if token.kind != "name" or token.value != name or k == at \
+                    or (k > 0 and jslex.is_punct(tokens[k - 1], ".", "?.")):
+                continue
+            before = tokens[k - 1] if k > 0 else None
+            after = tokens[k + 1] if k + 1 < len(tokens) else None
+            declared = before is not None and (
+                before.value in ("const", "let", "var") or jslex.is_punct(before, "++", "--")
+                or (jslex.is_punct(before, "(") and k >= 2 and tokens[k - 2].value == "catch"))
+            assigned = after is not None and (jslex.is_punct(after, "++", "--")
+                                              or (after.kind == "punct" and after.value in _JS_ASSIGNMENTS))
+            if declared or assigned:
+                bindings += 2
+        if bindings <= 1:
+            kept.add(name)
+    return frozenset(kept)
+
+
+def _method_test_switch(tokens, paren, opener, request=None, names=frozenset()):
+    """True for a switch on the handler's own request's method: switch (req.method), or switch (method) on a name
+    that holds it (_js_method_names)."""
     inside = [token for token in tokens[paren + 1:opener - 1]]
+    if len(inside) == 1 and inside[0].kind == "name" and inside[0].value in names:
+        return True
     return request is not None and len(inside) == 3 and inside[0].value == request \
         and jslex.is_punct(inside[1], ".", "?.") and inside[2].value == "method"
 
@@ -1540,7 +1820,7 @@ def _case_before(tokens, match, opener, site):
     return labels
 
 
-def _if_before_else(tokens, match, else_index, request=None):
+def _if_before_else(tokens, match, else_index, request=None, names=frozenset()):
     """The method test of the if whose else is at else_index, else None."""
     j = else_index - 1
     if j >= 0 and jslex.is_punct(tokens[j], "}") and j in match:
@@ -1548,7 +1828,7 @@ def _if_before_else(tokens, match, else_index, request=None):
     if j >= 0 and jslex.is_punct(tokens[j], ")") and j in match:
         paren = match[j]
         if paren > 0 and tokens[paren - 1].value == "if":
-            return _method_test(tokens, paren, j, request)
+            return _method_test(tokens, paren, j, request, names)
     return None
 
 
@@ -1575,7 +1855,7 @@ def _js_exits(tokens, match, at):
     return False
 
 
-def _guarded_before(tokens, match, start, site, request=None):
+def _guarded_before(tokens, match, start, site, request=None, names=frozenset()):
     """True when, at the body's own level before site, an if on the method alone always returns for GET (if
     (req.method !== "POST") return ...; or if (req.method === "GET") { return ... }). A return under a further
     condition, or a method test joined to another, is no guard."""
@@ -1584,7 +1864,7 @@ def _guarded_before(tokens, match, start, site, request=None):
         token = tokens[k]
         if token.value == "if" and k + 1 < len(tokens) and jslex.is_punct(tokens[k + 1], "(") and (k + 1) in match:
             close = match[k + 1]
-            test = _method_test(tokens, k + 1, close, request)
+            test = _method_test(tokens, k + 1, close, request, names)
             stop = events.statement_end(tokens, match, close + 1)
             returns = _js_exits(tokens, match, close + 1)
             if test is not None and test[2] and returns and stop <= site:
@@ -1844,7 +2124,8 @@ def _py_write(ctx, rel, call, held):
         return "a record saved (save)"
     if name in _FIRESTORE_WRITES and set(lowered) & {"collection", "document"}:
         return "a Firestore %s" % name
-    if name in _STRIPE_WRITES and any("stripe" in part for part in lowered[:-1]):
+    if name in _STRIPE_WRITES and any("stripe" in part for part in lowered[:-1]) \
+            and not (name == "create" and _stripe_session(lowered[:-1])):
         return "a Stripe call (%s)" % ".".join(chain)
     if name in _HTTP_WRITES and len(chain) == 2 and lowered[0] in _HTTP_CLIENTS:
         return "a %s request to another service" % name.upper()
@@ -3760,7 +4041,7 @@ def _js_imports(ctx, rel):
 def _js_project_file(ctx, rel, module):
     """The project file an import names (relative, or an alias such as "@/lib/x"), else None."""
     from . import handlers
-    return handlers.resolve_module(ctx, rel, module) or _aliased(ctx, module)
+    return handlers.resolve_module(ctx, rel, module) or _aliased(ctx, module, rel)
 
 
 def _js_binding(ctx, rel, name, at, depth=0):
@@ -6868,6 +7149,9 @@ _RETURNS = "returns"
 # only (a return under a further condition, a catch that throws again only for some errors); the code stops when
 # it passes and goes on when it fails; or which of its outcomes stops the code could not be told.
 PARTIAL, INVERTED, UNCLEAR = "partial", "inverted", "unclear"
+# The check sits in a branch the operation does not need (if (secret && signature) { verify } else { trust it }),
+# so it runs on some paths to the operation only.
+SOME_PATHS = "some_paths"
 _STOPS = ("gate", "return", "throw")
 # A name that holds a check's failure, true when it failed (error, authError, invalid); any other name holding its
 # result (ok, valid, data, user) is taken as true when it passed.
@@ -7453,7 +7737,7 @@ def _js_guard_in(ctx, rel, span, before, is_guard, throws, depth, seen, local):
             continue
         if is_guard(tokens, k):
             if not _js_dominates(tokens, match, k, span, site):
-                best = _better(best, Guard(IGNORED, (rel, tokens[k].line)))
+                best = _better(best, Guard(IGNORED, (rel, tokens[k].line), why=SOME_PATHS))
                 continue
             use, returned = _js_use(tokens, match, k, span, limit, site, throws(tokens, k),
                                     _failure_name(tokens[k].value), local)
@@ -7768,7 +8052,7 @@ def _py_guard_in(ctx, rel, function, before, is_guard, throws, depth, seen, loca
             break
         if is_guard(call):
             if not _py_dominates(function, call, site):
-                best = _better(best, Guard(IGNORED, (rel, call.lineno)))
+                best = _better(best, Guard(IGNORED, (rel, call.lineno), why=SOME_PATHS))
                 continue
             use, returned = _py_use(function, call, limit, site, throws(call), _failure_name(_name(call.func)), local)
             if use == "throw" or (local and use in ("return", "gate")):

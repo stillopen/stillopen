@@ -4,9 +4,12 @@ handlers(ctx) gives every Next.js route handler (app and pages routers), FastAPI
 operation and Express route, with its body: a token range for JavaScript, a function node
 for Python. Express routes are read only in files that use Express (an import or require
 of "express"), so other libraries' `x.post("/path", fn)` calls (MSW mocks, jQuery,
-Fastify, Hono) are not taken for routes. A handler given by name is found through the
-functions the project defines, and a router mounted with `app.use("/prefix", router)` or
-`app.use("/prefix", require("./routes"))` gives its routes that prefix.
+Fastify, Hono) are not taken for routes. A handler given by name is the function the name is
+bound to (the file's own, else its import's export; never another file's of the same name),
+or the function a pass-through of the project wraps (`catchAsync(async (req, res) => ...)`).
+A router mounted with `app.use("/prefix", router)` or `app.use("/prefix", require("./routes"))`
+gives its routes that prefix, joined with the prefixes of the routers above it, and a loop over
+a literal list (`routes.forEach((r) => router.use(r.path, r.route))`) mounts each element.
 
 converters(ctx) gives the path converters of the project's Starlette and FastAPI routes, and
 answers_first(ctx, first, other) whether a framework tries one handler before another for a
@@ -17,11 +20,13 @@ limited(ctx, handler) says whether a rate limit covers it:
   the FastAPI app: slowapi `@limiter.limit`, fastapi-limiter `RateLimiter`, or a
   dependency whose name says limiter or throttle;
 - Express middleware on the route, or `.use()` of a limiter on the app (in the same
-  folder) or router that serves it, with a prefix that covers its path; a limiter is a
+  folder) or a router that serves it (its own or one that mounts it), with a prefix that covers
+  its path; with successes=True, not a limiter built with skipSuccessfulRequests: true, which
+  counts only requests that fail (express-rate-limit's docs); a limiter is a
   name that says so, or one built from a limiter library, express-rate-limit and
   express-slow-down included, whatever its name (`const authLimit = rateLimit({...})`);
-- a limiter call in the route or one step into the functions it calls: a call whose name
-  says rate limit, or `.limit()`, `.consume()`, `.protect()` and the like on a limiter (a
+- a limiter call in the route or one step into the functions it calls (lib.events.resolve):
+  a call whose name says rate limit, or `.limit()`, `.consume()`, `.protect()` and the like on a limiter (a
   name that says limiter, or one built from @upstash/ratelimit, @unkey/ratelimit, arcjet
   or rate-limiter-flexible, or an object literal holding such limiters) anywhere along its
   receiver's names and indexes (`ratelimit.free.limit(id)`, `ratelimit[plan].limit(id)`),
@@ -125,12 +130,12 @@ def _reexported(ctx, rel, tokens, route, found):
             name = original or name
         else:
             continue
+        from . import routedata
         target = resolve_module(ctx, rel, module) if module else None
-        if target is None and module and module.startswith(("@/", "~/")):
-            target = _aliased(ctx, module)
+        if target is None and module:
+            target = routedata._aliased(ctx, module, rel)   # tsconfig/jsconfig paths and baseUrl, then @/ and ~/
         if target is None:
             continue
-        from . import routedata
         exported = routedata._js_export_bodies(ctx, routedata._js_resolve_export(ctx, target, name))
         if exported:        # the function the module exports under that name, as the module system resolves it
             listed.append((method, item["line"], exported[0][1], exported[0][0], ()))
@@ -152,16 +157,6 @@ def _default_name(tokens):
             while k < len(tokens) and tokens[k].value in ("async", "function"):
                 k += 1
             return tokens[k].value if k < len(tokens) and tokens[k].kind == "name" else None
-    return None
-
-
-def _aliased(ctx, module):
-    """A project file for an aliased import such as "@/lib/impl"."""
-    base = module[2:]
-    for prefix in ("", "src/"):
-        for ext in _JS_EXTS + tuple("/index" + ext for ext in _JS_EXTS):
-            if prefix + base + ext in ctx.files:
-                return prefix + base + ext
     return None
 
 
@@ -262,32 +257,171 @@ def _express_routes(ctx):
     files = [rel for rel in events.js_files(ctx) if _uses_express(ctx.tokens(rel))]
     for rel in files:
         found.extend(_express(ctx, defs, rel, ctx.tokens(rel)))
+    mounts = _mounts(ctx, files, found)
+    _CACHE.setdefault(ctx, {})["express_mounts"] = mounts
+    for handler in found:
+        prefix, chain = _full_prefix(mounts, (handler.file, handler.owner))
+        handler.chain = chain
+        if prefix:
+            handler.path = prefix + ("" if handler.local_path == "/" else handler.local_path)
+    return found
+
+
+def _mounts(ctx, files, found):
+    """{(file, router name or None for the router a file exports): (prefix, (file, name) of the app or router that
+    mounts it)} for every `X.use(prefix?, router)`, a prefix of / or none mounting at the parent's own path, and for
+    the mounts a loop makes over a literal list (`routes.forEach((r) => router.use(r.path, r.route))`)."""
     mounts = {}
+
+    def put(key, entry):        # a mount with a path wins over one without: app.use(router) for its middleware
+        if key not in mounts or (not mounts[key][0] and entry[0]):
+            mounts[key] = entry
     for rel in files:
         tokens = ctx.tokens(rel)
         imports = js_modules(tokens)
         owners = {h.owner for h in found if h.file == rel}
-        for use in _uses(tokens):
-            if not use["prefix"] or use["prefix"] == "/":
+        for use in _uses(tokens) + _looped_uses(tokens):
+            prefix = (use["prefix"] or "").rstrip("/")
+            if use["prefix"] is not None and not use["prefix"].startswith("/"):
                 continue
+            parent = (rel, use["receiver"])
             for module in use["modules"]:
-                target = resolve_module(ctx, rel, module)
-                if target is not None:
-                    mounts[(target, None)] = use["prefix"]
+                target = _module_file(ctx, rel, module)
+                if target is not None and target != rel:
+                    put((target, None), (prefix, parent))
             for name in use["names"]:
                 if name in owners:
-                    mounts[(rel, name)] = use["prefix"]
+                    if name != use["receiver"]:
+                        put((rel, name), (prefix, parent))
                     continue
                 for module, index in imports.items():
                     if _binds(tokens, index, name):
-                        target = resolve_module(ctx, rel, module)
-                        if target is not None:
-                            mounts[(target, None)] = use["prefix"]
-    for handler in found:
-        prefix = mounts.get((handler.file, handler.owner)) or mounts.get((handler.file, None))
-        if prefix:
-            handler.path = prefix.rstrip("/") + ("" if handler.local_path == "/" else handler.local_path)
+                        target = _module_file(ctx, rel, module)
+                        if target is not None and target != rel:
+                            put((target, None), (prefix, parent))
+    return mounts
+
+
+def _module_file(ctx, rel, module):
+    return resolve_module(ctx, rel, module) or (events.js_module_file(ctx, rel, module)
+                                                if not module.startswith(".") else None)
+
+
+def _full_prefix(mounts, key):
+    """(the whole prefix a router's routes take, the (file, name) of each router and app above it, its own first):
+    the prefixes of the routers that mount it, outermost first. A router mounted where the analysis cannot follow
+    keeps the prefixes it can."""
+    parts, chain, seen = [], [key], set()
+    while len(chain) < 16:
+        entry = mounts.get(key) or (mounts.get((key[0], None)) if key[1] is not None else None)
+        if entry is None or key in seen:
+            break
+        seen.add(key)
+        prefix, key = entry
+        parts.insert(0, prefix)
+        chain.append(key)
+    return "".join(parts), chain
+
+
+def _looped_uses(tokens):
+    """The mounts a loop over a literal list makes, as _uses gives them: `LIST.forEach((r) => router.use(r.path,
+    r.route))`, its destructured form (`({ path, route }) => ...`) or `for (const r of LIST)`, where LIST is a
+    `const LIST = [{ path: "/auth", route: authRoute }, ...]` of the file. Each element gives one mount."""
+    match = events.pairs(tokens)
+    found = []
+    for use in _uses(tokens):
+        args = jslex.split_args(tokens, use["start"] - 1)
+        if len(args) < 2:
+            continue
+        keys = [_member_or_name(tokens, a, b) for a, b in args[:2]]
+        if None in keys:
+            continue
+        loop = _loop_around(tokens, match, use["start"] - 4)
+        if loop is None:
+            continue
+        listed, bound = loop
+        if keys[0][0] in bound and keys[1][0] in bound:     # destructured: ({ path, route }) => use(path, route)
+            fields = (bound[keys[0][0]], bound[keys[1][0]])
+        elif keys[0][0] == keys[1][0] and keys[0][0] in bound.get("\0whole", ()) and keys[0][1] and keys[1][1]:
+            fields = (keys[0][1], keys[1][1])
+        else:
+            continue
+        for item in _literal_list(tokens, match, listed):
+            path, router = item.get(fields[0]), item.get(fields[1])
+            if path and path[0] == "str" and router and router[0] == "name":
+                found.append(dict(receiver=use["receiver"], prefix=path[1], names=[router[1]], line=use["line"],
+                                  start=use["start"], end=use["end"], modules=[]))
     return found
+
+
+def _member_or_name(tokens, a, b):
+    """(name, member or None) for an argument that is `name` or `name.member`, else None."""
+    if b - a == 1 and tokens[a].kind == "name":
+        return tokens[a].value, None
+    if b - a == 3 and tokens[a].kind == "name" and jslex.is_punct(tokens[a + 1], ".") and tokens[a + 2].kind == "name":
+        return tokens[a].value, tokens[a + 2].value
+    return None
+
+
+def _loop_around(tokens, match, at):
+    """(list name, {bound name: field}) for the loop over a named list that holds tokens[at]: LIST.forEach(callback)
+    or for (const x of LIST). The callback's single parameter is under the key "\0whole"; a destructured one maps
+    each name to its field. None when tokens[at] is not in such a loop."""
+    k = at
+    while True:
+        k = events.enclosing(tokens, match, k)
+        if k is None:
+            return None
+        if jslex.is_punct(tokens[k], "(") and k >= 3 and tokens[k - 1].value == "forEach" \
+                and jslex.is_punct(tokens[k - 2], ".") and tokens[k - 3].kind == "name":
+            params = _callback_params(tokens, match, k + 1)
+            return (tokens[k - 3].value, params) if params is not None else None
+        if jslex.is_punct(tokens[k], "{") and k >= 1 and jslex.is_punct(tokens[k - 1], ")") and (k - 1) in match:
+            opener = match[k - 1]
+            head = tokens[opener + 1:k - 1]
+            if opener >= 1 and tokens[opener - 1].value == "for" and len(head) == 4 \
+                    and head[0].value in ("const", "let", "var") and head[1].kind == "name" and head[2].value == "of" \
+                    and head[3].kind == "name":
+                return head[3].value, {"\0whole": (head[1].value,)}
+
+
+def _callback_params(tokens, match, k):
+    """The parameters of a callback written at tokens[k]: (r) => ..., r => ..., function (r) {...}, ({ a, b }) =>."""
+    if k < len(tokens) and tokens[k].value == "function":
+        k += 1
+        if k < len(tokens) and tokens[k].kind == "name":
+            k += 1
+    if k + 1 < len(tokens) and tokens[k].kind == "name" and jslex.is_punct(tokens[k + 1], "=>"):
+        return {"\0whole": (tokens[k].value,)}
+    if k >= len(tokens) or not jslex.is_punct(tokens[k], "(") or k not in match:
+        return None
+    inner = tokens[k + 1:match[k]]
+    if len(inner) == 1 and inner[0].kind == "name":
+        return {"\0whole": (inner[0].value,)}
+    if inner and jslex.is_punct(inner[0], "{"):
+        return {local: key for key, local in jslex.destructured(tokens, k + 1)}
+    return None
+
+
+def _literal_list(tokens, match, name):
+    """[{key: ("str", value) or ("name", value)}] for `const name = [{...}, ...]` in a file, else []."""
+    for i in range(1, len(tokens) - 2):
+        if tokens[i - 1].value in ("const", "let", "var") and tokens[i].value == name \
+                and jslex.is_punct(tokens[i + 1], "=") and jslex.is_punct(tokens[i + 2], "[") and (i + 2) in match:
+            items = []
+            for a, b in _list_elements(tokens, match, i + 2):
+                if not (jslex.is_punct(tokens[a], "{") and match.get(a) == b - 1):
+                    continue
+                entry = {}
+                for s, e in _list_elements(tokens, match, a):
+                    if e - s == 3 and tokens[s].kind in ("name", "str") and jslex.is_punct(tokens[s + 1], ":") \
+                            and tokens[s + 2].kind in ("str", "name"):
+                        entry[tokens[s].value] = (tokens[s + 2].kind, tokens[s + 2].value)
+                    elif e - s == 1 and tokens[s].kind == "name":
+                        entry[tokens[s].value] = ("name", tokens[s].value)
+                items.append(entry)
+            return items
+    return []
 
 
 def _binds(tokens, index, name):
@@ -403,7 +537,10 @@ def _function_body(tokens, start, stop, match):
 
 
 def _named_handler(ctx, defs, rel, tokens, start, stop):
-    """(file, body) for a handler given by name (login, auth.login, wrap(login)), else None."""
+    """(file, body) for a handler given by name (login, auth.login, wrap(login)), else None: a function of the file,
+    or the one its import stands for, its export resolved as the module system does. A name that holds a function
+    wrapped in a pass-through of the project (`const login = catchAsync(async (req, res) => {...})`, where catchAsync
+    only calls what it is given) is that function. Another file's function is never taken for its name alone."""
     names = [t.value for t in tokens[start:stop] if t.kind == "name"]
     if not names:
         return None
@@ -412,19 +549,76 @@ def _named_handler(ctx, defs, rel, tokens, start, stop):
     if same:
         return same[0]
     from . import routedata
+    member = len(names) == 2 and jslex.is_punct(tokens[start + 1], ".")
+    if not member:
+        wrapped = _wrapped_function(ctx, rel, names[-1])
+        if wrapped:
+            return wrapped
     exported = routedata._js_imported_function(ctx, rel, names[-1])
-    if not exported and len(names) == 2 and jslex.is_punct(tokens[start + 1], "."):     # auth.login, auth a module
+    resolved = None
+    if not exported and member:         # auth.login, auth a module
         found = routedata._js_imports(ctx, rel).get(names[0])
-        target = routedata._js_project_file(ctx, rel, found[0]) if found and found[1] == "*" else None
-        exported = routedata._js_export_bodies(ctx, routedata._js_resolve_export(ctx, target, names[1])) \
-            if target else []
+        target = _module_file(ctx, rel, found[0]) if found and found[1] == "*" else None
+        resolved = routedata._js_resolve_export(ctx, target, names[1]) if target else None
+        exported = routedata._js_export_bodies(ctx, resolved) if resolved else []
+    elif not exported:
+        found = routedata._js_imports(ctx, rel).get(names[-1])
+        target = _module_file(ctx, rel, found[0]) if found and found[1] not in ("*",) else None
+        resolved = routedata._js_resolve_export(ctx, target, found[1]) if target else None
+        exported = routedata._js_export_bodies(ctx, resolved) if resolved else []
     if exported:            # the function the module exports under that name, as the module system resolves it
         return exported[0]
-    imported = {resolve_module(ctx, rel, module) for module in js_modules(tokens)}
-    near = [c for c in candidates if c[0] in imported]
-    if near:
-        return near[0]
-    return candidates[0] if len(candidates) == 1 else None
+    if resolved is not None and resolved[0] == "local":
+        return _wrapped_function(ctx, resolved[1], resolved[2])
+    return None
+
+
+def _wrapped_function(ctx, rel, name):
+    """(file, body) of the function written in `const name = wrapper(async (req, res) => {...})` at the top of rel,
+    when the wrapper is a function of the project that calls its first parameter (catchAsync, asyncHandler), else
+    None."""
+    tokens = ctx.tokens(rel)
+    match = events.pairs(tokens)
+    for i in range(1, len(tokens) - 4):
+        if not (tokens[i - 1].value in ("const", "let", "var") and tokens[i].value == name
+                and jslex.is_punct(tokens[i + 1], "=") and tokens[i + 2].kind == "name"
+                and jslex.is_punct(tokens[i + 3], "(") and (i + 3) in match):
+            continue
+        if events.enclosing(tokens, match, i) is not None:
+            continue
+        args = jslex.split_args(tokens, i + 3)
+        if len(args) != 1 or not _passes_through(ctx, rel, tokens[i + 2].value, i + 2):
+            return None
+        body = _function_body(tokens, args[0][0], args[0][1], match)
+        return (rel, body) if body is not None else None
+    return None
+
+
+def _passes_through(ctx, rel, wrapper, at):
+    """True when a wrapper of the project calls the function it is given: (fn) => (req, res, next) =>
+    Promise.resolve(fn(req, res, next)).catch(next)."""
+    for other, _language, body in events.resolve(ctx, rel, wrapper, (), at):
+        tokens = ctx.tokens(other)
+        match = events.pairs(tokens)
+        first = _first_param(tokens, match, body)
+        if first and any(tokens[k].value == first and tokens[k].kind == "name" and jslex.is_punct(tokens[k + 1], "(")
+                         and not jslex.is_punct(tokens[k - 1], ".", "?.") for k in range(body[0], body[1] - 1)):
+            return True
+    return False
+
+
+def _first_param(tokens, match, body):
+    """The name of a function's first parameter, from the tokens before its body."""
+    k = body[0] - 1
+    if jslex.is_punct(tokens[k], "{"):
+        k -= 1
+    if jslex.is_punct(tokens[k], "=>"):
+        k -= 1
+    if tokens[k].kind == "name":
+        return tokens[k].value
+    if jslex.is_punct(tokens[k], ")") and k in match and match[k] + 1 < k and tokens[match[k] + 1].kind == "name":
+        return tokens[match[k] + 1].value
+    return None
 
 
 def _uses(tokens):
@@ -636,25 +830,61 @@ def _assigned(ctx, rel):
     return _cached(ctx, ("assigned", rel), lambda: _py_assigned_limiters(ctx.py_ast(rel)))
 
 
-def _body_limited(ctx, handler):
+def _body_limited(ctx, handler, successes=False):
     names = limiter_names(ctx)
     if handler.language == "py":
         assigned = _assigned(ctx, handler.file)
         if _py_limited(handler.body, assigned) or _py_limit_calls(handler.body.body, assigned):
             return True
     else:
-        if any(_LIMIT_WORDS.search(name) or name in names for name in handler.middleware):
+        if any((_LIMIT_WORDS.search(name) or name in names)
+               and not (successes and skips_successes(ctx, handler.file, name)) for name in handler.middleware):
             return True
         if _js_limit_index(ctx.tokens(handler.source), handler.body[0], handler.body[1], names) is not None:
             return True
-    defs = events.definitions(ctx)
-    for name in _calls(ctx, handler):
-        for other, language, body in defs.get(name, ()):
+    for _name, bodies in events.reached(ctx, handler.source, handler.body):
+        for other, language, body in bodies:
             if language == "py" and _py_limit_calls([body], _assigned(ctx, other)):
                 return True
             if language == "js" and _js_limit_index(ctx.tokens(other), body[0], body[1], names) is not None:
                 return True
     return False
+
+
+def skips_successes(ctx, rel, name, depth=0):
+    """True when a limiter name used in rel is built with skipSuccessfulRequests: true (express-rate-limit,
+    express-slow-down), in rel or in the project file it is imported from. Such a limiter counts only the requests
+    that fail (by default those answered with 400 or above, its documentation says), so it never limits a request
+    that works, such as one that sends an email."""
+    if depth > 4:
+        return False
+    tokens = ctx.tokens(rel)
+    match = events.pairs(tokens)
+    for i in range(1, len(tokens) - 2):
+        if tokens[i - 1].value in ("const", "let", "var") and tokens[i].value == name \
+                and jslex.is_punct(tokens[i + 1], "="):
+            return _skip_flag(tokens, i + 2, events.statement_end(tokens, match, i + 2))
+    from . import routedata
+    imported = routedata._js_imports(ctx, rel).get(name)
+    if imported is None:
+        return False
+    target = _module_file(ctx, rel, imported[0])
+    if target is None or target == rel:
+        return False
+    resolved = routedata._js_resolve_export(ctx, target, "default" if imported[1] == "*" else imported[1])
+    if resolved is None or resolved[0] != "local":
+        if resolved is not None and resolved[0] == "span":
+            other = ctx.tokens(resolved[1])
+            return _skip_flag(other, *resolved[2])
+        return False
+    return skips_successes(ctx, resolved[1], resolved[2], depth + 1)
+
+
+def _skip_flag(tokens, start, end):
+    """True when tokens[start:end] set skipSuccessfulRequests to true."""
+    return any(tokens[k].value == "skipSuccessfulRequests" and tokens[k].kind in ("name", "str")
+               and jslex.is_punct(tokens[k + 1], ":") and tokens[k + 2].value == "true"
+               for k in range(start, min(end, len(tokens) - 2)))
 
 
 def _under(rel, folder):
@@ -724,12 +954,17 @@ def _global_limits(ctx):
         if _uses_express(tokens):
             routers = _routers(tokens)
             for use in _uses(tokens):
-                inside = tokens[use["start"]:use["end"]]
-                if any(t.kind == "name" and (_LIMIT_WORDS.search(t.value) or t.value in names) for t in inside):
+                limiters = []
+                for a, b in jslex.split_args(tokens, use["start"] - 1):
+                    if any(t.kind == "name" and (_LIMIT_WORDS.search(t.value) or t.value in names)
+                           for t in tokens[a:b]):
+                        limiters.append(_skip_flag(tokens, a, b) or (
+                            b - a == 1 and skips_successes(ctx, rel, tokens[a].value)))
+                if limiters:
                     found["express"].append(dict(file=rel, prefix=use["prefix"], receiver=use["receiver"],
-                                                 router=use["receiver"] in routers))
+                                                 router=use["receiver"] in routers, successes=not all(limiters)))
         if _MIDDLEWARE.match(rel):
-            index = _middleware_limit(ctx, tokens, names)
+            index = _middleware_limit(ctx, rel, tokens, names)
             if index is not None:
                 from checks import auth_008
                 matchers, _line = auth_008._matchers(tokens)
@@ -737,17 +972,16 @@ def _global_limits(ctx):
     return found
 
 
-def _middleware_limit(ctx, tokens, names):
-    """Index of the limiter call in a middleware file, or of the call into a function that makes one."""
+def _middleware_limit(ctx, rel, tokens, names):
+    """Index of the limiter call in a middleware file, or of the call into a function that makes one (resolved where
+    it is called, events.resolve)."""
     index = _js_limit_index(tokens, 0, len(tokens), names)
     if index is not None:
         return index
-    defs = events.definitions(ctx)
-    for k in range(1, len(tokens)):
-        if jslex.is_punct(tokens[k], "(") and tokens[k - 1].kind == "name":
-            for other, language, body in defs.get(tokens[k - 1].value, ()):
-                if language == "js" and _js_limit_index(ctx.tokens(other), body[0], body[1], names) is not None:
-                    return k - 1
+    for name, chain, k in events.js_call_sites(tokens):
+        for other, language, body in events.resolve(ctx, rel, name, chain, k):
+            if language == "js" and _js_limit_index(ctx.tokens(other), body[0], body[1], names) is not None:
+                return k
     return None
 
 
@@ -766,8 +1000,9 @@ def _condition_paths(tokens, index):
                 found.extend(t.value for t in tokens[opener:k] if t.kind == "str" and t.value.startswith("/"))
 
 
-def limited(ctx, handler, globals_=None):
-    """True when a rate limit covers the handler."""
+def limited(ctx, handler, globals_=None, successes=False):
+    """True when a rate limit covers the handler. successes: the abuse is a request that works (an email sent, a
+    model called), so a limiter that counts only failed requests (skipSuccessfulRequests) does not cover it."""
     from checks import auth_008
     limits = globals_ if globals_ is not None else global_limits(ctx)
     if handler.framework == "fastapi":
@@ -781,8 +1016,14 @@ def limited(ctx, handler, globals_=None):
         if any(stem == module and _under(handler.file, folder) for folder, module in limits["fastapi_modules"]):
             return True
     if handler.framework == "express":
+        chain = getattr(handler, "chain", None) or [(handler.file, handler.owner)]
         for use in limits["express"]:
+            if successes and not use.get("successes", True):
+                continue
             if use["router"]:
+                if (use["file"], use["receiver"]) in chain[1:] and _prefix_covers(
+                        _mounted_prefix(ctx, use) + (use["prefix"] or ""), handler.path):
+                    return True     # a limiter on a router that mounts this route's router
                 if handler.file == use["file"] and handler.owner == use["receiver"] \
                         and _prefix_covers(use["prefix"], handler.local_path):
                     return True
@@ -793,7 +1034,12 @@ def limited(ctx, handler, globals_=None):
         if auth_008._covers(middleware, handler.path) and (
                 not middleware["prefixes"] or any(handler.path.startswith(p) for p in middleware["prefixes"])):
             return True
-    return _body_limited(ctx, handler)
+    return _body_limited(ctx, handler, successes)
+
+
+def _mounted_prefix(ctx, use):
+    """The whole prefix the router a .use() is called on takes where it is mounted."""
+    return _full_prefix(_CACHE.get(ctx, {}).get("express_mounts") or {}, (use["file"], use["receiver"]))[0]
 
 
 # Which handler answers a path two routes' patterns fit (stage 5e, decision 2)

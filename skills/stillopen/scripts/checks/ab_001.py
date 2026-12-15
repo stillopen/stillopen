@@ -2,11 +2,17 @@
 
 A route the app serves itself (Next.js, FastAPI or Express) is an auth route when it
 calls a sign-in, sign-up, password reset or one-time code function (Supabase, Firebase,
-password hash checks such as bcrypt's compare and argon2's verify) directly or one step
-into the functions it calls. A POST or PUT route (or a pages-router route, which takes any
-method) also counts when its last path segment says so (login, signup, forgot-password,
-verify-otp) and it reads an email, username, password or code. It is reported when no rate
-limit covers it (lib.handlers.limited).
+password hash checks such as bcrypt's compare and argon2's verify, a function named for
+sending a sign-in or reset email such as sendVerificationEmail) directly or one step into
+the functions it calls, each call followed to the function it is bound to
+(lib.events.resolve: the file's own, else the one it imports, never another file's of the
+same name). A POST or PUT route (or a pages-router route, which takes any method) also
+counts when its last path segment says so (login, signup, forgot-password,
+password-recovery, verify-otp) and it reads an email, username, password or code; a
+sign-up path is a sign-up route, and the second step of a reset (a token and a new
+password, nothing made or sent) is none. It is reported when no rate limit covers it
+(lib.handlers.limited); a limiter that counts only failed requests
+(skipSuccessfulRequests) does not cover a route that sends an email or makes an account.
 
 Left alone: callback, webhook, cron and OAuth paths; Supabase's email confirmation route,
 whose verifyOtp takes an unguessable token_hash; sign-in the browser sends straight to
@@ -35,7 +41,8 @@ _HASH_MODULES = {"bcrypt": "compare", "bcryptjs": "compare", "argon2": "verify",
 _PATH_WORDS = {
     "password": ("login", "log-in", "signin", "sign-in", "sign_in", "authenticate"),
     "email": ("signup", "sign-up", "sign_up", "register", "forgot", "forgot-password", "reset-password",
-              "password-reset", "magic-link", "magiclink", "send-otp", "send-code", "recover", "recovery"),
+              "password-reset", "magic-link", "magiclink", "send-otp", "send-code", "recover", "recovery",
+              "password-recovery", "recover-password", "forgot_password", "reset_password", "password_recovery"),
     "code": ("otp", "verify-otp", "verify-code", "totp", "verify-2fa", "verify-mfa"),
 }
 _BODY_WORDS = {
@@ -44,6 +51,17 @@ _BODY_WORDS = {
     "code": frozenset(("code", "otp", "totp", "token", "pin")),
 }
 _SKIP = re.compile(r"(?i)webhook|callback|cron|oauth")
+# Words that, with send and email, name a function that sends a sign-in, sign-up or reset email.
+_AUTH_EMAILS = frozenset(("verification", "verify", "reset", "password", "magic", "login", "signin", "lockout",
+                          "unlock", "confirm", "confirmation", "otp", "code"))
+_SIGN_UP = frozenset(("signup", "sign-up", "sign_up", "register"))
+# Kinds whose abuse is a request that works (an email sent, an account made): a limiter that counts only failed
+# requests does not limit them.
+SUCCEEDS = frozenset(("email", "signup"))
+# Path words for either step of a password reset: the first sends the email, the second takes its token.
+_RESET_STEP = frozenset(("reset-password", "password-reset", "reset_password"))
+_RESET_TOKENS = frozenset(("token", "tokens"))
+_SENDS = frozenset(("generate", "random", "send", "sends", "mail", "mailer", "otp"))
 _PLAIN = {
     "password": dict(
         headline="Anyone can guess passwords on your sign-in route as fast as they like",
@@ -56,24 +74,28 @@ _PLAIN = {
     "code": dict(
         headline="Anyone can guess one-time codes on your app as fast as they like",
         risk="Your code check has no limit on attempts, so a script can try every code until one works."),
+    "signup": dict(
+        headline="Anyone can create accounts on your app as fast as they like",
+        risk="Your sign-up route has no limit, so a script can create fake accounts nonstop, and an answer that says "
+             "an address is taken tells it which emails already have one."),
 }
 _IMPACT = {
     "password": "A script tries leaked passwords against your users' accounts as fast as your server answers",
     "email": "A script calls it nonstop, using up your email quota and the sign-in provider's limits, which count "
              "your server's address for every user, so real users stop getting their emails",
     "code": "A script tries every six-digit code, which takes minutes without a limit",
+    "signup": "A script creates fake accounts in a loop, and learns which addresses already have one",
 }
 
 
 def run(ctx, spec):
     findings = []
     limits = handlers.global_limits(ctx)
-    defs = events.definitions(ctx)
     for handler in handlers.handlers(ctx):
         if _SKIP.search(handler.path):
             continue
-        kind, evidence, helper = _auth_kind(ctx, defs, handler)
-        if kind is None or handlers.limited(ctx, handler, limits):
+        kind, evidence, helper = _auth_kind(ctx, None, handler)
+        if kind is None or handlers.limited(ctx, handler, limits, successes=kind in SUCCEEDS):
             continue
         here = ctx.location(handler.file, handler.line)
         steps = [trace.step("entry", "%s %s %s" % (handler.method, handler.path, evidence), here)]
@@ -103,33 +125,36 @@ def _js_hash_names(tokens):
 
 
 def _js_calls(ctx, rel, start, end):
-    """(name, kind or None, line) for calls in tokens[start:end] of rel."""
+    """(name, kind or None, line, receiver chain, index) for calls in tokens[start:end] of rel."""
     tokens = ctx.tokens(rel)
     store = _CACHE.setdefault(ctx, {})
     if rel not in store:
         store[rel] = _js_hash_names(tokens)
     hashes = store[rel]
     found = []
-    for k in range(max(start, 1), min(end, len(tokens))):
-        if not jslex.is_punct(tokens[k], "(") or tokens[k - 1].kind != "name":
-            continue
-        name = tokens[k - 1].value
-        if k > 1 and tokens[k - 2].kind == "name" and tokens[k - 2].value == "function":
-            continue
-        owner = tokens[k - 3].value if k > 2 and jslex.is_punct(tokens[k - 2], ".", "?.") else None
-        found.append((name, _call_kind(name, owner, hashes), tokens[k - 1].line))
+    for name, chain, k in events.js_call_sites(tokens, start, end):
+        owner = chain[-1] if chain else None
+        found.append((name, _call_kind(name, owner, hashes), tokens[k].line, chain, k))
     return found
 
 
 def _py_calls(node):
+    """(name, kind or None, line, receiver chain, None) for calls in a Python function."""
     found = []
-    for child in ast.walk(node):
-        if isinstance(child, ast.Call):
-            func = child.func
-            name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
-            owner = handlers._name(func.value) if isinstance(func, ast.Attribute) else None
-            found.append((name, _call_kind(name, owner, {}), child.lineno))
+    for name, chain, call in events.py_call_sites([node]):
+        owner = chain[-1] if chain else None
+        found.append((name, _call_kind(name, owner, {}), call.lineno, chain, None))
     return found
+
+
+def _calls(ctx, rel, language, body):
+    return _py_calls(body) if language == "py" else _js_calls(ctx, rel, *body)
+
+
+def _callees(ctx, rel, direct):
+    """[(name, [(file, language, body)])] for the calls a route makes, each resolved where it is made
+    (events.resolve), never by its name alone across the project."""
+    return [(name, events.resolve(ctx, rel, name, chain, at)) for name, _kind, _line, chain, at in direct]
 
 
 def _call_kind(name, owner, hashes):
@@ -137,7 +162,7 @@ def _call_kind(name, owner, hashes):
         return "password"
     if name in CODE_CALLS or (name == "verify" and owner == "mfa"):
         return "code"
-    if name in EMAIL_CALLS:
+    if name in EMAIL_CALLS or _sends_auth_email(name):
         return "email"
     if owner is not None and hashes.get(owner) in ("compare", "verify") and name in (hashes[owner],
                                                                                      hashes[owner] + "Sync"):
@@ -145,6 +170,13 @@ def _call_kind(name, owner, hashes):
     if owner is None and hashes.get(name) in ("=compare", "=verify"):
         return "password"
     return None
+
+
+def _sends_auth_email(name):
+    """True for a function named for sending a sign-in, sign-up or reset email: sendVerificationEmail,
+    send_reset_password_email, sendLockoutEmail, resendConfirmationEmail."""
+    found = set(events.words(name))
+    return bool(found & {"send", "resend"}) and bool(found & {"email", "mail"}) and bool(found & _AUTH_EMAILS)
 
 
 def _token_hash(ctx, rel, body, language):
@@ -159,17 +191,15 @@ def _token_hash(ctx, rel, body, language):
 def _auth_kind(ctx, defs, handler):
     """(kind, evidence text, helper or None) for an auth route, else (None, None, None).
 
-    helper is (name, file, line) when the auth call is one step into a function the route calls.
+    helper is (name, file, line) when the auth call is one step into a function the route calls. defs is unused: a
+    call is resolved where it is made (events.resolve), so two files' functions of one name stay apart.
     """
-    if handler.language == "py":
-        direct = _py_calls(handler.body)
-    else:
-        direct = _js_calls(ctx, handler.source, *handler.body)
-    found = [(name, kind, None) for name, kind, _line in direct if kind]
-    for name, _kind, _line in direct:
-        for other, language, body in defs.get(name, ()):
-            inner = _py_calls(body) if language == "py" else _js_calls(ctx, other, *body)
-            for inner_name, kind, inner_line in inner:
+    direct = _calls(ctx, handler.source, handler.language, handler.body)
+    callees = _callees(ctx, handler.source, direct)
+    found = [(name, kind, None) for name, kind, _line, _chain, _at in direct if kind]
+    for name, bodies in callees:
+        for other, language, body in bodies:
+            for inner_name, kind, inner_line, _chain, _at in _calls(ctx, other, language, body):
                 if kind and not (kind == "code" and _token_hash(ctx, other, body, language)):
                     found.append((inner_name, kind, (name, other, inner_line)))
     found = [hit for hit in found if not (hit[1] == "code" and hit[2] is None
@@ -180,27 +210,37 @@ def _auth_kind(ctx, defs, handler):
                 if helper is None:
                     return kind, "calls %s" % name, None
                 return kind, "calls %s(), which calls %s" % (helper[0], name), (helper[0] + "()", helper[1], helper[2])
-    return _path_kind(ctx, defs, handler, direct)
+    return _path_kind(ctx, handler, callees)
 
 
-def _path_kind(ctx, defs, handler, direct):
+def _path_kind(ctx, handler, callees):
     if handler.method not in ("POST", "PUT", "ANY", "ALL"):
         return None, None, None
     parts = [part for part in handler.path.lower().split("/") if part and not part.startswith(("[", "{", ":"))]
     last = parts[-1] if parts else ""
-    words = _body_words(ctx, defs, handler, direct)
+    words = _body_words(ctx, handler, callees)
     for kind in ("password", "code", "email"):
         if last in _PATH_WORDS[kind] and words & _BODY_WORDS[kind]:
-            label = {"password": "sign-in", "code": "one-time code", "email": "sign-up, reset or code-sending"}[kind]
+            if kind == "email" and last in _RESET_STEP and _sets_new_password(words):
+                continue
+            if kind == "email" and last in _SIGN_UP:
+                return "signup", "is a sign-up route", None
+            label = {"password": "sign-in", "code": "one-time code", "email": "reset or code-sending"}[kind]
             return kind, "is a %s route" % label, None
     return None, None, None
 
 
-def _body_words(ctx, defs, handler, direct):
+def _sets_new_password(words):
+    """True for the second step of a password reset: the route takes the token the reset email carried and a new
+    password, and neither makes a token nor sends anything (no word such as generate, random, send or mail)."""
+    return "password" in words and bool(words & _RESET_TOKENS) and not words & _SENDS
+
+
+def _body_words(ctx, handler, callees):
     """The words of the names and strings in the route and one step into the functions it calls."""
     bodies = [(handler.source, handler.language, handler.body)]
-    for name, _kind, _line in direct:
-        bodies.extend(defs.get(name, ()))
+    for _name, found in callees:
+        bodies.extend(found)
     words = set()
     for rel, language, body in bodies:
         if language == "py":

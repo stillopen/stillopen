@@ -14,20 +14,34 @@ does not). A class field is guarded by a raise on its being empty in the class's
 model_validator or root_validator, in a field_validator that runs on the default (a
 BaseSettings class, or validate_default), or in the module (`if not settings.NAME: raise`).
 
+A fallback handed to a library that rejects an empty secret itself is guarded too: the
+stripeWebhookSecret option of @better-auth/stripe's stripe() plugin, whose /stripe/webhook
+endpoint throws when the secret is empty before it calls constructEvent (better-auth's
+packages/stripe source, from v1.2.0 on: `if (!sig || !webhookSecret)`, later
+`if (!webhookSecret)`, STRIPE_WEBHOOK_SECRET_NOT_FOUND).
+
 Timing: in a file that computes an HMAC (createHmac, crypto.subtle.sign, hmac.new), a
-signature, digest, HMAC or expected value compared with ==, ===, != or !==, when the file
-never uses timingSafeEqual, crypto.subtle.verify or compare_digest. Comparisons with a
-literal (null, a number, "") or a length are not signature comparisons.
+signature, digest, HMAC or MAC compared with ==, ===, != or !==, when the file never uses
+timingSafeEqual, crypto.subtle.verify or compare_digest, itself or through a function of the
+project it calls (a timingSafeCompare helper that wraps timingSafeEqual). A value named only
+expected, computed or hash counts when it holds an HMAC: computed in place, or a name assigned
+one (directly, through a name that holds one, or from a function of the file that computes
+one); `count !== expected` in a file that signs something elsewhere is no signature
+comparison. Comparisons with a literal (null, a number, a string such as "v0") or a length are
+not signature comparisons.
 """
 import ast
 import re
 
 from checks.wh_003 import js_statement_end
-from lib import events, finding, jslex, trace
+from lib import events, finding, jslex, routedata, trace
 
 CHECK_ID = "WH-002"
 SECRET_NAME = re.compile(r"(?:WEBHOOK|SIGNING|ENDPOINT|WHSEC)\w*SECRET|SECRET\w*(?:WEBHOOK|SIGNING)|WHSEC", re.I)
-SIGNATURE_WORDS = frozenset(("sig", "signature", "signatures", "digest", "hmac", "mac", "expected", "computed", "hash"))
+SIGNATURE_WORDS = frozenset(("sig", "signature", "signatures", "digest", "hmac", "mac"))
+# Words that name a signature only when the value holds an HMAC: `header === expected` after
+# `const expected = createHmac(...)`, but not `count !== expected` in a smoke test that also signs a token.
+HELD_WORDS = frozenset(("expected", "computed", "hash"))
 _EQUALITY = ("===", "==", "!==", "!=")
 _STOP = (";", ",", "{", "}", "&&", "||", "?", ":", "=", "=>", "(", "[")
 _LITERALS = frozenset(("null", "undefined", "true", "false", "typeof"))
@@ -39,6 +53,11 @@ _ZOD_PARSE = frozenset(("parse", "parseAsync"))
 _PY_MODEL_VALIDATORS = frozenset(("model_validator", "root_validator"))
 _PY_FIELD_VALIDATORS = frozenset(("field_validator", "validator"))
 _LOOK_FOR = r"(?i)secret|hmac"
+# Libraries that reject an empty webhook secret themselves before verifying: {module: (export, option)}.
+# @better-auth/stripe: its /stripe/webhook endpoint throws when `options.stripeWebhookSecret` is falsy, before
+# constructEvent (better-auth's packages/stripe/src, v1.2.0 on).
+_REJECTS_EMPTY = {"@better-auth/stripe": ("stripe", "stripeWebhookSecret")}
+_JS_CONSTANT_TIME = ("timingSafeEqual",)
 _SHAPES = {
     "empty": ("The signing secret falls back to an empty string when it is not set",
               "%s reads the webhook signing secret with an empty-string fallback."),
@@ -50,12 +69,12 @@ _SHAPES = {
 def run(ctx, spec):
     findings = []
     for rel in events.js_files(ctx):
-        for line, shape in _js_shapes(ctx.tokens(rel)):
+        for line, shape in _js_shapes(ctx, rel, ctx.tokens(rel)):
             findings.append(_finding(ctx, spec, rel, line, shape))
     for rel in events.py_files(ctx):
         tree = ctx.py_ast(rel)
         if tree is not None:
-            for line, shape in _py_shapes(tree):
+            for line, shape in _py_shapes(ctx, rel, tree):
                 findings.append(_finding(ctx, spec, rel, line, shape))
     if not findings:
         missed = events.unparsed(ctx, _LOOK_FOR)
@@ -260,7 +279,128 @@ def _js_fallback_parsed(tokens, match, i):
     return key is not None and outer is not None and _js_parsed_nonempty(tokens, match, outer, key)
 
 
-def _js_shapes(tokens):
+def _js_library_rejects(tokens, match, i, key):
+    """True when the fallback after tokens[i] is the value of an option KEY that a library rejects when empty, in an
+    object passed straight to that library's function: `stripe({ stripeWebhookSecret: process.env.X ?? "" })` with
+    stripe imported from @better-auth/stripe (or `ns.stripe(...)` with the module imported as ns)."""
+    opener = events.enclosing(tokens, match, i)
+    call = events.enclosing(tokens, match, opener) if key is not None and opener is not None else None
+    if call is None or not jslex.is_punct(tokens[call], "(") or call < 1 or tokens[call - 1].kind != "name":
+        return False
+    called = tokens[call - 1].value
+    dotted = call >= 2 and jslex.is_punct(tokens[call - 2], ".", "?.")
+    for module, (export, option) in _REJECTS_EMPTY.items():
+        if key != option:
+            continue
+        imported = jslex.imports_from(tokens, module)
+        if dotted:
+            if called == export and call >= 3 and imported.get(tokens[call - 3].value) == "*":
+                return True
+        elif imported.get(called) == export:
+            return True
+    return False
+
+
+def _js_hmac_at(tokens, k):
+    """True when tokens[k] computes an HMAC: createHmac, or crypto.subtle.sign."""
+    token = tokens[k]
+    if token.kind != "name":
+        return False
+    return token.value == "createHmac" or (token.value == "subtle" and k + 2 < len(tokens)
+                                           and jslex.is_punct(tokens[k + 1], ".") and tokens[k + 2].value == "sign")
+
+
+def _js_constant_time_in(tokens, start=0, end=None):
+    """True when tokens[start:end] use timingSafeEqual (an aliased import too) or crypto.subtle.verify."""
+    end = len(tokens) if end is None else end
+    for k in range(start, end):
+        token = tokens[k]
+        if token.kind == "name" and token.value in _JS_CONSTANT_TIME:
+            return True
+        if token.kind == "name" and token.value == "subtle" and k + 2 < end and jslex.is_punct(tokens[k + 1], ".") \
+                and tokens[k + 2].value == "verify":
+            return True
+    return False
+
+
+def _js_constant_time(ctx, rel, tokens):
+    """True when the file compares in constant time: itself, or through a function of the project it calls that does
+    (timingSafeCompare in lib/, wrapping crypto.timingSafeEqual)."""
+    if _js_constant_time_in(tokens):
+        return True
+    for name in set(events.js_calls(tokens)):
+        for other, body in routedata._own_definitions(ctx, "js", rel, name):
+            if _js_constant_time_in(ctx.tokens(other), *body):
+                return True
+    return False
+
+
+def _js_holds(ctx, rel, tokens, start, end, functions, held, root=False):
+    """True when tokens[start:end] compute an HMAC (createHmac, crypto.subtle.sign), call a function in `functions`
+    or read a variable that holds one (`held`: (name, the function it is assigned in, None at the top), so a
+    parameter named alike in another function is another value; a property named alike is none). root: the call or
+    the variable must be where the value starts (`hmac.digest("hex")`, `sign(body)`), so a request that only sends a
+    signed token (`fetch(url, { headers: { a: sign(x) } })`) holds no HMAC."""
+    first = start
+    while first < end and (jslex.is_punct(tokens[first], "(", "!") or tokens[first].value in ("await", "new")):
+        first += 1
+    for k in range(start, end):
+        if tokens[k].kind != "name":
+            continue
+        if _js_hmac_at(tokens, k):
+            return True
+        if (root and k != first) or (k and jslex.is_punct(tokens[k - 1], ".", "?.")):
+            continue
+        if tokens[k].value in functions and k + 1 < len(tokens) and jslex.is_punct(tokens[k + 1], "("):
+            return True
+        scopes = [item[1] for item in routedata._js_enclosing(ctx, rel, k)] + [None]
+        if any((tokens[k].value, scope) in held for scope in scopes):
+            return True
+    return False
+
+
+def _js_function_value(seq):
+    """True when the tokens seq are a function (`(...) => ...`, `x => ...`, `async ...`, `function ...`), which holds
+    no value until it is called."""
+    if seq and seq[0].kind == "name" and seq[0].value in ("function", "async"):
+        return True
+    depth = 0
+    for token in seq:
+        if token.kind == "punct" and token.value in jslex.OPEN:
+            depth += 1
+        elif token.kind == "punct" and token.value in jslex.CLOSE:
+            depth -= 1
+        elif depth == 0 and jslex.is_punct(token, "=>"):
+            return True
+    return False
+
+
+def _js_hmac_values(ctx, rel, tokens, match):
+    """(functions of the file that compute an HMAC, variables that hold one): a variable holds one when it is
+    assigned (const, let, var or a plain =) an expression that computes one, or that starts with a call of such a
+    function or a variable that holds one (`hmac.digest("hex")` after `const hmac = createHmac(...)`). A function
+    assigned to a name holds none."""
+    functions = {name for name, bodies in events.js_functions(tokens).items()
+                 if any(_js_hmac_at(tokens, k) for start, end in bodies for k in range(start, end))}
+    assignments = []
+    for k in range(1, len(tokens) - 1):
+        if jslex.is_punct(tokens[k], "=") and tokens[k - 1].kind == "name" \
+                and not (k >= 2 and jslex.is_punct(tokens[k - 2], ".", "?.")):
+            end = js_statement_end(tokens, match, k + 1)
+            if not _js_function_value(tokens[k + 1:end]):
+                inside = routedata._js_enclosing(ctx, rel, k)
+                assignments.append((tokens[k - 1].value, inside[0][1] if inside else None, k + 1, end))
+    held, grown = set(), True
+    while grown:
+        grown = False
+        for name, scope, start, end in assignments:
+            if (name, scope) not in held and _js_holds(ctx, rel, tokens, start, end, functions, held, root=True):
+                held.add((name, scope))
+                grown = True
+    return functions, held
+
+
+def _js_shapes(ctx, rel, tokens):
     found = []
     match = events.pairs(tokens)
     for i, token in enumerate(tokens[:-2]):
@@ -273,27 +413,36 @@ def _js_shapes(tokens):
             if _js_fallback_parsed(tokens, match, i):
                 continue
             name, key = _assigned(tokens, i), _property_key(tokens, match, i)
+            if _js_library_rejects(tokens, match, i, key):
+                continue
             if not ((name is not None and _js_guarded(tokens, name, match))
                     or (key is not None and _js_guarded(tokens, key, match, member=True))):
                 found.append((tokens[i + 1].line, "empty"))
-    names = {token.value for token in tokens if token.kind == "name"}
-    hmac_used = "createHmac" in names or any(
-        tokens[k].value == "subtle" and jslex.is_punct(tokens[k + 1], ".") and tokens[k + 2].value == "sign"
-        for k in range(len(tokens) - 2))
-    constant_time = "timingSafeEqual" in names or any(
-        tokens[k].value == "subtle" and jslex.is_punct(tokens[k + 1], ".") and tokens[k + 2].value == "verify"
-        for k in range(len(tokens) - 2))
-    if hmac_used and not constant_time:
+    hmac_used = any(_js_hmac_at(tokens, k) for k in range(len(tokens)))
+    if hmac_used and not _js_constant_time(ctx, rel, tokens):
+        functions, held = _js_hmac_values(ctx, rel, tokens, match)
         for i, token in enumerate(tokens):
             if token.kind == "punct" and token.value in _EQUALITY:
-                left, right = _operand(tokens, i, -1), _operand(tokens, i, 1)
-                if not (_literal(left) or _literal(right)) and (_signature(left) or _signature(right)):
+                spans = [_operand(tokens, i, -1), _operand(tokens, i, 1)]
+                sides = [tokens[start:end] for start, end in spans]
+                if any(_literal(side) for side in sides):
+                    continue
+                if any(_signature(side) for side in sides) or (
+                        any(_named(side, HELD_WORDS) for side in sides)
+                        and (any(_js_holds(ctx, rel, tokens, start, end, functions, held) for start, end in spans)
+                             or _js_computes_around(ctx, rel, tokens, i))):
                     found.append((token.line, "timing"))
     return sorted(set(found))
 
 
+def _js_computes_around(ctx, rel, tokens, i):
+    """True when the function holding tokens[i] computes an HMAC itself (createHmac, crypto.subtle.sign)."""
+    inside = routedata._js_enclosing(ctx, rel, i)
+    return bool(inside) and any(_js_hmac_at(tokens, k) for k in range(*inside[0][1]))
+
+
 def _operand(tokens, i, step):
-    """Tokens on one side of the operator at i (step -1 left, +1 right), up to the operand's end."""
+    """(start, end): the tokens on one side of the operator at i (step -1 left, +1 right), up to the operand's end."""
     found, j, depth = [], i + step, 0
     opens, closes = ((")", "]"), ("(", "[")) if step < 0 else (("(", "["), (")", "]"))
     while 0 <= j < len(tokens) and len(found) < 16:
@@ -308,25 +457,31 @@ def _operand(tokens, i, step):
             break
         elif depth == 0 and token.kind == "name" and token.value in ("return", "if", "await"):
             break
-        found.append(token)
+        found.append(j)
         j += step
-    return found if step > 0 else found[::-1]
+    if not found:
+        return i, i
+    return min(found), max(found) + 1
 
 
 def _literal(operand):
-    """True for null, undefined, true, false, typeof x, numbers, "" and lengths."""
+    """True for null, undefined, true, false, typeof x, numbers, a string ("", or a constant such as the version "v0"
+    a Slack signature starts with, which is no secret) and lengths. A template with a value in it is no literal."""
     if not operand:
         return True
-    if len(operand) == 1 and (operand[0].kind == "num" or (operand[0].kind == "str" and operand[0].value == "")
-                              or operand[0].value in _LITERALS):
+    if len(operand) == 1 and (operand[0].kind in ("num", "str") or operand[0].value in _LITERALS):
         return True
     if operand[0].kind == "name" and operand[0].value == "typeof":
         return True
     return operand[-1].kind == "name" and operand[-1].value in _SIZES
 
 
+def _named(operand, words):
+    return any(token.kind in ("name", "str") and words & set(events.words(token.value)) for token in operand)
+
+
 def _signature(operand):
-    return any(token.kind in ("name", "str") and SIGNATURE_WORDS & set(events.words(token.value)) for token in operand)
+    return _named(operand, SIGNATURE_WORDS)
 
 
 def _py_text(node):
@@ -438,7 +593,7 @@ def _py_field_guarded(tree, cls, field):
                                  stops=True)
 
 
-def _py_shapes(tree):
+def _py_shapes(ctx, rel, tree):
     parents = events.py_parents(tree)
     found = []
     imported = set()
@@ -474,16 +629,119 @@ def _py_shapes(tree):
                 found.append((empty.lineno, "empty"))
     hmac_used = any((owner == "hmac" and name in ("new", "HMAC")) or (not owner and name in imported)
                     for owner, name in calls)
-    constant_time = any(name == "compare_digest" for _owner, name in calls)
-    if hmac_used and not constant_time:
+    if hmac_used and not _py_constant_time(ctx, rel, {name for _owner, name in calls}):
+        functions, held = _py_hmac_values(parents, tree, imported)
         for node in ast.walk(tree):
             if isinstance(node, ast.Compare) and any(isinstance(op, (ast.Eq, ast.NotEq)) for op in node.ops):
                 parts = [node.left] + list(node.comparators)
                 if any(_py_literal(part) for part in parts):
                     continue
-                if any(SIGNATURE_WORDS & set(w for text in _py_text(part) for w in events.words(text)) for part in parts):
+                if any(_py_named(part, SIGNATURE_WORDS) for part in parts) or (
+                        any(_py_named(part, HELD_WORDS) for part in parts)
+                        and (any(_py_holds(parents, part, imported, functions, held) for part in parts)
+                             or _py_computes_around(parents, node, imported))):
                     found.append((node.lineno, "timing"))
     return sorted(set(found))
+
+
+def _py_computes_around(parents, node, imported):
+    """True when the function holding node computes an HMAC itself (hmac.new)."""
+    current = node
+    while id(current) in parents and not isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        current = parents[id(current)]
+    return isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef)) \
+        and any(_py_hmac_call(item, imported) for item in ast.walk(current))
+
+
+def _py_named(node, words):
+    return bool(words & set(w for text in _py_text(node) for w in events.words(text)))
+
+
+def _py_hmac_call(node, imported):
+    """True for hmac.new(...), hmac.HMAC(...) or `new` imported from hmac."""
+    if not isinstance(node, ast.Call):
+        return False
+    func = node.func
+    if isinstance(func, ast.Attribute):
+        return func.attr in ("new", "HMAC") and isinstance(func.value, ast.Name) and func.value.id == "hmac"
+    return isinstance(func, ast.Name) and func.id in imported
+
+
+def _py_function_of(parents, node):
+    """The function holding node, or None at the module's top."""
+    current = node
+    while id(current) in parents:
+        current = parents[id(current)]
+        if isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            return current
+    return None
+
+
+def _py_holds(parents, node, imported, functions, held, root=False):
+    """True when node computes an HMAC (hmac.new), calls a function in `functions` or reads a variable that holds one
+    (`held`: (name, id of the function it is assigned in, None at the top)), as _js_holds; root: the call or the
+    variable must be where the value starts (`mac.hexdigest()`, `sign(body)`)."""
+    if any(_py_hmac_call(item, imported) for item in ast.walk(node)):
+        return True
+    if root:
+        start = node.value if isinstance(node, ast.Await) else node
+        while isinstance(start, (ast.Attribute, ast.Subscript)) or (
+                isinstance(start, ast.Call) and not (isinstance(start.func, ast.Name) and start.func.id in functions)):
+            start = start.func if isinstance(start, ast.Call) else start.value
+        candidates = [start]
+    else:
+        candidates = list(ast.walk(node))
+    for item in candidates:
+        if isinstance(item, ast.Call) and isinstance(item.func, ast.Name) and item.func.id in functions:
+            return True
+        if isinstance(item, ast.Name) and isinstance(item.ctx, ast.Load):
+            scopes, current = [None], item
+            while True:
+                current = _py_function_of(parents, current)
+                if current is None:
+                    break
+                scopes.append(id(current))
+            if any((item.id, scope) in held for scope in scopes):
+                return True
+    return False
+
+
+def _py_hmac_values(parents, tree, imported):
+    """(functions of the module that compute an HMAC, variables that hold one), as _js_hmac_values: a variable
+    assigned an expression that computes one, or that starts with a call of such a function or a variable that
+    holds one."""
+    functions = {node.name for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                 and any(_py_hmac_call(item, imported) for item in ast.walk(node))}
+    assignments = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            targets = node.targets
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            targets = [node.target]
+        else:
+            continue
+        function = _py_function_of(parents, node)
+        assignments += [(target.id, id(function) if function is not None else None, node.value)
+                        for target in targets if isinstance(target, ast.Name)]
+    held, grown = set(), True
+    while grown:
+        grown = False
+        for name, scope, value in assignments:
+            if (name, scope) not in held and _py_holds(parents, value, imported, functions, held, root=True):
+                held.add((name, scope))
+                grown = True
+    return functions, held
+
+
+def _py_constant_time(ctx, rel, called):
+    """True when the module calls compare_digest, or a function of the project that does."""
+    if "compare_digest" in called:
+        return True
+    for name in called:
+        for _other, body in routedata._own_definitions(ctx, "py", rel, name):
+            if "compare_digest" in events.py_calls([body]):
+                return True
+    return False
 
 
 def _env_name(node):
@@ -494,7 +752,7 @@ def _env_name(node):
 
 
 def _py_literal(node):
-    if isinstance(node, ast.Constant) and (node.value is None or isinstance(node.value, (bool, int, float))
-                                           or node.value == ""):
+    """True for None, a boolean, a number, a string (a constant such as "v0", no secret) and len(...)."""
+    if isinstance(node, ast.Constant) and (node.value is None or isinstance(node.value, (bool, int, float, str))):
         return True
     return isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "len"

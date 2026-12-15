@@ -6,10 +6,13 @@ JavaScript, or in a comparison (including `in` a tuple, list, set or a module-le
 for one) or a match case in Python. Comments and docstrings never count.
 
 The checks that use these helpers leave test files out (`code_files`), follow a branch
-into the functions it calls one step (`definitions`), and report "could not check" when
-a Python file that might hold a finding does not parse (`unparsed`).
+into the functions it calls one step (`definitions` by name; `resolve` and `reached` as the
+language binds the name: the file's own function, else the one it imports, never another
+file's of the same name), and report "could not check" when a Python file that might hold a
+finding does not parse (`unparsed`).
 """
 import ast
+import builtins
 import re
 import sys
 import weakref
@@ -478,6 +481,441 @@ def definitions(ctx):
                 found.setdefault(name, []).extend((rel, "py", node) for node in nodes)
     _CACHE[ctx] = found
     return found
+
+
+# Which function a call reaches, bound as the language binds names
+
+_RESOLVED = weakref.WeakKeyDictionary()
+_JS_SELF = ("this", "super")
+_PY_SELF = ("self", "cls")
+_PY_BUILTINS = frozenset(dir(builtins))
+
+
+def js_call_sites(tokens, start=0, end=None):
+    """(name, receiver chain, index of the name) for each call in tokens[start:end]: `f(` gives (), `a.b.f(` gives
+    ("a", "b"), and a receiver made by a call (`getClient().f(`) starts with None. Declarations are left out."""
+    end = len(tokens) if end is None else min(end, len(tokens))
+    found = []
+    for k in range(max(start + 1, 1), end):
+        if not jslex.is_punct(tokens[k], "(") or tokens[k - 1].kind != "name":
+            continue
+        if k > 1 and tokens[k - 2].kind == "name" and tokens[k - 2].value == "function":
+            continue
+        chain, j = [], k - 1
+        while j >= 2 and jslex.is_punct(tokens[j - 1], ".", "?."):
+            if tokens[j - 2].kind == "name":
+                chain.insert(0, tokens[j - 2].value)
+                j -= 2
+                continue
+            chain.insert(0, None)       # a call, an index or a literal: not a name the analysis can place
+            break
+        found.append((tokens[k - 1].value, tuple(chain), k - 1))
+    return found
+
+
+def py_call_sites(nodes):
+    """(name, receiver chain, call node) for each call inside the nodes: `f()` gives (), `a.b.f()` gives ("a", "b"),
+    and a receiver made by a call or an index starts with None."""
+    found = []
+    for root in nodes:
+        for node in ast.walk(root):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            if isinstance(func, ast.Name):
+                found.append((func.id, (), node))
+            elif isinstance(func, ast.Attribute):
+                chain, value = [], func.value
+                while isinstance(value, ast.Attribute):
+                    chain.insert(0, value.attr)
+                    value = value.value
+                chain.insert(0, value.id if isinstance(value, ast.Name) else None)
+                found.append((func.attr, tuple(chain), node))
+    return found
+
+
+def resolve(ctx, rel, name, receiver=(), at=None, guess=True):
+    """[(path, language, body)] of the project's functions a call in rel reaches, found as the language binds names,
+    never by name alone across the project (two route files each with their own handlePOST stay apart):
+
+    - `name(...)`: a function rel defines itself (in Python one at its top level or nested, not a method), else the
+      one it imports, its export resolved as the module system does (a rename, a default export, a barrel's
+      re-export; `from m import name`, a package's __init__ re-export or `import *` in Python). An import from a
+      path the analysis cannot place (a tsconfig baseUrl or paths entry, a workspace package) is looked up by that
+      path in the project, then among the functions the project exports under that name, unless the module is a
+      package a package.json lists.
+    - `receiver.name(...)`: on this, self or cls, a method of rel; on a module or object of the project (`import *
+      as auth`, `const auth = require("./auth")`, `from app import crud`, `import app.crud as crud`), the function
+      it exports or holds under that name; on a package's object, nothing; on anything else (an instance, a
+      parameter, this.service), a method of a class of the project with that name.
+
+    receiver is the chain of names before the call (js_call_sites, py_call_sites); at is the name's token index in
+    JavaScript, which places a receiver in its scope. guess False leaves out the two lookups by name (a class's
+    method for an instance not placed, an export for an import not placed), keeping only what the binding shows."""
+    key = (rel, name, tuple(receiver), at if receiver else None, guess)
+    store = _RESOLVED.setdefault(ctx, {})
+    if key not in store:
+        store[key] = []         # a cycle (a re-export of itself) reaches nothing
+        found = _py_resolve(ctx, rel, name, tuple(receiver), 0, guess) if rel.endswith(".py") \
+            else _js_resolve(ctx, rel, name, tuple(receiver), at, guess)
+        unique, seen = [], set()
+        for item in found:
+            mark = (item[0], id(item[2]) if item[1] == "py" else tuple(item[2]))
+            if mark not in seen:
+                seen.add(mark)
+                unique.append(item)
+        store[key] = unique
+    return store[key]
+
+
+def reached(ctx, rel, body):
+    """[(name, [(path, language, body)])] for each call in a function body of rel (a token range in JavaScript, a
+    function node in Python), each call resolved as resolve() does: the functions one step in."""
+    if rel.endswith(".py"):
+        return [(name, resolve(ctx, rel, name, chain)) for name, chain, _node in py_call_sites([body])]
+    return [(name, resolve(ctx, rel, name, chain, k)) for name, chain, k in js_call_sites(ctx.tokens(rel), *body)]
+
+
+def _js_resolve(ctx, rel, name, receiver, at, guess=True):
+    from lib import routedata
+    if not receiver:
+        own = routedata._js_file_functions(ctx, rel).get(name)
+        if own:
+            return [(rel, "js", body) for body in own]
+        return _js_imported(ctx, rel, name, guess)
+    if receiver[0] in _JS_SELF and len(receiver) == 1:
+        return [(rel, "js", body) for body in routedata._js_file_functions(ctx, rel).get(name, ())]
+    root = receiver[0]
+    if root is None or root in _JS_SELF:
+        return _methods(ctx, "js", name) if guess else []
+    imported = routedata._js_imports(ctx, rel).get(root)
+    if imported is None and root in _JS_GLOBAL_OBJECTS:
+        return []
+    if imported is not None and js_module_file(ctx, rel, imported[0]) is None:
+        return []           # a package's object: stripe.customers.create, supabase.auth.signUp
+    if len(receiver) == 1:
+        found = _js_member(ctx, rel, root, name, at)
+        if found is not None:
+            return found
+    elif imported is not None and imported[1] == "*" and None not in receiver:
+        target = js_module_file(ctx, rel, imported[0])
+        for part in receiver[1:]:           # api.auth.login(), api a namespace whose auth is a module
+            resolved = routedata._js_resolve_export(ctx, target, part) if target else None
+            target = resolved[1] if resolved is not None and resolved[0] == "module" else None
+        if target is not None:
+            return [(path, "js", body) for path, body in routedata._js_export_bodies(
+                ctx, routedata._js_resolve_export(ctx, target, name))]
+    return _methods(ctx, "js", name) if guess else []
+
+
+_JS_GLOBAL_OBJECTS = frozenset(("console", "JSON", "Math", "Object", "Array", "Promise", "Date", "Number", "String",
+                                "Reflect", "process", "window", "document", "globalThis", "crypto", "Buffer", "URL",
+                                "Intl", "navigator", "localStorage", "sessionStorage", "res", "req", "request",
+                                "response", "NextResponse", "Response", "headers", "cookies"))
+
+
+def _js_member(ctx, rel, root, name, at):
+    """The functions `root.name(...)` reaches when root is a module, object or class instance of the project, else
+    None."""
+    from lib import routedata
+    imported = routedata._js_imports(ctx, rel).get(root)
+    if imported is not None:
+        module, original = imported
+        target = js_module_file(ctx, rel, module)
+        if target is None:
+            return None
+        if original == "*":
+            bodies = routedata._js_export_bodies(ctx, routedata._js_resolve_export(ctx, target, name))
+            if bodies:
+                return [(path, "js", body) for path, body in bodies]
+        else:
+            resolved = routedata._js_resolve_export(ctx, target, original)
+            if resolved is None:
+                return []
+            if resolved[0] == "module":
+                return [(path, "js", body) for path, body in routedata._js_export_bodies(
+                    ctx, routedata._js_resolve_export(ctx, resolved[1], name))]
+            if resolved[0] == "local":
+                binding = routedata._js_binding(ctx, resolved[1], resolved[2], None)
+                found = routedata._js_member_definitions(ctx, resolved[1], binding, name)
+                if found is not None:
+                    return [(path, "js", body) for path, body in found]
+    binding = routedata._js_binding(ctx, rel, root, at)
+    found = routedata._js_member_definitions(ctx, rel, binding, name)
+    if found is not None:
+        return [(path, "js", body) for path, body in found]
+    if binding[0] in ("import", "client", "global"):
+        return []
+    return None
+
+
+def _js_imported(ctx, rel, name, guess=True):
+    """The project function an imported name stands for (see resolve)."""
+    from lib import routedata
+    imported = routedata._js_imports(ctx, rel).get(name)
+    if imported is None:
+        return []
+    module, original = imported
+    target = js_module_file(ctx, rel, module)
+    if target is None:
+        if not guess or _declared_package(ctx, module) or original in ("*", "default"):
+            return []
+        return [item for item in definitions(ctx).get(original, ()) if item[1] == "js"
+                and original in routedata._js_exports(ctx, item[0])["names"]]
+    if target == rel:
+        return []
+    if original == "*":         # const f = require("./f"), called whole: what module.exports holds
+        original = "default"
+    found = routedata._js_export_bodies(ctx, routedata._js_resolve_export(ctx, target, original))
+    return [(path, "js", body) for path, body in found]
+
+
+def js_module_file(ctx, rel, module):
+    """The project file an import names: relative, an alias such as "@/lib/x", a path from the project's root or
+    src/ (a tsconfig baseUrl), or a file of a workspace package the project holds (its package.json name)."""
+    from lib import routedata
+    found = routedata._js_project_file(ctx, rel, module)
+    if found is not None or module.startswith((".", "/")) or ":" in module:
+        return found
+    files = _file_set(ctx)
+    exts = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")
+    bases = [module, "src/" + module]
+    for package, folder in _workspaces(ctx).items():
+        if module == package or module.startswith(package + "/"):
+            rest = module[len(package):].lstrip("/")
+            for base in (folder, folder + "/src"):
+                bases.append((base + "/" + rest).strip("/") if rest else base + "/index")
+    for base in bases:
+        for candidate in [base + ext for ext in exts] + [base + "/index" + ext for ext in exts]:
+            if candidate in files:
+                return candidate
+    return None
+
+
+def _file_set(ctx):
+    store = _RESOLVED.setdefault(ctx, {})
+    if "\0files" not in store:
+        store["\0files"] = frozenset(ctx.files)
+    return store["\0files"]
+
+
+def _package_files(ctx):
+    store = _RESOLVED.setdefault(ctx, {})
+    if "\0packages" not in store:
+        import json
+        found = []
+        for path in ctx.files:
+            if path.split("/")[-1] == "package.json" and "node_modules/" not in path:
+                try:
+                    data = json.loads(ctx.read(path))
+                except ValueError:
+                    continue
+                if isinstance(data, dict):
+                    found.append((path, data))
+        store["\0packages"] = found
+    return store["\0packages"]
+
+
+def _workspaces(ctx):
+    """{package name: folder} for the packages of the project (a package.json with a name, below the root)."""
+    found = {}
+    for path, data in _package_files(ctx):
+        if "/" in path and isinstance(data.get("name"), str):
+            found.setdefault(data["name"], path.rsplit("/", 1)[0])
+    return found
+
+
+def _declared_package(ctx, module):
+    """True when a package.json of the project lists the package a module belongs to."""
+    parts = module.split("/")
+    package = "/".join(parts[:2]) if module.startswith("@") else parts[0]
+    for _path, data in _package_files(ctx):
+        for field in ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies"):
+            if isinstance(data.get(field), dict) and package in data[field]:
+                return True
+    return package.startswith("node:") or package in _NODE_MODULES
+
+
+_NODE_MODULES = frozenset(("fs", "path", "crypto", "http", "https", "url", "util", "os", "stream", "events", "zlib",
+                           "child_process", "querystring", "buffer", "assert", "net", "dns", "tls", "readline"))
+
+
+def _methods(ctx, language, name):
+    """The project's methods called name: functions written in a class's body (a JavaScript class, a Python class),
+    which an instance the analysis cannot place may reach."""
+    store = _RESOLVED.setdefault(ctx, {})
+    if "\0methods" not in store:
+        found = {}
+        for rel in js_files(ctx):
+            tokens = ctx.tokens(rel)
+            for method, body in _js_class_methods(tokens):
+                found.setdefault(("js", method), []).append((rel, "js", body))
+        for rel in py_files(ctx):
+            tree = ctx.py_ast(rel)
+            for node in ast.walk(tree) if tree is not None else ():
+                if isinstance(node, ast.ClassDef):
+                    for item in node.body:
+                        if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                            found.setdefault(("py", item.name), []).append((rel, "py", item))
+        store["\0methods"] = found
+    return list(store["\0methods"].get((language, name), ()))
+
+
+def _js_class_methods(tokens):
+    """(name, body) for the methods written in the class bodies of a file."""
+    match = pairs(tokens)
+    bodies = js_functions(tokens)
+    spans = []
+    for i in range(len(tokens) - 1):
+        if tokens[i].kind == "name" and tokens[i].value == "class":
+            k = i + 1
+            while k < len(tokens) and not jslex.is_punct(tokens[k], "{") and k < i + 64:
+                k += 1
+            if k < len(tokens) and k in match:
+                spans.append((k, match[k]))
+    found = []
+    for name, ranges in bodies.items():
+        for body in ranges:
+            for opener, closer in spans:
+                if opener < body[0] < closer and enclosing(tokens, match, _js_head(tokens, match, body)) == opener:
+                    found.append((name, body))
+                    break
+    return found
+
+
+def _js_head(tokens, match, body):
+    """The index of the token before a function's parameters (its name in a method)."""
+    k = body[0] - 1
+    if jslex.is_punct(tokens[k], "{"):
+        k -= 1
+    while k > 0 and not jslex.is_punct(tokens[k], ")"):
+        k -= 1
+    return match.get(k, k) - 1
+
+
+def _py_resolve(ctx, rel, name, receiver, depth, guess=True):
+    from lib import routedata
+    tree = ctx.py_ast(rel)
+    if tree is None or depth > 6:
+        return []
+    if not receiver:
+        own = _py_top_functions(tree).get(name)
+        if own:
+            return [(rel, "py", node) for node in own]
+        return _py_imported(ctx, rel, name, depth)
+    root = receiver[0]
+    if root in _PY_SELF and len(receiver) == 1:
+        return [(rel, "py", node) for node in _py_class_functions(tree).get(name, ())]
+    if root is None or root in _PY_SELF:
+        return _methods(ctx, "py", name) if guess else []
+    if len(receiver) == 1:
+        found = _py_member(ctx, rel, root, name, depth)
+        if found is not None:
+            return found
+    elif None not in receiver:
+        imported = routedata._py_imports(ctx, rel).get(root)
+        if imported is not None:            # app.crud.authenticate(), import app.crud; or from app import api
+            module, original, level = imported
+            dotted = ".".join(part for part in ((module or None), original) + receiver[1:] if part)
+            target = routedata._py_project_module(ctx, rel, dotted, level)
+            if target is not None and target != rel:
+                return _py_resolve(ctx, target, name, (), depth + 1)
+    if not guess or root in _PY_BUILTINS or _py_package_root(ctx, rel, root):
+        return []
+    return _methods(ctx, "py", name)
+
+
+def _py_top_functions(tree):
+    """{name: [function]} for functions a bare name can reach in a module: those at its top level and those nested in
+    other functions, not the methods of a class."""
+    found = {}
+
+    def visit(node, in_class):
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if not in_class:
+                    found.setdefault(child.name, []).append(child)
+                visit(child, False)
+            elif isinstance(child, ast.ClassDef):
+                visit(child, True)
+            else:
+                visit(child, in_class)
+    visit(tree, False)
+    return found
+
+
+def _py_class_functions(tree):
+    found = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef):
+            for item in node.body:
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    found.setdefault(item.name, []).append(item)
+    return found
+
+
+def _py_imported(ctx, rel, name, depth):
+    from lib import routedata
+    imported = routedata._py_imports(ctx, rel).get(name)
+    if imported is None:
+        found = []
+        tree = ctx.py_ast(rel)
+        for node in ast.walk(tree) if tree is not None else ():
+            if isinstance(node, ast.ImportFrom) and any(alias.name == "*" for alias in node.names):
+                target = routedata._py_project_module(ctx, rel, node.module or "", node.level)
+                if target is not None and target != rel:
+                    found += _py_resolve(ctx, target, name, (), depth + 1)
+        return found
+    module, original, level = imported
+    if original is None:
+        return []           # import x: a module, not a function
+    target = routedata._py_project_module(ctx, rel, module, level)
+    if target is None or target == rel:
+        return []
+    return _py_resolve(ctx, target, original, (), depth + 1)
+
+
+def _py_member(ctx, rel, root, name, depth):
+    """The functions `root.name(...)` reaches when root is a module or a class of the project, else None."""
+    from lib import routedata
+    imported = routedata._py_imports(ctx, rel).get(root)
+    tree = ctx.py_ast(rel)
+    if imported is None:
+        classes = [node for node in getattr(tree, "body", ()) if isinstance(node, ast.ClassDef) and node.name == root]
+        if classes:
+            return [(rel, "py", item) for node in classes for item in node.body
+                    if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name == name]
+        return None
+    module, original, level = imported
+    if original is None:
+        target = routedata._py_project_module(ctx, rel, module, level)
+        return _py_resolve(ctx, target, name, (), depth + 1) if target is not None and target != rel else None
+    whole = routedata._py_project_module(ctx, rel, ((module + ".") if module else "") + original, level)
+    if whole is not None and whole != rel:
+        return _py_resolve(ctx, whole, name, (), depth + 1)
+    target = routedata._py_project_module(ctx, rel, module, level)
+    if target is None or target == rel:
+        return None
+    other = ctx.py_ast(target)
+    classes = [node for node in getattr(other, "body", ()) if isinstance(node, ast.ClassDef) and node.name == original]
+    if classes:
+        return [(target, "py", item) for node in classes for item in node.body
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name == name]
+    return None
+
+
+def _py_package_root(ctx, rel, root):
+    """True when a name is imported from a package, not from the project."""
+    from lib import routedata
+    imported = routedata._py_imports(ctx, rel).get(root)
+    if imported is None:
+        return False
+    module, original, level = imported
+    if level:
+        return False
+    full = ((module + ".") if module else "") + (original or "")
+    return routedata._py_project_module(ctx, rel, module, 0) is None and \
+        routedata._py_project_module(ctx, rel, full.strip("."), 0) is None
 
 
 def py_calls(nodes):

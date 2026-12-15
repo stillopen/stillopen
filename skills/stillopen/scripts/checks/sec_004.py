@@ -19,11 +19,18 @@
   secret name, an Authorization or Cookie header, all request headers (not a response's:
   resp.headers), the whole
   environment, or a variable whose name ends in token, password, secret or api key. Its
-  length or other properties do not count.
+  length or other properties do not count. Not counted: a name for a pagination cursor or a
+  checkout's id (nextPageToken, NextToken, continuationToken, checkoutToken); a log only
+  written outside production (the environment gates CFG-004 reads: an if on NODE_ENV,
+  isDev, settings.DEBUG); a name the file binds once, to a string literal (const
+  ADMIN_PASSWORD = "password"), which the log shows no more of than the source does; and
+  in JavaScript, the body of a fetch response that failed, logged only under `if (!res.ok)`
+  (const token = await res.json()), which holds the error the server sent.
 """
 import ast
 import re
 
+from checks import cfg_004
 from lib import events, finding, jslex, trace
 
 CHECK_ID = "SEC-004"
@@ -33,6 +40,9 @@ _LOG_METHODS = frozenset(("log", "info", "warn", "warning", "error", "debug", "t
                           "exception"))
 _LOG_OWNERS = frozenset(("console", "logger", "log", "logging", "_log", "_logger", "LOGGER", "LOG"))
 _SECRET_LAST = frozenset(("token", "password", "passwd", "secret", "jwt", "apikey", "credential", "credentials"))
+# Words before "token" that make it no credential: a pagination cursor (nextPageToken, pageToken, NextToken,
+# continuationToken) or Shopify's checkout id, which its web pixels receive (checkoutToken)
+_NOT_A_CREDENTIAL = frozenset(("page", "next", "continuation", "checkout"))
 _KEY_FIRST = frozenset(("api", "secret", "private", "access", "service", "master", "admin", "signing"))
 _SENSITIVE_HEADERS = frozenset(("authorization", "cookie", "x-api-key", "proxy-authorization"))
 _PUBLIC_ENV = re.compile(r"^(?:NEXT_PUBLIC_|VITE_|REACT_APP_|EXPO_PUBLIC_|NUXT_PUBLIC_|PUBLIC_|GATSBY_)")
@@ -52,12 +62,13 @@ _LOOK_FOR = r"(?i)token|secret|password|api_?key"
 
 
 def secret_name(name):
-    """True for names like accessToken, password, STRIPE_SECRET_KEY or SERVICE_KEY; not tokenCount."""
+    """True for names like accessToken, password, STRIPE_SECRET_KEY or SERVICE_KEY; not tokenCount, nor a cursor or
+    checkout id such as nextPageToken or checkoutToken."""
     found = events.words(name)
     if not found:
         return False
     if found[-1] in _SECRET_LAST:
-        return True
+        return not (found[-1] == "token" and len(found) > 1 and found[-2] in _NOT_A_CREDENTIAL)
     return found[-1] == "key" and len(found) > 1 and found[-2] in _KEY_FIRST
 
 
@@ -110,6 +121,7 @@ def _js_value(tokens, k):
 
 def _js_shapes(tokens):
     found = []
+    match = events.pairs(tokens)
     for i, token in enumerate(tokens):
         if token.kind == "str" and _URL_PARAM.search(token.value) and i + 1 < len(tokens):
             param = _URL_PARAM.search(token.value).group(1).lower()
@@ -132,7 +144,10 @@ def _js_shapes(tokens):
                 and tokens[i - 2].kind == "name" and (tokens[i - 2].value in _LOG_OWNERS
                                                        or "logger" in events.words(tokens[i - 2].value)) \
                 and i + 1 < len(tokens) and jslex.is_punct(tokens[i + 1], "("):
-            what = _js_logged_secret(tokens, i + 1)
+            if cfg_004.js_branch_gated(tokens, match, i):
+                continue
+            what = _js_logged_secret(tokens, i + 1, lambda name, at: _js_literal(tokens, match, name, at)
+                                     or _js_failed_body(tokens, match, name, at))
             if what:
                 found.append((token.line, "log", what))
     found += _js_search_params(tokens)
@@ -246,7 +261,9 @@ def _hidden(tokens, start, open_index):
     return False
 
 
-def _js_logged_secret(tokens, open_index):
+def _js_logged_secret(tokens, open_index, harmless=lambda name, at: False):
+    """What secret the log call whose arguments open at tokens[open_index] writes, or None. A variable that
+    harmless(name, index) clears does not count."""
     close = jslex.matching(tokens, open_index)
     k = open_index + 1
     while k < close:
@@ -274,11 +291,74 @@ def _js_logged_secret(tokens, open_index):
                 return "every request header"
             if ends and chain[-2:] == ["process", "env"]:
                 return "the whole environment"
-            if ends and secret_name(chain[-1]) and not jslex.is_punct(tokens[start - 1], "."):
+            if ends and secret_name(chain[-1]) and not jslex.is_punct(tokens[start - 1], ".") \
+                    and not (len(chain) == 1 and harmless(chain[0], start)):
                 return "the secret %s" % ".".join(chain)
             continue
         k += 1
     return None
+
+
+_DECLARES = frozenset(("const", "let", "var", "function", "class", "import", "as"))
+_ASSIGNS = frozenset(("=", "+=", "-=", "*=", "/=", "%=", "||=", "&&=", "??=", "=>", "++", "--"))
+_NOT_PARAMETERS = frozenset(("if", "while", "for", "switch", "with"))     # catch (e) { binds e
+
+
+def _js_literal(tokens, match, name, at):
+    """True when the name at tokens[at] is a const holding a string literal (const ADMIN_PASSWORD = "password") and the
+    file binds the name nowhere else, so the log shows only what the source already does."""
+    value = cfg_004.js_const_value(tokens, match, name, at)
+    if value is None or value[2] - value[1] != 1 or tokens[value[1]].kind != "str":
+        return False
+    return not _js_bound_elsewhere(tokens, match, name, value[0])
+
+
+def _js_bound_elsewhere(tokens, match, name, declared):
+    """True when name is bound anywhere but at tokens[declared]: declared, assigned, imported, or a parameter (also
+    inside a destructuring), so a use of it may not be the literal."""
+    for k, token in enumerate(tokens):
+        if k == declared or token.kind != "name" or token.value != name \
+                or (k and jslex.is_punct(tokens[k - 1], ".", "?.")):
+            continue
+        before = tokens[k - 1] if k else None
+        after = tokens[k + 1] if k + 1 < len(tokens) else None
+        if (before is not None and before.kind == "name" and before.value in _DECLARES) \
+                or jslex.is_punct(after, *_ASSIGNS) or jslex.is_punct(before, "++", "--"):
+            return True
+        opener = events.enclosing(tokens, match, k)
+        while opener is not None:
+            head = tokens[opener - 1] if opener else None
+            close = match.get(opener, len(tokens) - 1)
+            following = tokens[close + 1] if close + 1 < len(tokens) else None
+            if tokens[opener].value == "(":
+                if jslex.is_punct(following, "=>", "{", ":") and not (
+                        head is not None and head.kind == "name" and head.value in _NOT_PARAMETERS):
+                    return True
+                break
+            if (head is not None and head.kind == "name" and head.value in ("const", "let", "var", "import")) \
+                    or jslex.is_punct(following, "="):
+                return True
+            opener = events.enclosing(tokens, match, opener)
+    return False
+
+
+def _js_failed_body(tokens, match, name, at):
+    """True when the name at tokens[at] holds a fetch response's body (const token = await res.json()) and is only
+    logged under `if (!res.ok)`, so it holds the error the server answered with, not a token."""
+    value = cfg_004.js_const_value(tokens, match, name, at)
+    if value is None:
+        return False
+    a, b = value[1], value[2]
+    if a < b and tokens[a].kind == "name" and tokens[a].value == "await":
+        a += 1
+    if not (b - a == 5 and tokens[a].kind == "name" and jslex.is_punct(tokens[a + 1], ".")
+            and tokens[a + 2].value in ("json", "text") and jslex.is_punct(tokens[a + 3], "(")
+            and jslex.is_punct(tokens[a + 4], ")")):
+        return False
+    response = tokens[a].value
+    return any(y - x == 4 and jslex.is_punct(tokens[x], "!") and tokens[x + 1].value == response
+               and jslex.is_punct(tokens[x + 2], ".") and tokens[x + 3].value == "ok"
+               for x, y in cfg_004.js_if_terms(tokens, match, at))
 
 
 # Python
@@ -317,10 +397,12 @@ def _py_secret(node):
     return None
 
 
-def _py_logged(node):
+def _py_logged(node, literals=frozenset()):
     for arg in list(node.args) + [kw.value for kw in node.keywords]:
         for child in ([arg] + [v.value for v in arg.values if isinstance(v, ast.FormattedValue)]
                       if isinstance(arg, ast.JoinedStr) else [arg]):
+            if isinstance(child, ast.Name) and child.id in literals:
+                continue
             secret = _py_secret(child)
             if secret:
                 return secret
@@ -494,9 +576,36 @@ def _assigned_to(nodes, call):
             for target in node.targets if isinstance(target, ast.Name)}
 
 
+def _py_literals(tree):
+    """Names the module binds once, at its top level, to a string literal (ADMIN_PASSWORD = "password")."""
+    bound = {}
+    for node in ast.walk(tree):
+        names = []
+        if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            names = [node.id]
+        elif isinstance(node, ast.arg):
+            names = [node.arg]
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names = [node.name]
+        elif isinstance(node, ast.alias):
+            names = [(node.asname or node.name).split(".")[0]]
+        elif isinstance(node, ast.ExceptHandler) and node.name:
+            names = [node.name]
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            names = list(node.names)
+        for name in names:
+            bound[name] = bound.get(name, 0) + 1
+    return {target.id for node in getattr(tree, "body", []) if isinstance(node, (ast.Assign, ast.AnnAssign))
+            for target in (node.targets if isinstance(node, ast.Assign) else [node.target])
+            if isinstance(target, ast.Name) and bound.get(target.id) == 1 and isinstance(node.value, ast.Constant)
+            and isinstance(node.value.value, str)}
+
+
 def _py_shapes(tree):
     found = []
     scopes = _py_scopes(tree)
+    parents = events.py_parents(tree)
+    literals = _py_literals(tree)
     module = _built(scopes[-1])       # collect() lists the module last
     for nodes in scopes:
         found += _py_query_secrets(nodes, module)
@@ -515,8 +624,8 @@ def _py_shapes(tree):
             owner = _py_chain(func.value)[-1:] if isinstance(func, ast.Attribute) else []
             logging_call = (name in _LOG_METHODS and owner and (owner[0] in _LOG_OWNERS
                                                                  or "logger" in events.words(owner[0]))) or name == "print"
-            if logging_call:
-                what = _py_logged(node)
+            if logging_call and not cfg_004.py_gated(parents, node, None):
+                what = _py_logged(node, literals)
                 if what:
                     found.append((node.lineno, "log", what))
     return sorted(set(found))
