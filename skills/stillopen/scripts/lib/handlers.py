@@ -50,7 +50,6 @@ _LIMIT_WORDS = re.compile(r"(?i)rate_?limit|ratelimit|limiter|throttl|slow_?down
 _LIMIT_METHODS = frozenset(("limit", "consume", "hit", "blockEffect", "penalty", "protect"))
 _LIMITER_MODULES = ("@upstash/ratelimit", "@unkey/ratelimit", "arcjet", "rate-limiter-flexible", "express-rate-limit",
                     "express-slow-down")
-_MIDDLEWARE = re.compile(r"^(?:src/)?(?:middleware|proxy)\.[cm]?[jt]s$")
 _JS_EXTS = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")
 _CACHE = weakref.WeakKeyDictionary()
 
@@ -62,8 +61,9 @@ class Handler:
     of registration is known; params: how many parameters its handler takes when written in place, else None."""
 
     def __init__(self, framework, rel, line, method, path, language, body, middleware=(), owner=None, source=None,
-                 local_path=None, middleware_spans=(), wrappers=()):
+                 local_path=None, middleware_spans=(), wrappers=(), app=None):
         self.framework, self.file, self.line, self.method, self.path = framework, rel, line, method, path
+        self.app = app              # a Next.js handler's app folder ("" for the project's root; routes.next_apps)
         self.language, self.body, self.middleware = language, body, list(middleware)
         self.owner, self.source = owner, source or rel
         self.local_path = local_path if local_path is not None else path
@@ -101,7 +101,7 @@ def _handlers(ctx):
             listed = [(method, line, body, rel, wrappers) for method, line, body, wrappers in _pages_default(tokens)]
         for method, line, body, source, wrappers in listed:
             found.append(Handler("nextjs", rel, line, method, route["path"], "js", body, source=source,
-                                 wrappers=wrappers))
+                                 wrappers=wrappers, app=route["app"]))
     fastapi = auth_008._FastApi(ctx, events.definitions(ctx))
     for rel, line, method, path, node, _protected in auth_008._fastapi_routes(ctx, fastapi):
         found.append(Handler("fastapi", rel, line, method, path, "py", node, owner=_py_owner(node)))
@@ -905,7 +905,7 @@ def global_limits(ctx):
 
 def _global_limits(ctx):
     found = {"fastapi_folders": [], "fastapi_routers": set(), "fastapi_modules": [], "express": [],
-             "middleware": None}
+             "middleware": {}}
     defaults, middleware = [], []
     for rel in events.py_files(ctx):
         tree = ctx.py_ast(rel)
@@ -963,12 +963,13 @@ def _global_limits(ctx):
                 if limiters:
                     found["express"].append(dict(file=rel, prefix=use["prefix"], receiver=use["receiver"],
                                                  router=use["receiver"] in routers, successes=not all(limiters)))
-        if _MIDDLEWARE.match(rel):
+        app = routes.middleware_app(ctx, rel)
+        if app is not None:
             index = _middleware_limit(ctx, rel, tokens, names)
             if index is not None:
                 from checks import auth_008
                 matchers, _line = auth_008._matchers(tokens)
-                found["middleware"] = dict(matchers=matchers, prefixes=_condition_paths(tokens, index))
+                found["middleware"][app] = dict(matchers=matchers, prefixes=_condition_paths(tokens, index))
     return found
 
 
@@ -1029,8 +1030,8 @@ def limited(ctx, handler, globals_=None, successes=False):
                     return True
             elif _under(handler.file, posixpath.dirname(use["file"])) and _prefix_covers(use["prefix"], handler.path):
                 return True
-    middleware = limits["middleware"]
-    if handler.framework == "nextjs" and middleware is not None:
+    middleware = limits["middleware"].get(handler.app) if handler.framework == "nextjs" else None
+    if middleware is not None:
         if auth_008._covers(middleware, handler.path) and (
                 not middleware["prefixes"] or any(handler.path.startswith(p) for p in middleware["prefixes"])):
             return True
@@ -1053,7 +1054,6 @@ _CONVERTORS_MODULE = "starlette.convertors"
 _UNSAFE_REGEX = re.compile(r"\\[1-9]|\(\?P[<=]|\(\?[aiLmsux-]+[):]")   # back references, named groups, flags
 _ROUTES_CHANGED = re.compile(r"\.routes\s*(?:\.\s*(?:insert|sort|reverse|append|extend|remove|pop|clear)\s*\(|"
                              r"\[[^\]]*\]\s*=(?!=)|=(?!=)|\+=)")
-_NEXT_CONFIG = re.compile(r"^(?:src/)?next\.config\.[cm]?[jt]s$")
 # What adds a route the analysis does not read as a FastAPI handler in order: calls, Starlette's route classes, and
 # route decorators other than get, post, put, patch and delete.
 _UNSEEN_CALLS = frozenset(("mount", "add_api_route", "add_route", "add_websocket_route", "add_api_websocket_route",
@@ -1262,8 +1262,8 @@ def answers_first(ctx, first, other):
     """True when the framework tries handler `first` before handler `other` for a GET of any path both match, so that
     `first` answers it; False when it does not, or when the analysis cannot tell.
     - Next.js, in one router (app or pages): a static segment before a dynamic one, a dynamic one before a catch-all,
-      a catch-all before an optional one (next_more_specific), unless the project rewrites requests (rewrites in
-      next.config, or a rewrite in its middleware).
+      a catch-all before an optional one (next_more_specific), in one app, unless the app rewrites requests
+      (rewrites in its next.config, or a rewrite in its middleware).
     - FastAPI: routes on one router, in one file, both at the module's top level, each with one route decorator on a
       router named plainly (@router.get, not @api.router.get), in the order they are added, unless the router's name is
       given another value in that file, the project changes a route list itself, or the project adds routes the
@@ -1277,9 +1277,9 @@ def answers_first(ctx, first, other):
     if first.framework != other.framework or first.method not in ("GET", "ANY", "ALL"):
         return False
     if first.framework == "nextjs":
-        kind = routes.next_router(first.file)
-        return kind is not None and kind == routes.next_router(other.file) and not _next_rewrites(ctx) \
-            and _next_served_alike(ctx, first.file, other.file) and next_more_specific(first.path, other.path)
+        kind = routes.next_router(ctx, first.file)
+        return kind is not None and kind == routes.next_router(ctx, other.file) and not _next_rewrites(ctx, first.app) \
+            and _next_served_alike(ctx, first, other) and next_more_specific(first.path, other.path)
     if first.framework == "fastapi":
         return _fastapi_first(ctx, first, other)
     if first.framework == "express":
@@ -1312,22 +1312,22 @@ def next_more_specific(first, other):
 
 
 def _next_served_alike(ctx, first, other):
-    """True when Next.js serves both route files or neither: their extensions are the same and one of its own (tsx, ts,
-    jsx or js), and next.config does not set pageExtensions (which may leave either out)."""
-    extension = first.rsplit(".", 1)[-1]
-    return extension == other.rsplit(".", 1)[-1] and extension in _NEXT_EXTENSIONS and not _next_page_extensions(ctx)
+    """True when Next.js serves both handlers' route files or neither: their extensions are the same and one of its
+    own (tsx, ts, jsx or js), and the app's next.config does not set pageExtensions (which may leave either out)."""
+    extension = first.file.rsplit(".", 1)[-1]
+    return extension == other.file.rsplit(".", 1)[-1] and extension in _NEXT_EXTENSIONS \
+        and not _next_page_extensions(ctx, first.app)
 
 
-def _next_page_extensions(ctx):
-    return _cached(ctx, "next_page_extensions", lambda: any(
-        _NEXT_CONFIG.match(rel) and "pageExtensions" in ctx.read(rel) for rel in ctx.files))
+def _next_page_extensions(ctx, app):
+    return _cached(ctx, ("next_page_extensions", app), lambda: any(
+        routes.next_config_app(ctx, rel) == app and "pageExtensions" in ctx.read(rel) for rel in ctx.files))
 
 
-def _next_rewrites(ctx):
-    return _cached(ctx, "next_rewrites", lambda: any(
-        (_NEXT_CONFIG.match(rel) and "rewrites" in ctx.read(rel)) or (_MIDDLEWARE.match(rel) and "rewrite" in
-                                                                       ctx.read(rel))
-        for rel in ctx.files))
+def _next_rewrites(ctx, app):
+    return _cached(ctx, ("next_rewrites", app), lambda: any(
+        (routes.next_config_app(ctx, rel) == app and "rewrites" in ctx.read(rel))
+        or (routes.middleware_app(ctx, rel) == app and "rewrite" in ctx.read(rel)) for rel in ctx.files))
 
 
 def _fastapi_first(ctx, first, other):

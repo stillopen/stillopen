@@ -476,12 +476,30 @@ def sane(value):
     return value
 
 
+def _site_app(ctx, app):
+    """The folder of the Next.js app the site serves: the one named (app), else the project's only one. A project with
+    several needs it named, so that no route of one app is asked of another's address."""
+    found = scan_routes.next_apps(ctx)
+    if app is not None:
+        app = app.replace("\\", "/").strip("/")
+        app = "" if app == "." else app
+        if app not in found:
+            raise ValueError("--app %s is not a Next.js app with routes in the project (they are: %s)" % (
+                app or ".", ", ".join(item or "." for item in found) or "none"))
+        return app
+    if len(found) > 1:
+        raise ValueError("the project has %d Next.js apps (%s): name the one --base-url serves with --app" % (
+            len(found), ", ".join(item or "." for item in found)))
+    return found[0] if found else None
+
+
 class Scan:
     def __init__(self, ctx, base_url, api_url=None, accounts=None, budget=probing.SCAN_BUDGET, rate=1.0,
                  params=None, only=None, specs=None, recorder=None, max_scripts=None, supabase_url=None,
                  supabase_key=None, limit_routes=None, preview_urls=None, resolver_url=None, extra_hosts=None,
-                 tls_reader=None, clock=None, addresses=None, allow_unresolved=()):
+                 tls_reader=None, clock=None, addresses=None, allow_unresolved=(), app=None):
         self.ctx = ctx
+        self.app = _site_app(ctx, app)      # the Next.js app the site serves, when the project has several
         self.max_scripts = max_scripts      # P-04's limit; None is scan_bundle.MAX_SCRIPTS
         self.specs = specs
         self.recorder = recorder or activity.Recorder("scan")
@@ -494,7 +512,7 @@ class Scan:
         # Only routes shown to only read are asked; an unresolved route only when the user named it to be.
         self.allow_unresolved = set(allow_unresolved or ())
         apart = self.api is not self.site and self.api.base != self.site.base
-        found = scan_routes.routes(ctx, apart=apart)
+        found = scan_routes.routes(ctx, apart=apart, app=self.app)
         self.in_code = len(found)          # every GET route in the code, whatever --route names
         self.all_routes = [r for r in found if not only or r.path in only]
         for route in self.all_routes:
@@ -502,7 +520,7 @@ class Scan:
         # Decision 2: a route another route's pattern also fits is asked only when its own handler answers first.
         converters = handlers.converters(ctx)
         refusals = {target: [scan_routes.Refusal(*item, converters=converters) for item
-                             in scan_routes.refused_handlers(ctx, self.allow_unresolved, target)]
+                             in scan_routes.refused_handlers(ctx, self.allow_unresolved, target, self.app)]
                     for target in ("site", "api")}
         for route in self.all_routes:
             if route.not_asked is None:
@@ -660,7 +678,8 @@ class Scan:
                 "shadowed": [item(route, reason=route.not_asked[len("not asked: "):]) for route in self.all_routes
                              if route.sibling is not None],
                 "refused": refused,
-                "app_wide": [code.as_dict() for code in routedata.app_wide(self.ctx)]}
+                "app_wide": [code.as_dict() for code in routedata.app_wide(self.ctx)
+                             if code.app is None or code.app == self.app]}
 
     def route_lines(self):
         """The plan's lines about the routes: how many are in each state, each unresolved route with why, the code

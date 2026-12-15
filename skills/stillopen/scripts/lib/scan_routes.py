@@ -115,16 +115,26 @@ class Route:
         return "<route %s>" % self.path
 
 
-def routes(ctx, apart=True):
+def next_apps(ctx):
+    """The folders of the Next.js apps that have handlers ("" for the project's root), sorted."""
+    return sorted({handler.app for handler in handlers.handlers(ctx) if handler.framework == "nextjs"})
+
+
+def _other_app(handler, app):
+    """True for a Next.js handler of another app than the one the site serves (app None: every app)."""
+    return app is not None and handler.framework == "nextjs" and handler.app != app
+
+
+def routes(ctx, apart=True, app=None):
     """Every GET route, sorted by path (then target), with list routes linked and the line its code ends at. Apart,
     a route is its target and path; otherwise its path alone. Two handlers on one route make one that changes data
-    if either does, and keeps the worse state."""
+    if either does, and keeps the worse state. app: the Next.js app the site serves, whose routes alone are its."""
     found = {}
     starts = {}
     for handler in handlers.handlers(ctx):
         starts.setdefault(handler.file, set()).add(handler.line)
     for handler in handlers.handlers(ctx):
-        if handler.method != "GET":
+        if handler.method != "GET" or _other_app(handler, app):
             continue
         safety = routedata.safety(ctx, handler)
         route = Route(handler.path, handler.file, handler.line, handler.language,
@@ -150,22 +160,22 @@ def target_of(handler):
     return "api" if handler.language == "py" else "site"
 
 
-def refusals(ctx, allowed=(), target=None):
+def refusals(ctx, allowed=(), target=None, app=None):
     """[(path, label, note, methods)] for every route the scan never asks, by any probe and on any host, by method
     (routedata.scanned_methods): a GET handler (and HEAD with it), a HEAD or an OPTIONS handler (P-06 sends OPTIONS) or
     a handler of every method whose code changes data, or could not be followed to the end (unless its path is in
     `allowed`, the unresolved routes the user named); a handler of every method is judged by the code outside its
     branches for other methods. note says why ("not asked: ..."); one label two handlers share keeps the worse.
-    target: only the handlers asked there ("site" or "api", target_of)."""
-    return [item[:4] for item in refused_handlers(ctx, allowed, target)]
+    target: only the handlers asked there ("site" or "api", target_of). app: the Next.js app the site serves."""
+    return [item[:4] for item in refused_handlers(ctx, allowed, target, app)]
 
 
-def refused_handlers(ctx, allowed=(), target=None):
+def refused_handlers(ctx, allowed=(), target=None, app=None):
     """refusals(), each with the handlers it refuses: [(path, label, note, methods, handlers)]."""
     found = {}
     for handler in handlers.handlers(ctx):
         methods = routedata.scanned_methods(handler)
-        if not methods or (target is not None and target_of(handler) != target):
+        if not methods or (target is not None and target_of(handler) != target) or _other_app(handler, app):
             continue
         safety = routedata.safety(ctx, handler)
         if safety.state == routedata.READS or (safety.state == routedata.UNRESOLVED and handler.path in allowed):

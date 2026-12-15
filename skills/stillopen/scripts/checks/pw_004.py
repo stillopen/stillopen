@@ -17,7 +17,6 @@ _PREFIX = re.compile(r"^(?:require|assert|check|ensure|has|is|gate|with|verify|c
 _WORD = re.compile(r"pro|premium|paid|plan|subscri|entitle|tier|access|member", re.I)
 _REDACT = re.compile(r"^(?:redact|strip|mask)", re.I)
 _PARAM = re.compile(r"^\[[^.\]]+\]$")
-_MIDDLEWARE = re.compile(r"^(?:src/)?middleware\.(?:js|ts|mjs)$")
 
 
 def _is_guard(name):
@@ -38,21 +37,20 @@ def guard_calls(tokens):
 def run(ctx, spec):
     by_path = {}
     for route in routes.next_routes(ctx):
-        by_path.setdefault(route["path"], route)
-    middleware_guards = any(
-        guard_names(ctx.tokens(rel)) for rel in ctx.files if _MIDDLEWARE.match(rel)
-    )
+        by_path.setdefault((route["app"], route["path"]), route)    # a list and its detail route are of one app
+    guarded_apps = {routes.middleware_app(ctx, rel) for rel in ctx.js_files()
+                    if routes.middleware_app(ctx, rel) is not None and guard_names(ctx.tokens(rel))}
     findings = []
-    for path in sorted(by_path):
+    for app, path in sorted(by_path):
         parent, _, last = path.rpartition("/")
-        if not _PARAM.match(last) or parent not in by_path:
+        if not _PARAM.match(last) or (app, parent) not in by_path:
             continue
-        list_file = by_path[parent]["file"]
-        calls = _read_guards(ctx, by_path[parent])
-        detail = by_path[path]
+        list_file = by_path[(app, parent)]["file"]
+        calls = _read_guards(ctx, by_path[(app, parent)])
+        detail = by_path[(app, path)]
         if not calls or _read_guards(ctx, detail) or _get_ranges(ctx, detail) == []:
             continue
-        findings.append(_finding(ctx, spec, parent, path, list_file, calls, detail, middleware_guards))
+        findings.append(_finding(ctx, spec, parent, path, list_file, calls, detail, app in guarded_apps))
     return finding.from_findings(CHECK_ID, findings, spec["passed_note"])
 
 

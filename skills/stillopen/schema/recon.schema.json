@@ -28,6 +28,7 @@
       "properties": {
         "framework": {"type": "string", "enum": ["nextjs", "fastapi"]},
         "router": {"type": "string", "enum": ["app", "pages", "fastapi"]},
+        "app": {"type": "string"},
         "file": {"type": "string"},
         "path": {"type": "string"},
         "methods": {

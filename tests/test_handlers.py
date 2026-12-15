@@ -49,7 +49,7 @@ class HandlersTest(unittest.TestCase):
         ctx = context.Context(demo_app("vulnerable"))
         found = handlers.handlers(ctx)
         limits = handlers.global_limits(ctx)
-        self.assertEqual((limits["fastapi_folders"], limits["express"], limits["middleware"]), ([], [], None))
+        self.assertEqual((limits["fastapi_folders"], limits["express"], limits["middleware"]), ([], [], {}))
         limited = sorted(h.path for h in found if handlers.limited(ctx, h, limits))
         self.assertEqual(limited, ["/coupons/redeem", "/invoices"])      # /invoices for P-07
 

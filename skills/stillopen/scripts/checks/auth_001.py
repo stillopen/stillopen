@@ -9,9 +9,11 @@ given the incoming request's Authorization header.
 """
 import re
 
-from lib import events, finding, handlers, jslex, trace
+from lib import events, finding, handlers, jslex, routes, trace
 
 CHECK_ID = "AUTH-001"
+# Server code by where it sits in its Next.js app's folder (routes.app_of: the root, or apps/web in a monorepo): a
+# route, an API file or the middleware; and *.server.ts files anywhere.
 SERVER_FILE = re.compile(
     r"^(?:src/)?app/(?:.*/)?route\.[cm]?[jt]sx?$|^(?:src/)?pages/api/|^(?:src/)?(?:middleware|proxy)\.[cm]?[jt]s$"
     r"|\.server\.[cm]?[jt]sx?$")
@@ -39,8 +41,8 @@ def run(ctx, spec):
         if not local_names:
             continue
         client_file = jslex.has_directive(tokens, "use client")
-        if not client_file and (SERVER_FILE.search(rel) or jslex.has_directive(tokens, "use server")
-                                or _server_only(rel, tokens)):
+        server_file = SERVER_FILE.search(routes.app_of(ctx, rel)[1])
+        if not client_file and (server_file or jslex.has_directive(tokens, "use server") or _server_only(rel, tokens)):
             continue
         for name in local_names:
             for paren in jslex.find_member_calls(tokens, (name,)):

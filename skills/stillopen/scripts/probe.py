@@ -178,6 +178,8 @@ def scan_main(argv, stdout=None, env=None):
                         % ", ".join(scan.PROBES))
     parser.add_argument("--param", action="append", default=[], help="NAME=VALUE for a path parameter")
     parser.add_argument("--route", action="append", default=[], help="only this route path (repeatable)")
+    parser.add_argument("--app", help="in a project with several Next.js apps, the folder of the one --base-url "
+                                      "serves, such as apps/web")
     parser.add_argument("--allow-unresolved", action="store_true",
                         help="also ask the routes named with --route whose code the scan could not follow to the end "
                              "(read their code first: the scan cannot show they only read)")
@@ -252,13 +254,17 @@ def scan_main(argv, stdout=None, env=None):
                         params=params, only=set(args.route), specs=speclib.load_all(paths.CHECKS_DIR),
                         max_scripts=args.max_scripts, supabase_url=args.supabase_url, supabase_key=key,
                         limit_routes=args.limit_route, preview_urls=args.preview_url, resolver_url=resolver_url,
-                        extra_hosts=args.host, allow_unresolved=set(args.route) if args.allow_unresolved else ())
+                        extra_hosts=args.host, allow_unresolved=set(args.route) if args.allow_unresolved else (),
+                        app=args.app)
     except (ValueError, OSError) as exc:
         stdout.write("Scan failed: %s\n" % exc)
         return 1
     lines, total = run.plan(names)
     given = ", ".join(sorted(accounts)) or "none"
-    head = ["Live scan plan", "  Targets   %s" % ", ".join(run.hosts),
+    head = ["Live scan plan", "  Targets   %s" % ", ".join(run.hosts)]
+    if run.app:
+        head.append("  App       %s (the Next.js app at the site: only its routes are asked)" % run.app)
+    head += [
             "  Accounts  %s (from the environment; never written down)" % given]
     if run.supabase is not None:
         head.append("  Supabase  %s, with the site's public key (%s; never written down)" % (
@@ -292,7 +298,7 @@ def scan_main(argv, stdout=None, env=None):
 
 SCAN_USAGE = """The live scan: probe.py scan --root PROJECT --base-url URL [--api-base URL] [--supabase-url URL]
     --confirm HOST [--confirm HOST] (--out FILE | --dry-run) [--probes p04,p02,p05,...] [--param NAME=VALUE]
-    [--route PATH [--allow-unresolved]] [--budget N] [--rate N] [--max-scripts N] [--preview-url URL]
+    [--route PATH [--allow-unresolved]] [--app FOLDER] [--budget N] [--rate N] [--max-scripts N] [--preview-url URL]
     [--limit-route PATH] [--resolver cloudflare|google] [--host HOST].
     probe.py scan --help says more."""
 

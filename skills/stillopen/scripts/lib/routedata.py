@@ -6680,10 +6680,12 @@ def _py_plain_class(ctx, rel, name, depth=0):
 
 class AppWide:
     """Code a visit to the entry page runs too: what it is ("app.use(logRequest)"), where, and its state (READS,
-    WRITES, UNRESOLVED) with why."""
+    WRITES, UNRESOLVED) with why. app: the Next.js app it belongs to (its middleware or entry page), whose entry
+    page alone runs it; None for code of the project's other servers."""
 
-    def __init__(self, what, rel, line, state, why=None):
+    def __init__(self, what, rel, line, state, why=None, app=None):
         self.what, self.file, self.line, self.state, self.why = what, rel, line, state, why
+        self.app = app
 
     def as_dict(self):
         return {"what": self.what, "file": self.file, "line": self.line, "state": self.state,
@@ -6777,17 +6779,18 @@ def _around_build(ctx):
                 else:
                     scoped_.append(_Scoped(call["what"], rel, call["line"], _worse(whys),
                                            lambda handler, c=call, r=rel: _express_covers(c, r, handler)))
-        if handlers._MIDDLEWARE.match(rel):
+        app = routes.middleware_app(ctx, rel)
+        if app is not None:
             from checks import auth_008
             matchers, _line = auth_008._matchers(tokens)
             label = "Next.js %s" % rel.rsplit("/", 1)[-1]
             for _name, body, line in _js_exported_bodies(tokens, ("middleware", "proxy", "default")):
                 why = _js_span_why(ctx, rel, tokens, body)
                 if _matcher_covers_root(matchers):
-                    wide.append(AppWide(label, rel, line, *_state(why)))
+                    wide.append(AppWide(label, rel, line, *_state(why), app=app))
                 else:
                     scoped_.append(_Scoped(label, rel, line, why,
-                                           lambda handler, m=matchers: _middleware_covers(m, handler)))
+                                           lambda handler, m=matchers, a=app: _middleware_covers(m, handler, a)))
     for h in handlers.handlers(ctx):        # app.all("/x", fn): it runs before the other routes on its path
         if h.framework == "express" and h.method == "ALL" and h.path not in ("*", "/*", "/(.*)"):
             scoped_.append(_Scoped('%s.all("%s")' % (h.owner or "app", h.local_path), h.file, h.line,
@@ -6798,7 +6801,7 @@ def _around_build(ctx):
                                                              "getInitialProps")):
             why = _js_span_why(ctx, rel, tokens, body)
             wide.append(AppWide("the entry page / (%s in %s)" % (name, rel.rsplit("/", 1)[-1]), rel, line,
-                                *_state(why)))
+                                *_state(why), app=routes.app_of(ctx, rel)[0]))
     for rel in events.py_files(ctx):
         if events.is_test(rel) or events.is_tooling(rel):
             continue
@@ -6952,15 +6955,20 @@ def _matcher_covers_root(matchers):
     return False
 
 
-def _middleware_covers(matchers, handler):
-    """Whether Next.js middleware whose matcher leaves out / runs for a route: its matcher covers the route's path;
-    None for a matcher the analysis cannot read."""
+def _middleware_covers(matchers, handler, app=""):
+    """Whether Next.js middleware whose matcher leaves out / runs for a route: the route is of the middleware's app
+    and its matcher covers the route's path; None for a matcher the analysis cannot read."""
     from checks import auth_008
-    if handler.framework != "nextjs":
+    if not _same_app(handler, app):
         return False
     if not matchers:
         return None
     return auth_008._covers({"matchers": matchers}, handler.path)
+
+
+def _same_app(handler, app):
+    """True when the handler is a Next.js route of this app: an app's middleware runs before its own routes only."""
+    return handler.framework == "nextjs" and handler.app == app
 
 
 def _js_label(tokens, match, a, b):
@@ -8141,7 +8149,7 @@ def _guard_elsewhere(ctx, rel, js_guard, py_guard):
     middleware, in a function used as Express middleware or as a FastAPI dependency (code that may run before the
     route, which the analysis does not follow); else "unrelated" for one in the same file as the operation; None when
     there is neither."""
-    from . import handlers
+    from . import routes
     used = _middleware_names(ctx)
     found = None
     for other in events.js_files(ctx):
@@ -8149,7 +8157,7 @@ def _guard_elsewhere(ctx, rel, js_guard, py_guard):
         for k in range(1, len(tokens) - 1):
             if tokens[k].kind == "name" and jslex.is_punct(tokens[k + 1], "(") and js_guard(tokens, k):
                 name, _span = _js_innermost(ctx, other, k)
-                if handlers._MIDDLEWARE.match(other) or name in used:
+                if routes.middleware_app(ctx, other) is not None or name in used:
                     return other, tokens[k].line, "middleware"
                 if other == rel:
                     found = found or (other, tokens[k].line, "unrelated")

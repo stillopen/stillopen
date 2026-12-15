@@ -214,7 +214,7 @@ Use it only on systems you own or are authorised to test. To report a vulnerabil
 ## Scope and limitations
 
 - **Not covered.** Dependency CVEs, generic static analysis and secrets in git history. Use Dependabot, `npm audit` or `pip-audit`, Semgrep or CodeQL, and Gitleaks or TruffleHog alongside it.
-- **Languages.** JavaScript, TypeScript and Python. API routes are understood for Next.js, Express and FastAPI; Flask and Django apps get the checks that do not depend on routes.
+- **Languages.** JavaScript, TypeScript and Python. API routes are understood for Next.js (an app at the root, or each app in a monorepo's own folder), Express and FastAPI; Flask and Django apps get the checks that do not depend on routes.
 - **Changes.** It never edits code and never writes to a provider. Fixes are proposed in the report.
 - **Proof.** A clean report means these checks found nothing, not that the application is secure.
 

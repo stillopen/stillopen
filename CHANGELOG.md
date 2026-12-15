@@ -15,6 +15,10 @@ Version `0.1.0-dev`, the work towards the first release, 0.1.0. It needs Python 
   application logic, and email and DNS. Each check has CWE and OWASP ASVS 5.0 references, an exploit path, a fix ready to
   paste into Claude, log signals and a Sigma rule validated with pySigma. The full list is in
   [docs/checks.md](docs/checks.md).
+- **Monorepos.** A Next.js app need not sit at the project's root: each folder whose `package.json` depends on next,
+  or that holds a `next.config`, is read as an app of its own, with its routes, middleware and entry page. An app's
+  middleware covers its own routes only. In a project with several apps, the live scan asks for `--app`, the folder of
+  the one at its address.
 - **Reasoning.** A reasoning check in which Claude reads the code for what a pattern cannot see. A note that cites a
   line that is not there, or that does not hold the quoted text, is rejected.
 - **Provider settings.** `snapshot.py` keeps only the Supabase, Stripe, Vercel, GitHub and DNS settings the checks

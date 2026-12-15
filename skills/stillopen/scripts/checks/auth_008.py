@@ -59,7 +59,6 @@ _TOKEN_ARGS = frozenset(("token", "jwt", "bearer", "authorization", "access"))
 _SAFE_COMPARE = frozenset(("safeEqual", "timingSafeEqual", "compare_digest", "secureCompare", "constantTimeEqual"))
 _SECRET_WORDS = frozenset(("secret", "token", "key", "password", "apikey"))
 _SIGNATURE = frozenset(("signature", "webhook", "hmac", "svix"))
-_MIDDLEWARE = re.compile(r"^(?:src/)?(?:middleware|proxy)\.[cm]?[jt]s$")
 _RESPONSE_OWNERS = frozenset(("res", "response", "NextResponse", "Response", "headers", "searchParams", "url",
                               "cookies", "console", "JSON", "Object", "Array", "Math", "Promise", "map", "params"))
 _PLAIN = {
@@ -84,12 +83,13 @@ _MIDDLEWARE_NOTES = {
 
 def run(ctx, spec):
     defs = events.definitions(ctx)
-    middleware = _middleware(ctx, defs)
+    middlewares = _middleware(ctx, defs)
     findings = []
     for route in routes.next_routes(ctx):
         rel = route["file"]
         if events.is_test(rel):
             continue
+        middleware = middlewares.get(route["app"])     # each app's middleware runs for its own routes only
         tokens = ctx.tokens(rel)
         for method, line, body in _js_handlers(tokens, route):
             reason = _js_unguarded(ctx, rel, middleware, tokens, route["path"], method, body)
@@ -510,22 +510,25 @@ def _authorized_callback(ctx):
 
 
 def _middleware(ctx, defs):
-    """The project's middleware (or proxy): its matchers, and the guards in it that refuse signed-out requests.
+    """{app: middleware}: each Next.js app's middleware (or proxy), its matchers, and the guards in it that refuse
+    signed-out requests. An app has one; the first found is kept.
 
     A guard is a refusal: Clerk's `protect()` or `redirectToSignIn()`, or a redirect, rewrite, 401 or 403 that runs
     only when a sign-in check fails (its condition names the user, session, token or auth) or that sends to a
     sign-in page. Each guard keeps the paths its conditions, early returns and else branches limit it to, here or
     around the call into the helper that holds it (Supabase's updateSession, one step in)."""
+    found = {}
     for rel in events.js_files(ctx):
-        if not _MIDDLEWARE.match(rel):
+        app = routes.middleware_app(ctx, rel)
+        if app is None or app in found:
             continue
         tokens = ctx.tokens(rel)
         guards = _guards(ctx, defs, tokens, 0, len(tokens), {}, True, rel)
         if _reexports_auth(ctx, tokens):
             guards.append(_ALL)
         matchers, line = _matchers(tokens)
-        return {"file": rel, "auth": bool(guards), "guards": guards, "matchers": matchers, "line": line}
-    return None
+        found[app] = {"file": rel, "auth": bool(guards), "guards": guards, "matchers": matchers, "line": line}
+    return found
 
 
 def _guards(ctx, defs, tokens, lo, hi, cache, follow=False, rel=None):
