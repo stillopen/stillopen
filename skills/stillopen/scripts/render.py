@@ -10,7 +10,9 @@
 - Placeholders are filled in a single pass, so text inside a finding that looks
   like a placeholder is never replaced.
 - A Content-Security-Policy with hashes of the inline script and style blocks
-  every network request.
+  every network request. Its Trusted Types directives make the browser refuse any
+  string given to a sink that parses HTML or runs code (innerHTML, document.write,
+  eval and the like), so a slip in the page's code cannot turn data into markup.
 
 Usage: render.py --findings findings.json --out report.html
 """
@@ -87,7 +89,8 @@ def render(report, template=None, styles=None, scripts=None, fonts=None):
         "REPORT_JSON": embed_json(safe),
         "VIEW_JSON": embed_json(viewmodel.build(safe)),
         "CSP": "default-src 'none'; script-src %s; style-src %s; font-src data:; img-src data:; "
-               "base-uri 'none'; form-action 'none'" % (csp_hash(scripts), csp_hash(style)),
+               "base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'"
+               % (csp_hash(scripts), csp_hash(style)),
     }
     page = _PLACEHOLDER.sub(lambda match: values[match.group(1)], template)
     if _STYLE.findall(page) != [style] or _SCRIPT.findall(page) != [scripts]:

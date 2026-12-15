@@ -7,9 +7,10 @@
   var FOUND = [["code", "Code check"], ["config", "Settings check"], ["reasoning", "Reasoning"], ["probe", "Live test"]];
   var state = {params: {}, id: ""};
   var rows = [], chips = [], page, list, detail, showing, frame, signsChip, selects = {}, search, empty, opened = "";
-  var byId = {};
+  /* No prototype: a link to #security/findings/constructor names no finding. */
+  var byId = Object.create(null);
   R.findings.forEach(function (f) { byId[f.id] = f; });
-  var labels = {};
+  var labels = Object.create(null);
   ((H && H.sources) || []).forEach(function (source) { labels[source.source] = source.label; });
   /* Confidence in words: Strong evidence, Likely, Possible. */
   var SURE = {};
@@ -449,6 +450,26 @@
         ok = ok && !!description && description.getBoundingClientRect().width <= 92 * ch;
         SO.secRoutes.logs("");
       }
+      SO.showView(before && before.path === "security" ? before.page : null);
+      return ok;
+    }},
+    {name: "findings: a long step or fix wraps inside the detail", run: function () {
+      /* A route or file name from the project can be one long word: the finding with the longest one keeps its trace
+         steps and its fix inside the detail, so the page never gets wider than the window. */
+      function longest(f) {
+        return f.trace.map(function (step) { return step.text; }).concat([f.fix_prompt]).join(" ").split(/\s+/)
+          .reduce(function (most, word) { return Math.max(most, word.length); }, 0);
+      }
+      if (!R.findings.length) return true;
+      var f = R.findings.slice().sort(function (a, b) { return longest(b) - longest(a); })[0];
+      var before = SO.shell.current, params = state.params, ok = true;
+      SO.showView("findings");
+      SO.secRoutes.findings(f.id, {});
+      var edge = detail.getBoundingClientRect().right + 1;
+      Array.prototype.forEach.call(detail.querySelectorAll(".vx-step-text, .vx-prompt-text"), function (node) {
+        ok = ok && node.getBoundingClientRect().right <= edge;
+      });
+      SO.secRoutes.findings("", params);
       SO.showView(before && before.path === "security" ? before.page : null);
       return ok;
     }},

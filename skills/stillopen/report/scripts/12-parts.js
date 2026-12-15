@@ -23,7 +23,7 @@
   vx.copy = function (label, text, cls) {
     var button = vx.button(label, cls);
     button.dataset.label = label;
-    button.dataset.copy = text;
+    button.dataset.copy = SO.shown(text);
     button.addEventListener("click", function (event) {
       event.stopPropagation();
       SO.copy(button.dataset.copy, button);

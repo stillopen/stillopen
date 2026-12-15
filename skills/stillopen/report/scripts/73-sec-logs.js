@@ -5,10 +5,11 @@
   "use strict";
   var SO = window.SO, R = SO.R, V = SO.V, vx = SO.vx, H = R.hunt || null;
   var WHO = ["client_ip", "c-ip", "email", "actor_username", "customer"];
-  var labels = {}, rules = {}, page, opened;
+  /* No prototype: a link to #security/logs/constructor names no rule. */
+  var labels = Object.create(null), rules = Object.create(null), page, opened;
   ((H && H.sources) || []).forEach(function (source) { labels[source.source] = source.label; });
   ((H && H.rules) || []).forEach(function (rule) { rules[rule.id] = rule; });
-  var byId = {};
+  var byId = Object.create(null);
   R.findings.forEach(function (f) { byId[f.id] = f; });
 
   SO.levelTag = function (level) {
@@ -216,7 +217,7 @@
         kind.appendChild(SO.el("h4", "vx-label vx-dim", group.label));
         kind.appendChild(table(["Value", "Hits", "Highest"], group.items.map(function (item) {
           var value = cell(item.value, "vx-mono vx-first-value");
-          value.title = item.value;
+          value.title = SO.shown(item.value);
           return SO.add(SO.el("tr"), value, cell(item.hits, "vx-mono"), cell(SO.levelTag(item.level)));
         }), "vx-first-table", "The " + group.label.toLowerCase() + " in the most hits"));
         seen.appendChild(kind);
@@ -285,7 +286,7 @@
       for (var r = 0; r < rows.length; r++) {
         var cells = rows[r].querySelectorAll("td");
         for (var c = 0; c < want[i][r].length; c++) {
-          if (cells[c].textContent.trim() !== String(want[i][r][c])) return false;
+          if (cells[c].textContent.trim() !== SO.shown(want[i][r][c])) return false;
         }
       }
     }

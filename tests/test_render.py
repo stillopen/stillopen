@@ -55,6 +55,15 @@ class RenderTest(unittest.TestCase):
             digest = base64.b64encode(hashlib.sha256(body.encode("utf-8")).digest()).decode("ascii")
             self.assertIn("'sha256-%s'" % digest, csp)
 
+    def test_csp_turns_on_trusted_types(self):
+        """No policy may be made, so the browser refuses every string given to a sink that parses HTML or runs code
+        (test_report_security.HostileTextTest shows it in Chrome)."""
+        csp = re.search(r'http-equiv="Content-Security-Policy" content="([^"]+)"', self.page).group(1)
+        directives = [part.strip() for part in csp.split(";")]
+        self.assertIn("require-trusted-types-for 'script'", directives)
+        self.assertIn("trusted-types 'none'", directives)
+        self.assertNotIn("unsafe", csp)
+
     def test_fonts_are_embedded(self):
         for family in ("Geist", "Geist Mono"):
             self.assertIn('@font-face{font-family:"%s";src:url(data:font/woff2;base64,' % family, self.page)
