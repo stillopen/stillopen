@@ -68,6 +68,15 @@ class VercelActivityTest(unittest.TestCase):
                          ("dev-2@acme.example", "usr_7Hx", ["int_1"], "ses_1", "req_1", "acme-web"))
         self.assertNotIn("token_id", fields)
 
+    def test_via_objects_name_their_uid(self):
+        """Vercel's reference gives via as objects {avatar, email, slug, type, uid, username}: without viaIds, the
+        principals acted through are read from their uid."""
+        record = dict(VERCEL_PULL, viaIds=[], via=[{"avatar": "a1", "email": "app@acme.example", "slug": "deployer",
+                                                    "type": "app", "uid": "app_456", "username": "deployer"}])
+        self.assertEqual(fields_of("vercel-activity", record)["via"], ["app_456"])
+        record = dict(VERCEL_PULL, viaIds=["app_789"], via=[{"uid": "app_456"}])
+        self.assertEqual(fields_of("vercel-activity", record)["via"], ["app_789"], "viaIds first")
+
     def test_shapes(self):
         """The CLI's page, the REST API's {"events": [...]}, a bare list and single events read the same."""
         for value in (CLI_PAGE, {"events": [VERCEL_PULL, VERCEL_TOKEN]}, [VERCEL_PULL, VERCEL_TOKEN]):
@@ -225,7 +234,7 @@ class StripeSignInKeyAndExportTest(unittest.TestCase):
             self.assertNotIn(secret, text)
         self.assertIn('"new_key": "[redacted]"', events[0]["_raw"])
         self.assertIn('"related_object": {"id": "[redacted]"', events[0]["_raw"], "and outside details")
-        self.assertIn("sk_live_\\u2026Kd30", events[0]["_raw"])
+        self.assertIn("sk_live_\u2026Kd30", events[0]["_raw"], "written again with its ellipsis as a letter")
         self.assertEqual(hunt_commands.search(events, keywords=[NEW_KEY])[0], [])
         self.assertEqual(len(hunt_commands.search(events, keywords=["ci deploy"])[0]), 1)
         plain = json.dumps(SIGN_IN, sort_keys=True)

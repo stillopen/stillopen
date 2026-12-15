@@ -1,16 +1,17 @@
 title: One address pages through a whole table
 id: 2c05f819-f601-530c-901d-0c2823656df0
 status: experimental
-description: Detects 100 or more paged reads of one table by one address within 10 minutes, the way a table gets copied out.
+description: Detects 100 or more different paged reads (different query strings) of one table by one address within 10 minutes, the way a table gets copied out page by page. supabase-js writes limit= for every .limit() and offset= with it for .range(), so the same page asked for again and again, as a feed or a dashboard that polls does, counts once.
 references:
     - https://supabase.com/docs/guides/api/rest/client-libs
+    - https://github.com/supabase/supabase-js/blob/master/packages/core/postgrest-js/src/PostgrestTransformBuilder.ts
 author: stillopen
 date: 2026-12-04
 tags:
     - attack.collection
     - attack.t1213
 correlation:
-    type: event_count
+    type: value_count
     rules:
         - stillopen_paged_read
     group-by:
@@ -19,6 +20,7 @@ correlation:
     timespan: 10m
     condition:
         gte: 100
+        field: query
 falsepositives:
     - An export or sync job of your own
 level: medium

@@ -249,7 +249,7 @@ def _fields_read(ruleset):
             fields = set(rule.needs)
         else:
             spec = rule.spec or {}
-            fields = set(spec.get("group-by") or []) | ({spec["field"]} if spec.get("field") else set())
+            fields = set(spec.get("group_by") or []) | ({spec["field"]} if spec.get("field") else set())
         for source in _sources_of(rule):
             out.setdefault(source, set()).update(fields)
     return out

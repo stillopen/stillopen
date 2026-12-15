@@ -1,9 +1,10 @@
 title: Burst of refunds
 id: ba1d7a7f-2dad-5c9a-8513-8f60868ede18
 status: experimental
-description: Detects 10 or more refunds within an hour. If you did not make them, someone may be using your Stripe secret key to move money.
+description: Detects 10 or more live-mode refunds within an hour. If you did not make them, someone may be using your Stripe secret key to move money. Test mode (sandbox) refunds move no money and are left out.
 references:
     - https://docs.stripe.com/refunds
+    - https://docs.stripe.com/testing
 author: stillopen
 date: 2026-12-04
 tags:
@@ -24,7 +25,7 @@ title: Refund
 id: 14c37eb4-deb8-59e3-a521-35d7a142e807
 name: stillopen_refund
 status: experimental
-description: A Stripe charge refunded.
+description: A live-mode Stripe charge refunded.
 author: stillopen
 date: 2026-12-04
 logsource:
@@ -33,5 +34,7 @@ logsource:
 detection:
     selection:
         type: charge.refunded
-    condition: selection
+    sandbox:
+        livemode: false
+    condition: selection and not sandbox
 level: informational

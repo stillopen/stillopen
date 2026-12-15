@@ -1,9 +1,10 @@
 title: Stripe early fraud warning
 id: de66d542-80aa-5172-bfa8-6545a855dde3
 status: experimental
-description: Detects an early fraud warning from a card issuer, which often comes before a dispute.
+description: Detects an early fraud warning from a card issuer, which often comes before a dispute. Test mode (sandbox) warnings, made by Stripe's test cards, are left out.
 references:
     - https://docs.stripe.com/disputes/how-disputes-work#early-fraud-warnings
+    - https://docs.stripe.com/testing
 author: stillopen
 date: 2026-12-04
 tags:
@@ -15,7 +16,9 @@ logsource:
 detection:
     selection:
         type: radar.early_fraud_warning.created
-    condition: selection
+    sandbox:
+        livemode: false
+    condition: selection and not sandbox
 falsepositives:
     - A genuine customer who does not recognise the charge on their statement
 level: medium

@@ -7,12 +7,19 @@ on 7 December 2026) holds requestMethod, requestPath, httpStatus, clientUserAgen
 requestHostname, clientIpCountry, wafAction, cacheResult, route, environment,
 requestId and a few ids, and no client address, only its country; a log drain's
 proxy.clientIp is one. Each field is read from the CLI's name first, then the drain's
-and the older names. A request is known by its requestId, so one read twice counts once.
+and the older names. A drain's host is proxy.host, the host the client asked for; its
+top-level host is the deployment's own address. A request is known by its requestId, so
+one read twice counts once.
 Access logs: the combined format, with an optional trailing quoted forwarded-for
 field. c-ip is the connecting address, unless that is a private address (a proxy or
 load balancer); then it is the right-most forwarded-for entry that is not private, since
-entries to its left come from the client and can be forged. Apache writes a quote inside
-a field as \", which is read back as ".
+entries to its left come from the client and can be forged. Apache writes a quote or a
+backslash inside a field as \\" and \\\\, nginx as \\x22 and \\x5C; both are read back as a
+quote and a backslash. The user may hold spaces (nginx logs the name in any Basic
+Authorization header). A port a proxy adds to a forwarded-for entry (Azure Application
+Gateway writes IP:port) is dropped. The request line's target runs from the method to the
+protocol at its end, spaces and all: nginx served a target with spaces from 0.8.41 to
+1.21.0, and since 1.21.1 refuses it but still logs the whole line as $request.
 """
 import ipaddress
 import re
@@ -29,7 +36,15 @@ _OVERLONG = re.compile(r"%[eE]0%[89][0-9a-fA-F]%[89aAbB][0-9a-fA-F]|%[cC][01]%[8
 _WIDE = re.compile(r"%[uU]([0-9a-fA-F]{4})")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _FIELD = r'(?:[^"\\]|\\.)*'
-_COMBINED = re.compile(r'^(?P<ip>\S+) \S+ (?P<user>\S+) \[(?P<time>[^\]]+)\] "(?P<request>' + _FIELD + r')" '
+# The user may hold spaces when the ident field before it is "-" (nginx's combined format writes that dash as text;
+# Apache's %l is one unless identd is asked): nginx's $remote_user is the name in any Basic Authorization header a
+# client sends, and neither server escapes a space, so a client could otherwise make its own requests unreadable. With
+# any other ident the user is one word, so a line with a field in front (Apache's vhost_combined) is not misread. The
+# user never holds a bare quote (both servers escape one; Apache writes an empty name as "") and the time never holds
+# a bracket, so matching stays linear in the line's length.
+_USER = r'""|(?:[^"\\]|\\.)+?'
+_COMBINED = re.compile(r'^(?P<ip>\S+) (?:- (?P<user>' + _USER + r')|\S+ (?P<word_user>\S+)) \[(?P<time>[^\[\]]+)\] '
+                       r'"(?P<request>' + _FIELD + r')" '
                        r'(?P<status>\d{3}) (?P<size>\S+)(?: "(?P<referer>' + _FIELD + r')" "(?P<ua>' + _FIELD + r')")?'
                        r'(?: "(?P<xff>' + _FIELD + r')")?\s*$')
 _PRIVATE = [ipaddress.ip_network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8",
@@ -37,8 +52,28 @@ _PRIVATE = [ipaddress.ip_network(net) for net in ("10.0.0.0/8", "172.16.0.0/12",
                                                   "fe80::/10")]
 
 
+_ESCAPED = re.compile(r'\\(["\\])|\\x(22|5[cC])')
+
+
 def _unescape(text):
-    return None if text is None else re.sub(r'\\(["\\])', r"\1", text)
+    """A field with the quote or backslash its server escaped read back: Apache writes them as \\" and \\\\, nginx
+    (its default escaping) as \\x22 and \\x5C. One pass from the left, so an escaped backslash before x22 stays a
+    backslash. Other \\xhh escapes (a control character, a byte outside ASCII) are kept as logged."""
+    if text is None:
+        return None
+    return _ESCAPED.sub(lambda found: found.group(1) or chr(int(found.group(2), 16)), text)
+
+
+def request_parts(line):
+    """(method, target) of a request line, or (None, None) when it has no target ("-", a TLS handshake sent to a plain
+    port). The target is everything between the method and the protocol at the end (HTTP/1.1, HTTP/2.0, HTTP/3),
+    so one holding spaces (GET /items?id=1 union select x HTTP/1.1) is kept whole and runs of spaces are read as one."""
+    method, _, rest = line.strip(" ").partition(" ")
+    rest = rest.strip(" ")
+    head, space, protocol = rest.rpartition(" ")
+    if space and protocol.upper().startswith("HTTP/"):
+        rest = head.rstrip(" ")
+    return (method, rest) if method and rest else (None, None)
 
 
 def _private(text):
@@ -49,11 +84,31 @@ def _private(text):
     return any(address in net for net in _PRIVATE if net.version == address.version)
 
 
+def _is_ip(text):
+    try:
+        ipaddress.ip_address(text)
+    except ValueError:
+        return False
+    return True
+
+
+def _without_port(entry):
+    """A forwarded-for entry without the port some proxies add (Azure Application Gateway writes IP:port):
+    203.0.113.9:51234 is 203.0.113.9 and [2001:db8::1]:51234 is 2001:db8::1; anything else stays as written."""
+    if entry.startswith("[") and "]" in entry:
+        inner = entry[1:entry.index("]")]
+        return inner if _is_ip(inner) else entry
+    host, colon, port = entry.rpartition(":")
+    if colon and ":" not in host and port.isdigit() and _is_ip(host):
+        return host
+    return entry
+
+
 def client_ip(remote, forwarded):
     """The connecting address, or behind a private proxy the right-most public forwarded-for entry."""
     if not forwarded or forwarded == "-" or not _private(remote):
         return remote
-    entries = [entry.strip() for entry in forwarded.split(",") if entry.strip()]
+    entries = [_without_port(entry.strip()) for entry in forwarded.split(",") if entry.strip()]
     for entry in reversed(entries):
         if not _private(entry):
             return entry
@@ -200,7 +255,10 @@ class Vercel(Source):
                                          "status"))),
             "cs-user-agent": first_text(pick(c, ("clientUserAgent", "userAgent", "proxy.userAgent", "requestUserAgent",
                                                  "user_agent"))),
-            "cs-host": pick(c, ("requestHostname", "domain", "host", "proxy.host", "requestHost")),
+            # A log drain's top-level host is the deployment's own address (my-app-abc123.vercel.app in Vercel's
+            # example) and proxy.host the one the client asked for (my-app.vercel.app, or a custom domain): the
+            # request's host is proxy.host.
+            "cs-host": pick(c, ("requestHostname", "proxy.host", "domain", "host", "requestHost")),
             "cs-referer": pick(c, ("referer", "proxy.referer", "requestReferer")),
             "country": pick(c, ("clientIpCountry",)),
             "waf_action": pick(c, ("wafAction", "proxy.wafAction")),
@@ -232,11 +290,11 @@ class Access(Source):
         match = _COMBINED.match(record) if isinstance(record, str) else None
         if not match:
             return None, None
-        parts = _unescape(match.group("request")).split(" ")
-        method, target = (parts[0], parts[1]) if len(parts) >= 2 else (None, None)
+        method, target = request_parts(_unescape(match.group("request")))
         stem, query = split_url(target)
         ip = client_ip(match.group("ip"), match.group("xff"))
         dash = lambda value: None if value in (None, "-") else value  # noqa: E731
+        user = match.group("user") if match.group("user") is not None else match.group("word_user")
         fields = {
             "c-ip": ip,
             "cs-method": method,
@@ -246,7 +304,8 @@ class Access(Source):
             "sc-bytes": as_int(match.group("size")),
             "cs-user-agent": dash(_unescape(match.group("ua"))),
             "cs-referer": dash(_unescape(match.group("referer"))),
-            "cs-username": dash(match.group("user")),
+            # Apache writes an empty user name as "" (log_remote_user in mod_log_config.c).
+            "cs-username": None if user == '""' else dash(_unescape(user)),
         }
         return clean(_decode(fields)), parse_time(match.group("time"))
 

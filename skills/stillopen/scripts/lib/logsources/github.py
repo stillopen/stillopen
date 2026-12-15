@@ -18,7 +18,7 @@ import hashlib
 import json
 from urllib.parse import urlsplit
 
-from lib.logsources.base import Source, as_int, clean, pick, plain_id
+from lib.logsources.base import Source, as_int, clean, pick, plain_id, record_text
 from lib.timeparse import parse_time
 
 SECRET_MARK = "_stillopen_list"   # set by unwrap on the items of a {"secrets": [...]} reply
@@ -150,7 +150,7 @@ class Events(Source):
             value = json.loads(text)
         except (ValueError, RecursionError):
             return text
-        return json.dumps(value, sort_keys=True) if _hide_hook_urls(value) else text
+        return record_text(value) if _hide_hook_urls(value) else text
 
     def normalise(self, record):
         kind = kind_of(record)

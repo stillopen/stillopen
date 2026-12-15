@@ -9,7 +9,8 @@
     "placeholders": {},
     "match": [
       {"createdAt": 1796464800000, "id": "uev_00031", "principal": {"email": "intruder.example@acme.example", "type": "user", "username": "intruder_example"}, "principalId": "usr_int001", "text": "intruder_example requested to transfer acme-web", "tokenId": "tkn_int001", "type": "project-transfer-request-created", "userId": "usr_int001", "viaIds": []},
-      {"createdAt": 1796464860000, "id": "uev_00032", "principal": {"email": "intruder.example@acme.example", "type": "user", "username": "intruder_example"}, "principalId": "usr_int001", "text": "intruder_example moved acme.example to another team", "tokenId": "tkn_int001", "type": "domain-move-out", "userId": "usr_int001", "viaIds": []}
+      {"createdAt": 1796464860000, "id": "uev_00032", "principal": {"email": "intruder.example@acme.example", "type": "user", "username": "intruder_example"}, "principalId": "usr_int001", "text": "intruder_example moved acme.example to another team", "tokenId": "tkn_int001", "type": "domain-move-out", "userId": "usr_int001", "viaIds": []},
+      {"createdAt": 1796465040000, "id": "uev_00901", "principal": {"email": "intruder.example@acme.example", "type": "user", "username": "intruder_example"}, "principalId": "usr_int001", "text": "intruder_example asked to move acme.example to another team", "tokenId": "tkn_int001", "type": "domain-move-out-request-sent", "userId": "usr_int001", "viaIds": []}
     ],
     "no_match": [
       {"createdAt": 1796464800000, "id": "uev_00033", "principal": {"email": "owner.example@acme.example", "type": "user", "username": "owner_example"}, "principalId": "usr_own001", "text": "owner_example added www.acme.example to acme-web", "tokenId": "tkn_own001", "type": "project-domain-add", "userId": "usr_own001", "viaIds": []},

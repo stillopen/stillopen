@@ -1,9 +1,10 @@
 title: Denied requests on a table, then one that works
 id: de1c6a26-5325-5d9c-a260-0440932b1006
 status: experimental
-description: Detects five or more refused requests (401 or 403) on a table from one address, followed within 30 minutes by a request to the same table that works. Someone may have found a way around the access rules.
+description: Detects five or more refused requests (401 or 403) on a table from one address, followed within 30 minutes by a request of the same method to the same table that works (any 2xx answer, since PostgREST answers an insert with 201 and an update or delete with 204). Someone may have found a way around the access rules. The method is part of the group, so writes refused while the same address reads the table as usual do not count.
 references:
     - https://supabase.com/docs/guides/database/postgres/row-level-security
+    - https://docs.postgrest.org/en/stable/references/api/tables_views.html
 author: stillopen
 date: 2026-12-04
 tags:
@@ -17,6 +18,7 @@ correlation:
     group-by:
         - client_ip
         - table
+        - method
     timespan: 30m
 falsepositives:
     - A user whose session expired, then logged in again and retried
@@ -36,6 +38,7 @@ correlation:
     group-by:
         - client_ip
         - table
+        - method
     timespan: 10m
     condition:
         gte: 5
@@ -64,7 +67,7 @@ title: Allowed table request
 id: 558902a6-b131-56f6-8a03-a54a5340544b
 name: stillopen_table_allowed
 status: experimental
-description: A REST request for a table that worked.
+description: A REST request for a table that worked (a 2xx answer).
 author: stillopen
 date: 2026-12-04
 logsource:
@@ -74,6 +77,7 @@ detection:
     selection:
         api: rest
         table|exists: true
-        status: 200
+        status|gte: 200
+        status|lt: 300
     condition: selection
 level: informational

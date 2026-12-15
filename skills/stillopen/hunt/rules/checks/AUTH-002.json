@@ -6,6 +6,14 @@
       "remote_addr": "203.0.113.9",
       "status": 303,
       "timestamp": "2026-12-02T11:00:00Z"
+    },
+    {
+      "method": "GET",
+      "path": "/verify",
+      "referer": "https://evil-preview.vercel.app/cb",
+      "remote_addr": "203.0.113.9",
+      "status": 303,
+      "timestamp": "2026-12-02T11:02:00Z"
     }
   ],
   "no_match": [
@@ -22,6 +30,22 @@
       "remote_addr": "198.51.100.7",
       "status": 303,
       "timestamp": "2026-12-02T11:01:00Z"
+    },
+    {
+      "method": "GET",
+      "path": "/verify",
+      "referer": "https://acme-git-main-acme.vercel.app/cb",
+      "remote_addr": "203.0.113.9",
+      "status": 303,
+      "timestamp": "2026-12-02T11:02:00Z"
+    },
+    {
+      "method": "POST",
+      "path": "/token",
+      "referer": "https://evil-preview.vercel.app/",
+      "remote_addr": "203.0.113.9",
+      "status": 200,
+      "timestamp": "2026-12-02T11:02:00Z"
     }
   ],
   "placeholders": {

@@ -1,9 +1,10 @@
 title: Vercel member added, invited or promoted, or an access token created
 id: e9d5dfff-8b16-5c6a-bf17-10d3372b681d
 status: experimental
-description: Detects a member added to the team or a project, a member joining, an invite link created, a member's role changed, or a new user access token. Each is a new way into the team that someone who already got in can leave behind.
+description: Detects a member added to or invited to the team or a project, a member joining, an invite link created, a member's role changed, or a new user access token. Each is a new way into the team that someone who already got in can leave behind.
 references:
     - https://vercel.com/docs/activity-log
+    - https://vercel.com/docs/rest-api/reference/endpoints/user/list-user-events
     - https://attack.mitre.org/techniques/T1098/001/
     - https://attack.mitre.org/techniques/T1098/003/
 author: stillopen
@@ -24,6 +25,7 @@ detection:
             - team-member-role-update
             - team-invite-link-created
             - project-member-added
+            - project-member-invited
             - user-token-created
     condition: selection
 falsepositives:

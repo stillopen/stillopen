@@ -17,7 +17,8 @@ are left out, so an unknown address never forms a group of its own.
 import collections
 import re
 
-from lib.sigma import RuleError, level_of, text_of
+from lib.fieldpath import MISSING
+from lib.sigma import RuleError, level_of, lookup, text_of
 
 TYPES = ("event_count", "value_count", "temporal", "temporal_ordered")
 UNSUPPORTED_TYPES = ("value_sum", "value_avg", "value_percentile")
@@ -109,13 +110,22 @@ def meets(condition, count):
     return all(checks[op](limit) for op, limit in condition.items())
 
 
+def _field_text(item, name):
+    """An item's value of a field as text, read as a detection reads it (a flat key, else a dotted path into nested
+    objects, as app logs keep them), or None when it is missing, empty, a list or an object."""
+    value = lookup(item["fields"], name)
+    if value is MISSING or value is None or value == "" or isinstance(value, (dict, list)):
+        return None
+    return text_of(value)
+
+
 def _group_key(item, group_by):
     values = []
     for name in group_by:
-        value = item["fields"].get(name)
-        if value is None or value == "" or isinstance(value, (dict, list)):
+        value = _field_text(item, name)
+        if value is None:
             return None
-        values.append(text_of(value))
+        values.append(value)
     return tuple(values)
 
 
@@ -154,10 +164,7 @@ class _Window:
 
 def _value_key(field):
     def key(item):
-        value = item["fields"].get(field)
-        if value is None or value == "" or isinstance(value, (dict, list)):
-            return None
-        return text_of(value)
+        return _field_text(item, field)
     return key
 
 

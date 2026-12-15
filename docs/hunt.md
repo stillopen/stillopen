@@ -105,7 +105,7 @@ or `source_name`) is recognised by that name. `.gz` files are read directly.
 | `stripe-events` | `product: stripe`, `service: events` | `GET /v1/events` pages, single events, JSON lines of events |
 | `stripe-activity` | `product: stripe`, `service: activity` | `GET /v2/iam/activity_logs` pages (a public preview), single entries, JSON lines of entries |
 | `github-events` | `product: github`, `service: events` | `gh api` replies for a repository's `events`, `keys`, `hooks`, `actions/secrets`, `environments/<name>/secrets` and `actions/runs`, or JSON lines of their items |
-| `webserver` | `category: webserver` (also nginx, apache) | Combined log format, with an optional trailing forwarded-for field |
+| `webserver` | `category: webserver` (also nginx, apache) | Combined log format, with an optional trailing forwarded-for field (Apache's `\"` and nginx's `\x22` escapes are both read, and a request target with spaces is kept whole) |
 | `app` | `product: webapp` | JSON lines with a `time`, `timestamp`, `ts` or `@timestamp` field |
 
 Supabase's `postgrest` logs are not a source: their lines are the API server's own housekeeping (a worker thread
@@ -129,7 +129,8 @@ the hunt's memory grow with the logs. Each file in `hunt.json` says how many it 
 **Which address is the client.** In access logs, `c-ip` is the connecting address, unless that is
 a private address (a load balancer or proxy inside your network). Then it is the right-most
 forwarded-for entry that is not private: that is the one your proxy wrote, and entries to its left
-come from the client and can be forged. If a public proxy such as Cloudflare sits in front of your
+come from the client and can be forged. A port a proxy writes into an entry (Azure Application Gateway writes
+`IP:port`) is dropped. If a public proxy such as Cloudflare sits in front of your
 server, have the server log the real client address (nginx's `real_ip` module) so `$remote_addr`
 holds it. For Supabase and Vercel the provider's own client address is used, and a forwarded-for
 list counts only its last entry.
@@ -277,9 +278,11 @@ runs them. The rules also pass pySigma.
 
 ### Supported Sigma
 
-- Detection: selection maps, lists of maps, keyword lists (searched in the raw record), `null`.
+- Detection: selection maps, lists of maps, keyword lists (searched in the record's text: a line as logged, or a
+  record from a whole-file JSON document written out again, its letters as they are rather than `\u` escapes), `null`.
 - Modifiers: `contains`, `startswith`, `endswith`, `all`, `re` (with `i`, `m`, `s`), `cidr`, `expand`,
-  `exists`, `cased`, `gt`, `gte`, `lt`, `lte`.
+  `exists` (whether the field is there, whatever its value, null or empty included, as the specification says),
+  `cased`, `gt`, `gte`, `lt`, `lte`.
 - Conditions: `and`, `or`, `not`, parentheses, `1 of` and `all of` a pattern or `them`.
 - Correlation (specification 2.1): `event_count`, `value_count`, `temporal`, `temporal_ordered`, with
   `group-by`, `timespan` and `condition`; rules referred to by id or `name` across files; chained
@@ -292,7 +295,8 @@ case-insensitively, by Unicode case folding on both sides (so `STRASSE` matches 
 form of a Greek sigma matches the others), with `*` and `?` wildcards; wildcard matching takes time in proportion to the
 value's length, whatever the pattern. A regular expression (`re`) in your own rules runs as written
 on at most the first 8 KB of a value; Python's engine backtracks, so avoid nested quantifiers such
-as `(a+)+`. Items missing a group-by field are left out of a correlation.
+as `(a+)+`. A correlation reads its `group-by` and `value_count` fields as a detection reads a field, dotted paths
+into nested objects included; items missing a group-by field are left out of it.
 
 A rule that a loaded correlation from the same set (the checks, the pack, or your own rules) uses is
 a helper and gives no hits of its own, unless the correlation sets `generate: true`. Your own rules
@@ -339,7 +343,8 @@ any line (files joined after they were written) is read past.
 
 A rule whose placeholder has no value is not run, and says which value it needs, unless the placeholder is one
 it only uses to leave your own activity out: HUNT-008 runs on every address while `server_egress_ips` is empty, and
-leaves those servers out once it is set. Nothing is left out by user agent, which whoever sends a request chooses,
+leaves those servers out once it is set, and HUNT-013 runs on every host while `spa_catch_all_hosts` and
+`spa_index_bytes` are empty, and leaves those hosts and that size out once they are set. Nothing is left out by user agent, which whoever sends a request chooses,
 nor counted per signed-in user, since one person can sign in as many throwaway users: a HUNT-008 hit whose requests
 were for three or more different users says so instead, with the advice to list the address if it is your own server.
 Every value must be real: an empty list, an empty text (which every text starts with) or a range of every address
@@ -360,8 +365,8 @@ older than your newest event. `thresholds` replaces the first number in a correl
 | `approved_price_ids` | The Stripe price ids you sell | PAY-001 |
 | `stripe_webhook_ips` | Stripe's webhook addresses (ships as a dated snapshot) | WH-001 |
 | `certificate_authorities` | The certificate authorities allowed to issue for your domain | MAIL-004 |
-| `spa_catch_all_hosts` | Hosts whose app answers every path with its index page | HUNT-077 |
-| `spa_index_bytes` | The size in bytes of that index page, as the access log records it | HUNT-077 |
+| `spa_catch_all_hosts` | Hosts whose app answers every path with its index page | HUNT-013, HUNT-077 |
+| `spa_index_bytes` | The size in bytes of that index page, as the access log records it | HUNT-013, HUNT-077 |
 | `vercel_expected_principals` | The Vercel usernames, user ids or emails of your team | HUNT-060 |
 | `github_expected_actors` | The GitHub logins (people and bots, such as `github-actions[bot]`) that push, release or start runs | HUNT-102, HUNT-109 |
 | `sso_email_domains` | The email domains whose accounts must all be single sign-on accounts, each with its `@` (`@acme.example`) | HUNT-126 |
@@ -380,19 +385,19 @@ which looks like a served backup until the host or the size says otherwise.
 
 | Source | Fields |
 |---|---|
-| `supabase-auth` | `path`, `method`, `status`, `client_ip`, `grant_type`, `redirect_to`, `redirect_host`, `action`, `actor_id`, `actor_username`, `session_id`, `error`, `login_method` (from GoTrue's metering line, the only line that marks a sign-in as anonymous) |
+| `supabase-auth` | `path` (GoTrue logs it without its query), `method`, `status`, `client_ip`, `grant_type`, `redirect_to` and `redirect_host` (only from a record that kept the query), `referer` and `referer_host` (GoTrue's `referer`: the `redirect_to` it accepted, else the request's Referer header, else your Site URL), `action`, `actor_id`, `actor_username`, `session_id`, `error`, `login_method` (from GoTrue's metering line, the only line that marks a sign-in as anonymous) |
 | `supabase-auth-audit` | `action` (`login`, `logout`, `user_signedup`, `user_recovery_requested`, `user_repeated_signup`, `user_invited`, `user_deleted`, `user_updated_password`, `factor_unenrolled`, `identity_unlinked`, `token_refreshed`, ...), `log_type` (`account`, `team`, `token`, `user`, ...), `actor_id`, `actor_email` (the entry's `actor_username` when it is an email), `actor_phone` (the same when the account has a phone), `via_sso` (`actor_via_sso`: whether the account itself is a single sign-on account, not how this sign-in happened), `provider` (`traits.provider`, such as `email`), `client_ip` (`ip_address`, a bare address; Supabase Auth leaves it empty today, so no rule reads it), `user_agent`, `request_id`. A magic link or email code sent to an existing account is logged as `user_recovery_requested` |
 | `supabase-api` | `path`, `query`, `method`, `status`, `client_ip`, `host`, `user_agent`, `api`, `table`, `rpc`, `jwt_role` (the Authorization token's role, else the apikey's), `apikey_role` (the apikey header's role alone), `jwt_subject` (the signed-in user the request is for), `caller` (that user, or `none` for the anon or service key alone: a HUNT-008 hit whose requests were for three or more different users says so, a sign of your own backend) |
 | `supabase-postgres` | `event_message`, `statement` (the SQL of a `statement:` line, a pgAudit line or a failing query), `error_severity`, `user_name`, `database_name`, `connection_from`, `client_ip` (its address), `command_tag`, `sql_state_code`, `session_id`, `backend_type`, `audit_class` and `audit_command` (pgAudit only), `password_redacted`, `line_kind` (`statement`, `error` (an error line repeating the failed statement as its query), `audit` or `other`: a refused statement is logged twice, so a rule counts it once with `line_kind: statement`) |
 | `supabase-pooler` | `event_message`, `severity`, `user_name`, `database_name`, `client_ip` |
 | `supabase-storage` | `method`, `path`, `query`, `status`, `client_ip`, `user_agent`, `referer`, `access` (from the path: `public`, `sign`, `authenticated`, `list`, `info`, `upload_sign`, `object`, `move`, `copy`, `bucket`, `resumable`, `s3` (the S3 protocol's `/s3/<bucket>/<key>`), `s3_list` (an S3 listing: a bucket GET with no query or a listing's, such as `?list-type=2`); `/object/list-v2/<bucket>` is a `list`), `bucket`, `object`, `signed_link`, `response_time`, `error`, `request_id` |
 | `supabase-functions` | `log_type` (`request` or `console`), `method`, `path`, `query`, `function_name`, `status`, `user_agent`, `execution_time_ms`, `function_id`, `deployment_id`, `version`, `execution_id`, `message`, `level`, `event_type` |
-| `vercel-requests`, `webserver` | `c-ip` (never in Vercel's CLI request logs; a log drain has it), `cs-method`, `cs-uri-stem`, `cs-uri-query`, `sc-status`, `cs-user-agent`, `cs-host` (Vercel: `requestHostname`), `country` (Vercel: `clientIpCountry`), `waf_action` (`wafAction`: `allow`, `deny`, ...), `cache_result` (`cacheResult`: `HIT`, `MISS`, ...), `route`, `environment` (`production`, `preview`), `request_id` (`requestId`, which a repeat is known by), `cs-referer`, `sc-bytes` and `cs-username` (access logs), `cs-uri-stem-decoded` and `cs-uri-query-decoded` (the address decoded until it stops changing, at most three times: percent escapes, overlong UTF-8 forms such as `%c0%af` and `%uXXXX`, so `%252e%252e%252f` and `..%c0%af` read as `../`; in the query a `+` as logged is a space; a control character is written as an escape such as `\x00`, never raw; decoded a parameter or path segment at a time, and a value whose name says it holds a secret, or whose raw form would be redacted, is `[redacted]`) |
+| `vercel-requests`, `webserver` | `c-ip` (never in Vercel's CLI request logs; a log drain has it), `cs-method`, `cs-uri-stem`, `cs-uri-query`, `sc-status`, `cs-user-agent`, `cs-host` (Vercel: `requestHostname`, or a log drain's `proxy.host`; a drain's top-level `host` is the deployment's own address), `country` (Vercel: `clientIpCountry`), `waf_action` (`wafAction`: `allow`, `deny`, ...), `cache_result` (`cacheResult`: `HIT`, `MISS`, ...), `route`, `environment` (`production`, `preview`), `request_id` (`requestId`, which a repeat is known by), `cs-referer`, `sc-bytes` and `cs-username` (access logs), `cs-uri-stem-decoded` and `cs-uri-query-decoded` (the address decoded until it stops changing, at most three times: percent escapes, overlong UTF-8 forms such as `%c0%af` and `%uXXXX`, so `%252e%252e%252f` and `..%c0%af` read as `../`; in the query a `+` as logged is a space; a control character is written as an escape such as `\x00`, never raw; decoded a parameter or path segment at a time, and a value whose name says it holds a secret, or whose raw form would be redacted, is `[redacted]`) |
 | `vercel-activity` | `type`, `text`, `principal_id`, `principal_type`, `principal` (the username), `principal_email`, `user_id`, `token_id`, `via`, `session_id`, `request_id`, `project` (from the payload, which Vercel sends only when asked) |
 | `stripe-events` | `type`, `livemode`, `object_id`, `customer`, `amount`, `currency`, `price_id`, `percent_off`, `failure_code`, `payment_status`, `request_id`, `email`, `previous_attributes` (the dotted paths of what changed), `payouts_enabled`, `destination` (a payout's bank account or card, or the account an `account.external_account` event is about), `card_fingerprint`, `fraud_type`, `reason` (a dispute's, a review's or a refund's), `duration`, `duration_in_months` (a repeating coupon's), `amount_off` (a coupon's fixed discount, in the smallest currency unit), `max_redemptions`, `unit_amount` |
 | `stripe-activity` | `type`, `livemode`, `account` (the context), `actor_type`, `actor_email`, `actor_key`, `details_type`, `related_object`, `related_type`, `request_id`; dashboard sign-ins (`user_access_started`): `client_ip`, `country`, `city`, `region` (from `network`), `risk_signals` (the signals as text) and `risk_signal_count`, `roles`, `surface`, `user_agent` (`dashboard_client`'s `user_agent`, or its text); keys: `api_key_id`, `api_key_name`, `api_key_type` (`publishable_key` or `secret_key`; a restricted key is logged as `secret_key` too), `api_key_expires` (true when an expiry is set, false when none is), `api_key_ip_allowlist` (true when an address list is set, false when none is), `api_key_managed_by`; exports: `export_type` |
 | `github-events` | `record` (`event`, `deploy_key`, `webhook`, `secret` or `workflow_run`); events: `type` (`PublicEvent`, `MemberEvent`, `DeleteEvent`, `PushEvent`, `ReleaseEvent`, ...), `action`, `actor`, `repo`, `ref`, `ref_type`, `member`, `release_tag`, `public` (false for a private repository's events); deploy keys: `key_id`, `key_title`, `read_only`, `actor` (who added it); webhooks: `hook_id`, `hook_host`, `hook_url_hash`, `insecure_ssl`, `active`, `hook_events`; secrets: `secret_name`, `secret_changed`; runs: `run_id`, `workflow`, `run_event`, `path`, `head_branch`, `head_repository`, `from_fork`, `actor`, `triggering_actor`, `run_attempt`, `conclusion`; deploy keys, webhooks and secrets: `standing` (see Settings and the window, above) |
-| `app` | Every key as logged, with dotted paths into nested objects |
+| `app` | Every key as logged (an empty or null value too), with dotted paths into nested objects |
 
 Each field is read from a list of candidate paths, because the CLI, the API, exports and drains
 shape records differently (see `scripts/lib/logsources/`). Supabase does not document `jwt_role`,

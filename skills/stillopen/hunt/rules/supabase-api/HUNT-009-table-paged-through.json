@@ -1,7 +1,7 @@
 {
   "plain": {
     "headline": "Someone paged through a whole table",
-    "meaning": "One address read the same table 100 or more times in 10 minutes, page by page. That is how a table gets copied out.",
+    "meaning": "One address read 100 or more different pages of the same table in 10 minutes. That is how a table gets copied out.",
     "next": "Check whether the table should be readable by that user, limit page sizes, and add access rules so each user only sees their own rows."
   },
   "tests": {

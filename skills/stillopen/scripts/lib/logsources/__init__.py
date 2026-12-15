@@ -13,6 +13,7 @@ import os
 import zlib
 
 from lib.logsources.app import APP
+from lib.logsources.base import record_text
 from lib.logsources.github import EVENTS as GITHUB
 from lib.logsources.stripe import ACTIVITY, EVENTS
 from lib.logsources.supabase import API, AUTH
@@ -28,6 +29,9 @@ READABLE = (".json", ".jsonl", ".ndjson", ".log", ".txt", ".gz")
 MAX_LINE = 1000000          # characters; a longer line is skipped and counted
 MAX_DOCUMENT = 256000000    # characters for a whole-file JSON document
 DAMAGED = (EOFError, OSError, zlib.error, UnicodeDecodeError)
+# What one odd record can raise while it is recognised or read (an integer time too large for a float raises
+# OverflowError): the record is skipped and counted, and the file, the sniff and the hunt go on.
+RECORD_ERRORS = (AttributeError, TypeError, ValueError, RecursionError, ArithmeticError)
 
 
 def get(name):
@@ -79,23 +83,32 @@ def _lines(handle, first=1):
 
 
 def _document(handle):
-    """True when a JSON file is one whole document (an array, or one object over several
-    lines), not one record a line. The first line is read whole (up to MAX_LINE), so a
-    long first record is still a line of its own. Leaves the handle at the start."""
+    """True when a JSON file is one whole document (an array or an object over several
+    lines, an array on one line of its own, or one line too long to be a record), not one
+    value a line. A first line that parses on its own is a line of its own: an object
+    always, an array when more lines follow it, so a file of arrays, one a line (Vercel's
+    JSON drains send each batch as an array), is read a line at a time. Lines are read
+    whole (up to MAX_LINE). Leaves the handle at the start."""
     head = handle.read(4096)
     handle.seek(0)
     stripped = head.lstrip()
-    if stripped.startswith("["):
-        return True
-    if not stripped.startswith("{"):
+    if not stripped.startswith(("[", "{")):
         return False
-    first_line = ""
-    while not first_line.strip():
-        first_line = handle.readline(MAX_LINE + 1)
-        if not first_line:
-            break
+    whole = not _parses(_next_line(handle).strip())
+    if not whole and stripped.startswith("["):
+        whole = not _next_line(handle).strip()
     handle.seek(0)
-    return not _parses(first_line.strip())
+    return whole
+
+
+def _next_line(handle):
+    """The next line that is not blank (up to MAX_LINE characters of it), or "" at the end."""
+    line = ""
+    while not line.strip():
+        line = handle.readline(MAX_LINE + 1)
+        if not line:
+            return ""
+    return line
 
 
 def raw_records(path, label, source, part=None):
@@ -136,7 +149,7 @@ def _line_records(handle, label, source, first=1):
             continue
         records = list(source.unwrap(value))
         for index, record in enumerate(records, start=1):
-            text = line if len(records) == 1 else json.dumps(record, sort_keys=True)
+            text = line if len(records) == 1 else record_text(record)
             yield (ref if len(records) == 1 else "%s#%d" % (ref, index)), record, text
 
 
@@ -219,7 +232,7 @@ def _from_document(handle, label, source):
         yield "%s:1" % label, None, ""
         return
     for index, record in enumerate(source.unwrap(value), start=1):
-        yield "%s#%d" % (label, index), record, json.dumps(record, sort_keys=True)
+        yield "%s#%d" % (label, index), record, record_text(record)
 
 
 def folder_source(rel_path):
@@ -257,7 +270,7 @@ def _score(path, source):
             seen += 1
             try:
                 score += 1 if source.recognise(record) else 0
-            except (AttributeError, TypeError):
+            except RECORD_ERRORS:
                 pass
             if seen >= SNIFF:
                 break
@@ -354,7 +367,7 @@ class FileReader:
             if record is not None:
                 try:
                     event = to_event(self.source, ref, record, text)
-                except (AttributeError, TypeError, ValueError, RecursionError):
+                except RECORD_ERRORS:
                     event = None
             if event is None:
                 self.skipped += 1
@@ -372,7 +385,7 @@ def events_from_records(source_name, records, label="test"):
     for number, value in enumerate(records, start=1):
         values = [value] if source.text else list(source.unwrap(value))
         for record in values:
-            text = record if isinstance(record, str) else json.dumps(record, sort_keys=True)
+            text = record if isinstance(record, str) else record_text(record)
             event = to_event(source, "%s:%d" % (label, number), record, text)
             if event is not None:
                 out.append(event)

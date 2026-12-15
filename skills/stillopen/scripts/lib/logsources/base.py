@@ -1,5 +1,6 @@
 """What every log source provides, and helpers they share."""
 import json
+import re
 from urllib.parse import parse_qs, urlsplit
 
 from lib.fieldpath import MISSING, first, leaves
@@ -144,14 +145,23 @@ def last_address(value):
     return text.split(",")[-1].strip() or None
 
 
+_ABSOLUTE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
+
+
 def split_url(value):
-    """(path, query) from a path or URL; query without the leading ?."""
+    """(path, query) from a path or URL; query without the leading ?. Only text that starts with a scheme is a URL
+    (an absolute-form target); a path that starts with // is a path (RFC 9110's absolute-path allows empty segments),
+    so //api/admin?next=https://x.example keeps //api/admin. A URL urlsplit refuses (http://[::1/x) is split as text."""
     text = first_text(value)
     if not text:
         return None, None
-    if "://" in text:
-        parts = urlsplit(text)
-        return parts.path or "/", parts.query or None
+    if _ABSOLUTE.match(text):
+        try:
+            parts = urlsplit(text)
+        except ValueError:
+            parts = None
+        if parts is not None:
+            return parts.path or "/", parts.query or None
     path, _, query = text.partition("?")
     return path or None, query or None
 
@@ -170,6 +180,13 @@ def host_of(url):
         return urlsplit(url if "://" in url else "//" + url).hostname
     except ValueError:
         return None
+
+
+def record_text(value):
+    """A parsed record written again as text, for keyword searches (Sigma keywords read it as the record's text).
+    Letters outside ASCII stay as they are, not as \\u escapes, so a keyword matches a record from a whole-file JSON
+    export as it matches the same record read from a line."""
+    return json.dumps(value, sort_keys=True, ensure_ascii=False)
 
 
 def clean(fields):

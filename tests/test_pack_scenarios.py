@@ -206,5 +206,111 @@ class AuthAuditWithoutAddressesTest(ScenarioTest):
         self.assertFalse(self.fired("HUNT-126", [audit_row("login", 1, email="61400000000")]))
 
 
+class SinglePageAppTest(unittest.TestCase):
+    """Review: HUNT-013 (critical) fired on every /.env a scanner asked a single-page app for, since Vercel's own SPA
+    rewrite (/(.*) to /index.html) answers it with the index page and 200. spa_catch_all_hosts and spa_index_bytes,
+    which HUNT-077 already reads, now leave those out of HUNT-013 too, when set; unset, nothing is left out."""
+
+    INDEX = '203.0.113.50 - - [05/Dec/2026:11:54:00 +0000] "GET /.env HTTP/1.1" 200 1043 "-" "Mozilla/5.0"'
+    REAL = '203.0.113.50 - - [05/Dec/2026:11:55:00 +0000] "GET /.env HTTP/1.1" 200 388 "-" "Mozilla/5.0"'
+
+    @staticmethod
+    def vercel(host):
+        return {"requestId": "req-%s" % host, "requestHostname": host, "requestMethod": "GET", "requestPath": "/.env",
+                "httpStatus": 200, "timestamp": "2026-12-05T11:56:00Z"}
+
+    def fired(self, placeholders, source, records):
+        ruleset = hunt_rules.load_rules(config=config_with(placeholders))
+        return "HUNT-013" in {hit["rule"] for hit in hunt_engine.hits_for_records(ruleset, source, records)}
+
+    def test_unset_leaves_nothing_out(self):
+        ruleset = hunt_rules.load_rules(config=config_with({}))
+        rule = {rule.key: rule for rule in ruleset.reported()}["HUNT-013"]
+        self.assertEqual((rule.status, rule.reason), ("ready", ""))
+        self.assertTrue(self.fired({}, "webserver", [self.INDEX]))
+        self.assertTrue(self.fired({}, "vercel-requests", [self.vercel("spa.acme.example")]))
+
+    def test_the_index_page_is_left_out_once_set(self):
+        sizes = {"spa_index_bytes": ["1043"]}
+        self.assertFalse(self.fired(sizes, "webserver", [self.INDEX]))
+        self.assertTrue(self.fired(sizes, "webserver", [self.REAL]), "positive control: another size still fires")
+        hosts = {"spa_catch_all_hosts": ["spa.acme.example"]}
+        self.assertFalse(self.fired(hosts, "vercel-requests", [self.vercel("spa.acme.example")]))
+        self.assertTrue(self.fired(hosts, "vercel-requests", [self.vercel("api.acme.example")]))
+
+
+def flipped(records, **changes):
+    """Copies of sidecar records with top-level keys changed."""
+    return [dict(record, **changes) for record in records]
+
+
+class ReviewedScenarioTest(ScenarioTest):
+    def test_stripe_sandbox_bursts_are_left_out(self):
+        """Review: HUNT-017 and HUNT-020 (high) counted test mode events, so a test suite paying with Stripe's decline
+        test cards, or refunding its own test charges, looked like card testing or stolen keys. Test mode moves no
+        money; the live bursts still fire."""
+        for key in ("HUNT-017", "HUNT-020"):
+            match = sidecar(key)["tests"]["match"]
+            with self.subTest(key):
+                self.assertTrue(self.fired(key, match), "positive control: the live burst")
+                self.assertFalse(self.fired(key, flipped(match, livemode=False)))
+
+    def test_hunt_019_a_coupon_written_as_a_decimal(self):
+        """Review: percent_off is a decimal in Stripe's API since 2018-07-27, and 100.0 read as the text 100.0 never
+        equalled 100. A promotion code's coupon written that way counts too."""
+        promo = {"created": 1796205700, "data": {"object": {"coupon": {"id": "FREE", "percent_off": 100.0},
+                                                            "id": "promo_9"}},
+                 "id": "evt_promotion_code_created_9", "livemode": True, "object": "event",
+                 "type": "promotion_code.created"}
+        self.assertTrue(self.fired("HUNT-019", [promo]))
+        nearly = {"created": 1796205701, "data": {"object": {"id": "NINETY", "object": "coupon", "percent_off": 99.5}},
+                  "id": "evt_coupon_created_9", "livemode": True, "object": "event", "type": "coupon.created"}
+        self.assertFalse(self.fired("HUNT-019", [nearly]))
+
+    def test_hunt_108_key_sent_as_apikey_beside_a_signed_in_user(self):
+        """Review: supabase-js sends its key as apikey and a signed-in user's token in Authorization, so a browser app
+        built with the service key logs jwt_role authenticated and apikey_role service_role. The chain's first step
+        read jwt_role alone and missed it; HUNT-056 already read both."""
+        match = json.loads(json.dumps(sidecar("HUNT-108")["tests"]["match"]))
+        browser = match[0]["data"]["log_attributes"]
+        self.assertTrue(browser["request.headers.user_agent"].startswith("Mozilla/"))
+        browser["request.sb.jwt.authorization.payload.role"] = "authenticated"
+        self.assertTrue(self.fired("HUNT-108", match))
+        browser["request.sb.jwt.apikey.payload.role"] = "anon"
+        self.assertFalse(self.fired("HUNT-108", match), "positive control: no service key in the browser")
+
+    @staticmethod
+    def rest(ip, method, status, second, path="/rest/v1/invoices", query=None):
+        attributes = {"request.headers.cf_connecting_ip": ip, "request.method": method, "request.path": path,
+                      "request.sb.jwt.apikey.payload.role": "anon", "response.status_code": status}
+        if query:
+            attributes["request.search"] = query
+        return {"log_attributes": attributes, "timestamp": "2026-12-02T11:%02d:%02dZ" % (second // 60, second % 60)}
+
+    def test_hunt_010_a_refused_insert_that_then_works(self):
+        """Review: only a 200 counted as working, but PostgREST answers an insert with 201 Created, so five refused
+        inserts and then one that went in fired nothing."""
+        rows = [self.rest("203.0.113.62", "POST", 403, 30 * n) for n in range(5)]
+        self.assertFalse(self.fired("HUNT-010", rows))
+        self.assertTrue(self.fired("HUNT-010", rows + [self.rest("203.0.113.62", "POST", 201, 400)]))
+
+    def test_hunt_010_refused_writes_beside_ordinary_reads(self):
+        """Review: refused writes and then any read of the same table fired, which an app whose users read a table
+        they may not change does every day. The method is now part of the group."""
+        rows = [self.rest("203.0.113.63", "DELETE", 401, 30 * n) for n in range(5)]
+        self.assertFalse(self.fired("HUNT-010", rows + [self.rest("203.0.113.63", "GET", 200, 400)]))
+        self.assertTrue(self.fired("HUNT-010", rows + [self.rest("203.0.113.63", "DELETE", 204, 400)]))
+
+    def test_hunt_009_a_polled_page_counts_once(self):
+        """Review: supabase-js writes limit= for every .limit(), so a feed or dashboard polling one page every five
+        seconds made 120 paged reads in ten minutes and fired. Different pages are counted now."""
+        polling = [self.rest("198.51.100.8", "GET", 200, 5 * n, "/rest/v1/messages",
+                             "?select=*&order=created_at.desc&limit=50") for n in range(120)]
+        self.assertFalse(self.fired("HUNT-009", polling))
+        paging = [self.rest("203.0.113.64", "GET", 200, 5 * n, "/rest/v1/messages",
+                            "?select=*&offset=%d&limit=50" % (50 * n)) for n in range(110)]
+        self.assertTrue(self.fired("HUNT-009", paging), "positive control: 110 different pages")
+
+
 if __name__ == "__main__":
     unittest.main()
