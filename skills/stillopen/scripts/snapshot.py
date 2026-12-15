@@ -39,7 +39,7 @@ import tempfile
 import time
 from urllib.parse import urlsplit, urlunsplit
 
-from lib import doh, jsonio, outfile, redact
+from lib import context, doh, jsonio, outfile, redact
 
 # path: where the value goes under items. shape: "object", "rows" or "versions".
 # fields: {field: the types it may hold} for every field kept; None among the types allows null.
@@ -100,7 +100,8 @@ OPERATIONS = {
         ("database", "buckets"), "rows", {"id": STR, "public": BOOL}, ("id", "public"), complete=True),
     ("supabase", "storage_policies"): _op(
         ("database", "storage_policies"), "rows",
-        {"name": STR, "command": STR, "roles": LIST, "using": STR + OR_NULL}, ("name", "command", "roles", "using"),
+        {"name": STR, "command": STR, "roles": LIST, "using": STR + OR_NULL, "permissive": STR + OR_NULL},
+        ("name", "command", "roles", "using"),
         expect={"schema": "storage", "table": "objects"}),
     ("supabase", "migrations"): _op(("database", "remote_migrations"), "versions"),
     ("stripe", "webhook_endpoints_live"): _op(
@@ -549,9 +550,16 @@ def main(argv=None):
         if os.path.exists(path) and not os.path.isfile(path):
             raise BadInput("%s is not a file." % path)
         spec = OPERATIONS[(args.provider, args.operation)]
-        text = read_input(args.input)
+        try:
+            # A file named inside the project whose real path is outside it is never opened (lib.context.guarded).
+            text = read_input(context.guarded(args.input) if args.input else None)
+        except ValueError as exc:
+            raise BadInput(str(exc))
         value = extract(args.provider, args.operation, parse_lines(text) if spec.lines else parse(text))
         outfile.prepare(args.out)
+        # Before the snapshot already there is read: one that is a link (or a junction, or a hard link) is neither read
+        # nor written, so its target's content never reaches this run.
+        outfile.check(path, args.out)
         collected_at = args.date or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         with locked(path):
             existing = None

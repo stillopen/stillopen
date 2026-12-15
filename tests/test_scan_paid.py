@@ -294,5 +294,21 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(coverage["AUTH-008"]["outcome"], "passed")
 
 
+class RedactedFragmentTest(unittest.TestCase):
+    def test_a_secret_the_target_sent_as_a_key_is_redacted_in_the_fragment(self):
+        """The fragment probe.py writes is a file the tool makes: a key of the target's answers (P-11's leads name the
+        fields both accounts got) is redacted there, not only once merge.py reads it."""
+        import plant
+        stripe = plant.PLANTS["__PLANT_STRIPE_SECRET__"]
+        files = {"package.json": '{"dependencies": {"next": "14.2.0"}}\n', "app/api/keys/route.ts": NEXT_ROUTE}
+        routes = {"/api/keys": lambda user, _query: (401, {}) if user is None else (200, {stripe: {"active": True}})}
+        with TempProject(files) as root, MockSite("fixed", routes=routes) as site:
+            fragment = scan.Scan(context.Context(root), site.base_url, specs=specs(),
+                                 accounts=accounts("free", "paid")).run(["p11"])
+        self.assertTrue(fragment["meta"].get("leads"), "the positive control: the field was a lead")
+        self.assertFalse(stripe in json.dumps(fragment), "the key reached the fragment")
+        self.assertIn("sk_live_\u2026" + stripe[-4:] + ".active", fragment["meta"]["leads"][0]["same"])
+
+
 if __name__ == "__main__":
     unittest.main()

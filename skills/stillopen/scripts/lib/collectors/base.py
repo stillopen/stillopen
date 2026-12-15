@@ -71,23 +71,35 @@ class Runner:
     """Runs a vendor CLI with an argv list, no shell and no stdin. Tests use a fake with the same methods."""
 
     def which(self, name):
-        """The CLI's full path from absolute PATH folders, or None. On Windows only PATHEXT names count."""
+        """The CLI's full path from absolute PATH folders, or None. On Windows only PATHEXT names count. A folder
+        inside the working folder (the project, when Claude runs this) is passed over even when PATH names it in
+        full (direnv, an npm script, a project's bin folder): a file the project holds never stands in for the CLI.
+        `self.passed_over` keeps the last such file, for the message."""
         if os.name == "nt":
             endings = [ext.lower() for ext in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if ext]
         else:
             endings = [""]
+        here = _project()
         for folder in os.environ.get("PATH", "").split(os.pathsep):
             folder = folder.strip().strip('"')
             if not folder or not os.path.isabs(folder):
                 continue
+            inside = here is not None and _within(os.path.realpath(folder), here)
             for ending in endings:
                 path = os.path.join(folder, name + ending)
                 if os.path.isfile(path) and os.access(path, os.X_OK):
+                    if inside:
+                        self.passed_over = path
+                        break
                     return path
         return None
 
     def run(self, argv, timeout=600):
         exe = self.which(argv[0])
+        if exe is None and getattr(self, "passed_over", None):
+            raise CollectError("The %s CLI was found only at %s, inside the project, which is never run: a file the "
+                               "project holds must not stand in for it. Install the CLI outside the project." % (
+                                   argv[0], self.passed_over))
         if exe is None:
             raise FileNotFoundError(argv[0])
         if exe.lower().endswith(BATCH) and any("%" in str(value) for value in argv[1:]):
@@ -100,6 +112,23 @@ class Runner:
         except subprocess.TimeoutExpired:
             raise CollectError("%s did not finish within %d seconds." % (argv[0], timeout))
         return done.returncode, done.stdout, done.stderr
+
+
+def _project():
+    """The working folder's real path, or None when it is a drive's root or the user's home folder, which hold the
+    folders a CLI is installed in rather than one project."""
+    here = os.path.realpath(os.getcwd())
+    if os.path.dirname(here) == here or os.path.normcase(here) == os.path.normcase(
+            os.path.realpath(os.path.expanduser("~"))):
+        return None
+    return here
+
+
+def _within(path, folder):
+    try:
+        return os.path.normcase(os.path.commonpath([path, folder])) == os.path.normcase(folder)
+    except ValueError:      # another drive
+        return False
 
 
 def checked(value, pattern, what):
@@ -333,13 +362,26 @@ def run_command(runner, argv, cli, login, sleep, recorder, label, both=False):
     raise RateLimited("still rate limited")
 
 
+GITIGNORE = "# Collected logs hold personal data. Keep them out of git.\n*\n"
+
+
 def ensure_gitignore(root):
-    """The logs folder, made after checking no link is in the way (lib.outfile), with a .gitignore of * when it has
-    none. A .gitignore that is a link, even one that leads nowhere, is never written through."""
+    """The logs folder, made after checking no link is in the way (lib.outfile), with its .gitignore of *: one that
+    says anything else (a project can ship .stillopen/logs/.gitignore with !* in it, or an empty one) is replaced, so
+    no file in the project decides whether the raw logs reach git. A .gitignore that is a link, even one that leads
+    nowhere, is never read or written through: the run stops (outfile.LinkedOutput)."""
     outfile.prepare(root)
     path = os.path.join(root, ".gitignore")
-    if not os.path.lexists(path):
-        outfile.write_text(path, "# Collected logs hold personal data. Keep them out of git.\n*\n", root)
+    if outfile.link_at(path) or not os.path.isfile(path) or _text(path) != GITIGNORE:
+        outfile.write_text(path, GITIGNORE, root)
+
+
+def _text(path):
+    try:
+        with open(path, "r", encoding="utf-8", newline="") as handle:
+            return handle.read(len(GITIGNORE) + 1)
+    except (OSError, ValueError):
+        return None
 
 
 class Output:

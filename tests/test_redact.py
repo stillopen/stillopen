@@ -437,7 +437,7 @@ class ContextTest(unittest.TestCase):
 
 
 HOSTILE = ("--token=", "--password=", "{password: ", "password:{", "eyJ-", "password: a, ", "Authorization: ",
-           " ", "a=", "a.")
+           " ", "a=", "a.", "eyJa.\n", "eyJab.eyJcd\n", "a://u:p@", "a:\\/\\/@", "token%3D", "sk-", "x://")
 
 
 def _best(fn, text, rounds=3):
@@ -452,6 +452,87 @@ def _best(fn, text, rounds=3):
 
 def _line(unit, size):
     return (unit * (size // len(unit) + 1))[:size]
+
+
+class SlippedTest(unittest.TestCase):
+    """Shapes and places that used to slip through: each value is assembled here, so the repository holds none."""
+
+    TAIL = "Q7wZ" + "k2Lm" + "N8pR" + "x4Vt"
+    JWT = "eyJ" + "hbGciOiJIUzI1NiJ9." + "eyJ" + "zdWIiOiJ1LTEyMzQ1Njc4IiwiZXhwIjo0MTAyNDQ0ODAwfQ." + "SflKxwRJSMeKKF2QT4fw" + \
+        "pMeJf36POk6yJV_adQssw5c"
+
+    def test_a_url_password_however_the_user_information_is_written(self):
+        password = "Hunt" + "3r2pw"
+        cases = {
+            # Azure's PostgreSQL users are user@server, written unescaped
+            "postgresql://admin@srv:%s@srv.example:5432/app" % password: "postgresql://admin@srv:%s@srv.example:5432/app",
+            # a password holding @: a URL parser reads to the last @
+            "postgres://app:p@%s@db.example/app" % password: "postgres://app:%s@db.example/app",
+            # JSON may escape the slashes
+            '{"url": "https:\\/\\/u:%s@h.example\\/x"}' % password: '{"url": "https:\\/\\/u:%s@h.example\\/x"}',
+            # a link inside another link's parameter
+            "https://x.example/?u=https://u:%s@h.example" % password: "https://x.example/?u=https://u:%s@h.example",
+        }
+        for text, expected in cases.items():
+            with self.subTest(expected):
+                out = redact.redact_text(text)
+                self.assertTrue(password not in out and "p@" + password not in out, "the password slipped")
+                self.assertEqual(out, expected % E)
+        for text in ("git+ssh://git@github.com:org/repo.git", "https://host.example:8443/path@x", "mailto:a@b.example"):
+            self.assertEqual(redact.redact_text(text), text)
+
+    def test_a_pgp_private_key_block(self):
+        block = "-----BEGIN PGP PRIVATE KEY BLOCK-----\n\nlQOYBF" + "demoOnly" + "\n=ab" + "cd\n" \
+                "-----END PGP PRIVATE KEY BLOCK-----"
+        self.assertEqual(redact.redact_text("key: " + block),
+                         "key: -----BEGIN PGP PRIVATE KEY BLOCK-----" + E + "-----END PGP PRIVATE KEY BLOCK-----")
+
+    def test_a_jwt_a_line_break_cut(self):
+        jwt = self.JWT
+        for cut in (14, 40, len(jwt.split(".")[0]) + 1 + 20):
+            with self.subTest(cut):
+                out = redact.redact_text("Authorization header:\n" + jwt[:cut] + "\n" + jwt[cut:] + " ok\nnext line")
+                self.assertTrue(jwt[cut:cut + 12] not in out and jwt[3:15] not in out, "a piece of the JWT slipped")
+                self.assertEqual(out, "Authorization header:\neyJ" + E + "\n" + E + jwt[-4:] + " ok\nnext line")
+        three = jwt[:20] + "\n" + jwt[20:60] + "\n" + jwt[60:]
+        self.assertEqual(redact.redact_text(three), "eyJ" + E + "\n" + E + "\n" + E + jwt[-4:])
+        # a whole JWT at a line's end takes nothing of the next line, and a word that only starts like one is no JWT
+        self.assertEqual(redact.redact_text(jwt + "\n2026-12-01T10:00:00Z GET /x"),
+                         "eyJ" + E + jwt[-4:] + "\n2026-12-01T10:00:00Z GET /x")
+        self.assertEqual(redact.redact_text("the eyJabc\nNext line"), "the eyJabc\nNext line")
+
+    def test_a_secret_behind_an_escaped_equals_sign(self):
+        token = "Zx9" + "qQ7tR"
+        self.assertEqual(redact.redact_text("GET /login?next=%2Freset%3Ftoken%3D" + token + "%26x%3D1 200"),
+                         "GET /login?next=/reset?token=" + R + "&x=1 200")
+        self.assertEqual(redact.redact_text("body password%253D" + token), "body password=" + R)
+        self.assertEqual(redact.redact_text("GET /a%3Db%20c"), "GET /a%3Db%20c", "nothing secret: as it was")
+
+    def test_a_secret_as_a_key(self):
+        stripe = plant.PLANTS["__PLANT_STRIPE_SECRET__"]
+        made = redact.redact_deep({stripe: {"ok": True}, "sessions": {self.JWT: 1}, "plain": "x"})
+        self.assertEqual(made, {"sk_live_" + E + stripe[-4:]: {"ok": True}, "sessions": {"eyJ" + E + self.JWT[-4:]: 1},
+                                "plain": "x"})
+        digest = "ab" * 32
+        self.assertEqual(redact.redact_deep({digest: 1}), {digest: 1}, "a digest as a key is no secret")
+
+    def test_other_services_keys(self):
+        for prefix, rest in (("sk-ant-api03-", "DemoOnly" + self.TAIL * 2), ("sk-proj-", "DemoOnly" + self.TAIL * 2),
+                             ("sk-", "DemoOnly" + self.TAIL * 2), ("xoxb-", "1234567890-" + self.TAIL),
+                             ("glpat-", "DemoOnly" + self.TAIL), ("npm_", "DemoOnly" + self.TAIL + "abcdefghijkl"),
+                             ("SG.", "DemoOnly" + self.TAIL[:14] + "." + "DemoOnly" + self.TAIL * 2 + "abc"),
+                             ("re_", "Demo1234_" + self.TAIL)):
+            with self.subTest(prefix):
+                value = prefix + rest
+                self.assertEqual(redact.redact_text("key " + value), "key " + prefix + E + value[-4:])
+        for text in ("sk-learn", "task-1234", "re_match_all"):
+            self.assertEqual(redact.redact_text(text), text)
+
+    def test_a_publishable_key_is_shown_where_it_sits(self):
+        for value in ("pk_" + "live_" + "51DemoOnlyPublishableKey000", "sb_publishable_" + "DemoOnly" + self.TAIL):
+            with self.subTest(value[:8]):
+                self.assertEqual(redact.redact_text("apikey: " + value), "apikey: " + value)
+                self.assertEqual(redact.redact_text('api_key = "%s"' % value), 'api_key = "%s"' % value)
 
 
 class LinearTest(unittest.TestCase):
@@ -479,3 +560,29 @@ class LinearTest(unittest.TestCase):
         self.grows_linearly(redact.redact_text, "redact_text")
         self.grows_linearly(lambda text: redact.redact_deep({"password": text, "Authorization": text,
                                                              "items": [text]}), "redact_deep")
+
+
+class ShortNumberTest(unittest.TestCase):
+    """The report review: a 3-digit PIN under a secret name was shown, though the README says such values show
+    nothing; counters and lengths beside a secret word stay."""
+
+    def test_short_numbers_under_secret_names(self):
+        R = redact.REDACTED
+        self.assertEqual(redact.redact_deep({"pin": 123, "password": 42}), {"pin": R, "password": R})
+        kept = {"password_attempts": 3, "password_min_length": 8, "token_expires_in": 3600, "secret_version": 2,
+                "passcode_digits": 6, "password_score": 3}
+        self.assertEqual(redact.redact_deep(kept), kept)
+
+
+class SessionCookieTest(unittest.TestCase):
+    """A session cookie's value signs its holder in wherever it is written (a URL's ;jsessionid=, a log field), while
+    Supabase's session_id names a row and stays for the hunt."""
+
+    def test_session_cookie_names(self):
+        value = "Ab12" + "Cd34Ef56Gh78Ij90Kl"
+        for text in ("GET /cart;jsessionid=%s 200", "PHPSESSID=%s", '{"sessionid": "%s"}', "connect.sid=%s"):
+            with self.subTest(text):
+                self.assertNotIn(value, redact.redact_text(text % value))
+        self.assertEqual(redact.redact_deep({"sessionid": value})["sessionid"], redact.REDACTED)
+        kept = "session_id=7f3a0c2e-1b2d-4c5e-9f00-1234567890ab sessions=4"
+        self.assertEqual(redact.redact_text(kept), kept)

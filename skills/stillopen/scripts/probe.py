@@ -27,7 +27,7 @@ import os
 import sys
 from urllib.parse import quote, urlsplit
 
-from lib import (activity, context, doh, finding, hosts, jsonio, outfile, paths, probing, scan, scan_bundle,
+from lib import (activity, context, doh, finding, hosts, jsonio, outfile, paths, probing, redact, scan, scan_bundle,
                  scan_supabase, trace)
 from lib import spec as speclib
 from lib.probing import (ALLOWED_METHODS, DEFAULT_BUDGET, LOCAL_HOSTS, USER_AGENT, Client,  # noqa: F401
@@ -133,7 +133,7 @@ def run_p01(base_url, candidates, specs=None, budget=DEFAULT_BUDGET):
     result = p01(client, specs["AUTH-002"], candidates)
     meta = {"probes": ["P-01"], "targets": [client.host], "requests": len(client.sent),
             "activity": recorder.events}
-    return finding.fragment("probe", [result], meta), client
+    return redact.redact_deep(finding.fragment("probe", [result], meta)), client
 
 
 def _pairs(values):
@@ -220,6 +220,11 @@ def scan_main(argv, stdout=None, env=None):
         stdout.write("Refusing to scan: --confirm must repeat each target host exactly (%s).\n"
                      % ", ".join(missing or hosts_))
         return 2
+    unreadable = [host for host in hosts_ if not probing.host_name(host)]
+    if unreadable:
+        stdout.write("Refusing to scan: give each host in ASCII, a name in another script in its xn-- form (%s).\n"
+                     % ", ".join(unreadable))
+        return 2
     if not args.dry_run and not args.out:
         stdout.write("A scan needs --out, or --dry-run to print the plan only.\n")
         return 1
@@ -265,7 +270,7 @@ def scan_main(argv, stdout=None, env=None):
     pace = "no wait (this machine)" if run.site.interval == 0 else "%.1f a second" % (1 / run.site.interval)
     tail = ["  At most %d requests (budget %d), %s; GET, HEAD and OPTIONS only." % (min(total, args.budget),
                                                                                   args.budget, pace)]
-    stdout.write("\n".join(head + lines + tail) + "\n")
+    stdout.write(redact.redact_text("\n".join(head + lines + tail)) + "\n")     # it quotes what the code says
     if args.dry_run:
         return 0
     run.recorder.add("probe", "probe.approve", "Live scan approved for %s, at most %d requests" % (
@@ -309,6 +314,10 @@ def main(argv=None):
     host = (urlsplit(args.base_url).hostname or "").lower()
     if not host or args.confirm.strip().lower() != host:
         print("Refusing to probe: --confirm must repeat the target host exactly (%s)." % host, file=sys.stderr)
+        return 2
+    if not probing.host_name(host):
+        print("Refusing to probe: give the host in ASCII, a name in another script in its xn-- form (%s)." % host,
+              file=sys.stderr)
         return 2
     try:
         outfile.check_file(args.out)

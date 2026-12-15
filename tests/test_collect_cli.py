@@ -105,6 +105,19 @@ class CollectCliTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("Collect failed for Supabase: RuntimeError: boom", err)
 
+
+    def test_a_failure_quoting_what_a_cli_printed_is_redacted(self):
+        secret = "Zx9" + "qQ7tRm"
+        def leaky(argv):
+            if argv[1] == "--version":
+                return 0, "3.2.1", ""
+            raise RuntimeError("unexpected line: password=" + secret)
+        self.runner = FakeRunner(leaky)
+        code, _out, err = self.run_main(["--supabase-ref", REF, "--yes"])
+        self.assertEqual(code, 1)
+        self.assertIn("Collect failed for Supabase: RuntimeError: unexpected line: password=[redacted]", err)
+        self.assertNotIn(secret, err)
+
     def test_bad_window_and_failures(self):
         for extra, words in ((["--from", "yesterday"], "Times must be UTC"),
                              (["--supabase-services", "realtime"], "--supabase-services takes auth"),

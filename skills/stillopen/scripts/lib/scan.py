@@ -90,8 +90,8 @@ import time
 from urllib.parse import unquote, urlsplit
 
 from checks import pw_011
-from lib import (activity, finding, handlers, probing, routedata, scan_bundle, scan_dns, scan_headers, scan_limits,
-                 scan_previews, scan_redirects, scan_routes, scan_supabase, trace)
+from lib import (activity, finding, handlers, probing, redact, routedata, scan_bundle, scan_dns, scan_headers,
+                 scan_limits, scan_previews, scan_redirects, scan_routes, scan_supabase, trace)
 
 LIST_ITEMS = 20     # list items compared, from the start
 DEPTH = 6           # levels of nesting compared
@@ -728,7 +728,9 @@ class Scan:
             meta["leads"] = self.leads
         if self.dns_passed:
             meta["dns_passed"] = self.dns_passed
-        return sane(finding.fragment("probe", results, meta))
+        # The fragment is a file the tool writes: what the target sent (a key of its answers, a DNS record in a
+        # reason) is redacted here as everywhere, not only once merge.py reads it.
+        return sane(redact.redact_deep(finding.fragment("probe", results, meta)))
 
     def spec(self, check_id):
         return self.specs[check_id]
