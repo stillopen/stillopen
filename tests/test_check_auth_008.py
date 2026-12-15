@@ -91,13 +91,27 @@ class RuleTest(unittest.TestCase):
         self.assertFalse(re.fullmatch(auth_008.matcher_regex("/dashboard/:id"), "/dashboard"))
 
     def test_auth_middleware_re_exports(self):
+        authorized = ('import NextAuth from "next-auth";\nexport const { auth, handlers } = NextAuth({\n'
+                      "  providers: [],\n  callbacks: { authorized: async ({ auth }) => !!auth },\n});\n")
         for middleware in ('export { default } from "next-auth/middleware";\n'
                            'export const config = { matcher: ["/api/:path*"] };\n',
                            'export { auth as middleware } from "@/auth";\n'
                            'export const config = { matcher: ["/api/:path*"] };\n'):
             with self.subTest(middleware):
-                files = {"middleware.ts": middleware, "app/api/projects/route.ts": OPEN_WRITE}
+                files = {"middleware.ts": middleware, "auth.ts": authorized, "app/api/projects/route.ts": OPEN_WRITE}
                 self.assertEqual(self.check(files)["outcome"], "passed")
+        # Auth.js v5 middleware only keeps the session alive; the authorized callback is what refuses anyone.
+        bare = {"middleware.ts": 'export { auth as middleware } from "@/auth";\n',
+                "auth.ts": authorized.replace("  callbacks: { authorized: async ({ auth }) => !!auth },\n", ""),
+                "app/api/projects/route.ts": OPEN_WRITE}
+        self.assertEqual(where(self.check(bare)), [("app/api/projects/route.ts", 1)])
+        wrapped = ('import { auth } from "@/auth";\nexport default auth((req) => {\n'
+                   '  if (!req.auth && req.nextUrl.pathname !== "/login") {\n'
+                   '    return Response.redirect(new URL("/login", req.nextUrl.origin));\n  }\n});\n')
+        files = {"middleware.ts": wrapped, "app/api/projects/route.ts": OPEN_WRITE}
+        self.assertEqual(self.check(files)["outcome"], "passed")
+        files["middleware.ts"] = 'import { auth } from "@/auth";\nexport default auth((req) => {\n  // req.auth\n});\n'
+        self.assertEqual(self.check(files)["outcome"], "failed")
         bare_clerk = ('import { clerkMiddleware } from "@clerk/nextjs/server";\nexport default clerkMiddleware();\n'
                       'export const config = { matcher: ["/api/:path*"] };\n')
         result = self.check({"middleware.ts": bare_clerk, "app/api/projects/route.ts": OPEN_WRITE})
@@ -105,6 +119,141 @@ class RuleTest(unittest.TestCase):
         protected = bare_clerk.replace("clerkMiddleware();", "clerkMiddleware(async (auth) => { await auth.protect(); });")
         self.assertEqual(self.check({"middleware.ts": protected, "app/api/projects/route.ts": OPEN_WRITE})["outcome"],
                          "passed")
+
+    def test_middleware_that_never_refuses_does_not_count(self):
+        # The Supabase template's updateSession only refreshes the session; it signs nobody out of anything.
+        refresh = ('export async function updateSession(request) {\n  const supabase = createServerClient(url, key, {});\n'
+                   "  await supabase.auth.getUser();\n  return NextResponse.next({ request });\n}\n")
+        root = ('import { updateSession } from "@/utils/supabase/middleware";\n'
+                "export async function middleware(request) {\n  return await updateSession(request);\n}\n"
+                'export const config = { matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"] };\n')
+        files = {"middleware.ts": root, "utils/supabase/middleware.ts": refresh, "app/api/notes/route.ts": OPEN_WRITE}
+        self.assertEqual(where(self.check(files)), [("app/api/notes/route.ts", 1)])
+        protected_only = refresh.replace(
+            "  await supabase.auth.getUser();\n",
+            "  const user = await supabase.auth.getUser();\n"
+            '  if (request.nextUrl.pathname.startsWith("/protected") && user.error) {\n'
+            '    return NextResponse.redirect(new URL("/sign-in", request.url));\n  }\n')
+        files["utils/supabase/middleware.ts"] = protected_only
+        result = self.check(files)
+        self.assertIn("middleware.ts checks sign-in, but only on other paths", result["findings"][0]["actually"])
+        # The current template refuses every path but /, /login and /auth when there is no user.
+        everywhere = refresh.replace(
+            "  await supabase.auth.getUser();\n",
+            "  const { data } = await supabase.auth.getClaims();\n  const user = data?.claims;\n"
+            '  if (request.nextUrl.pathname !== "/" && !user && !request.nextUrl.pathname.startsWith("/login")\n'
+            '      && !request.nextUrl.pathname.startsWith("/auth")) {\n'
+            '    const url = request.nextUrl.clone();\n    url.pathname = "/auth/login";\n'
+            "    return NextResponse.redirect(url);\n  }\n")
+        files["utils/supabase/middleware.ts"] = everywhere
+        self.assertEqual(self.check(files)["outcome"], "passed")
+        locale = ('export async function middleware(request) {\n  await supabase.auth.getUser();\n'
+                  "  return NextResponse.redirect(new URL(`/${locale}${request.nextUrl.pathname}`, request.url));\n}\n")
+        self.assertEqual(self.check({"middleware.ts": locale, "app/api/notes/route.ts": OPEN_WRITE})["outcome"],
+                         "failed")
+
+    def test_middleware_that_refuses_only_some_paths(self):
+        clerk = ('import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";\n'
+                 'const isProtectedRoute = createRouteMatcher(["/dashboard(.*)"]);\n'
+                 "export default clerkMiddleware(async (auth, req) => {\n"
+                 "  if (isProtectedRoute(req)) await auth.protect();\n});\n"
+                 'export const config = { matcher: ["/(api|trpc)(.*)"] };\n')
+        files = {"middleware.ts": clerk, "app/api/notes/route.ts": OPEN_WRITE}
+        self.assertEqual(where(self.check(files)), [("app/api/notes/route.ts", 1)])
+        files["middleware.ts"] = clerk.replace('["/dashboard(.*)"]', '["/dashboard(.*)", "/api(.*)"]')
+        self.assertEqual(self.check(files)["outcome"], "passed")
+        files["middleware.ts"] = clerk.replace("isProtectedRoute", "isPublicRoute").replace(
+            '["/dashboard(.*)"]', '["/sign-in(.*)", "/"]').replace("if (isPublicRoute", "if (!isPublicRoute")
+        self.assertEqual(self.check(files)["outcome"], "passed")
+        listed = ('const protectedRoutes = ["/dashboard", "/settings"];\nexport async function middleware(req) {\n'
+                  '  const token = req.cookies.get("token")?.value;\n'
+                  "  const isProtected = protectedRoutes.some((r) => req.nextUrl.pathname.startsWith(r));\n"
+                  '  if (isProtected && !token) return NextResponse.redirect(new URL("/login", req.url));\n}\n')
+        files["middleware.ts"] = listed
+        self.assertEqual(where(self.check(files)), [("app/api/notes/route.ts", 1)])
+        files["middleware.ts"] = listed.replace('"/settings"]', '"/settings", "/api"]')
+        self.assertEqual(self.check(files)["outcome"], "passed")
+
+    def test_middleware_early_returns_and_unread_paths(self):
+        early = ("export async function middleware(req) {\n"
+                 '  if (req.nextUrl.pathname.startsWith("/api/notes")) return NextResponse.next();\n'
+                 "  const session = await getSession(req);\n"
+                 '  if (!session) return NextResponse.json({ error: "no" }, { status: 401 });\n}\n')
+        files = {"middleware.ts": early, "app/api/notes/route.ts": OPEN_WRITE}
+        self.assertEqual(where(self.check(files)), [("app/api/notes/route.ts", 1)])
+        files["middleware.ts"] = early.replace('"/api/notes"', '"/api/public"')
+        self.assertEqual(self.check(files)["outcome"], "passed")
+        files["middleware.ts"] = ("export async function middleware(req) {\n  const session = await getSession(req);\n"
+                                  "  if (session) {\n    return NextResponse.next();\n  } else {\n"
+                                  '    return new NextResponse("Unauthorized", { status: 401 });\n  }\n}\n')
+        self.assertEqual(self.check(files)["outcome"], "passed")
+        files["middleware.ts"] = ("export async function middleware(req) {\n  const user = await getUser(req);\n"
+                                  "  if (isProtectedPath(req.nextUrl.pathname) && !user) {\n"
+                                  '    return NextResponse.redirect(new URL("/login", req.url));\n  }\n}\n')
+        result = self.check(files)
+        self.assertEqual(where(result), [("app/api/notes/route.ts", 1)])
+        self.assertEqual(result["findings"][0]["confidence"], "low")
+        self.assertIn("could not be read", result["findings"][0]["actually"])
+
+    def test_middleware_refusals_must_be_for_signed_out_callers(self):
+        files = {"app/api/notes/route.ts": OPEN_WRITE}
+        files["middleware.ts"] = ("export async function middleware(req) {\n  const user = await getUser(req);\n"
+                                  '  if (user) return NextResponse.redirect(new URL("/dashboard", req.url));\n}\n')
+        self.assertEqual(where(self.check(files)), [("app/api/notes/route.ts", 1)])
+        for condition in ("error", "user === null", 'token?.role !== "admin"'):
+            with self.subTest(condition):
+                files["middleware.ts"] = ("export async function middleware(req) {\n"
+                                          "  const { data: { user }, error } = await supabase.auth.getUser();\n"
+                                          "  const token = await getToken({ req });\n"
+                                          "  if (%s) return NextResponse.json({ error: \"no\" }, { status: 401 });\n}\n"
+                                          % condition)
+                self.assertEqual(self.check(files)["outcome"], "passed")
+
+    def test_token_libraries_that_verify(self):
+        jwt_route = ('import jwt from "jsonwebtoken";\nexport async function POST(req: Request) {\n'
+                     '  const token = req.headers.get("authorization")?.replace("Bearer ", "") ?? "";\n'
+                     "  let claims;\n  try {\n    claims = jwt.verify(token, process.env.JWT_SECRET!);\n"
+                     '  } catch {\n    return Response.json({ error: "unauthorized" }, { status: 401 });\n  }\n'
+                     '  await db.from("notes").insert({ owner: claims.sub });\n}\n')
+        self.assertEqual(self.check({"app/api/notes/route.ts": jwt_route})["outcome"], "passed")
+        pages = ('import { verify } from "jsonwebtoken";\nexport default async function handler(req, res) {\n'
+                 '  const token = req.headers.authorization?.split(" ")[1];\n'
+                 "  const claims = verify(token, process.env.JWT_SECRET);\n"
+                 "  await prisma.note.create({ data: { owner: claims.sub } });\n}\n")
+        self.assertEqual(self.check({"pages/api/notes.ts": pages})["outcome"], "passed")
+        # jsonwebtoken's decode reads a token without checking its signature.
+        decoded = jwt_route.replace("jwt.verify(token, process.env.JWT_SECRET!)", "jwt.decode(token)")
+        self.assertEqual(where(self.check({"app/api/notes/route.ts": decoded})), [("app/api/notes/route.ts", 2)])
+
+    def test_fastapi_class_dependencies(self):
+        head = ("from fastapi import FastAPI, Depends, HTTPException, Request\n"
+                "from fastapi.security import HTTPBearer\nimport jwt\napp = FastAPI()\n\n")
+        bearer = ("class JWTBearer(HTTPBearer):\n    async def __call__(self, request: Request):\n"
+                  "        credentials = await super().__call__(request)\n        try:\n"
+                  "            jwt.decode(credentials.credentials, SECRET, algorithms=['HS256'])\n"
+                  "        except jwt.PyJWTError:\n            raise HTTPException(status_code=403)\n"
+                  "        return credentials.credentials\n\n")
+        route = "@app.post('/posts', dependencies=[Depends(JWTBearer())])\nasync def add_post(post: Post):\n" \
+                "    db.insert_post(post)\n"
+        self.assertEqual(self.check({"main.py": head + bearer + route})["outcome"], "passed")
+        instance = head + bearer + "auth_scheme = JWTBearer()\n\n" + route.replace("JWTBearer()", "auth_scheme")
+        self.assertEqual(self.check({"main.py": instance})["outcome"], "passed")
+        # HTTPBearer only reads the header, and decoding without the signature proves nothing.
+        plain = head + route.replace("JWTBearer()", "HTTPBearer()")
+        self.assertEqual(where(self.check({"main.py": plain})), [("main.py", 7)])
+        unverified = bearer.replace("algorithms=['HS256']", "options={'verify_signature': False}")
+        self.assertEqual(where(self.check({"main.py": head + unverified + route})), [("main.py", 16)])
+        inline = head + ("@app.post('/posts')\nasync def add_post(post: Post, authorization: str = Header()):\n"
+                         "    claims = jwt.decode(authorization[7:], SECRET, algorithms=['HS256'])\n"
+                         "    db.insert_post(post, claims['sub'])\n")
+        self.assertEqual(self.check({"main.py": inline})["outcome"], "passed")
+        starlette = head + ("@app.post('/posts')\n@requires('authenticated')\nasync def add_post(request: Request):\n"
+                            "    db.insert_post(await request.json())\n")
+        self.assertEqual(self.check({"main.py": starlette})["outcome"], "passed")
+        checked = head + ("@app.post('/posts')\nasync def add_post(request: Request):\n"
+                          "    if not request.user.is_authenticated:\n        raise HTTPException(401)\n"
+                          "    db.insert_post(await request.json())\n")
+        self.assertEqual(self.check({"main.py": checked})["outcome"], "passed")
 
     def test_reads_and_lookups_are_not_writes_or_checks(self):
         search = ('export async function POST(req: Request) {\n  const supabase = createClient();\n'

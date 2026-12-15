@@ -31,7 +31,7 @@ Sign-in links, password resets and OAuth callbacks send the user, with tokens or
 
 ## How it is detected
 
-The Supabase snapshot's auth.uri_allow_list is read. Each entry's host is split into labels. When the labels after the last wildcard form a shared hosting suffix (vercel.app, netlify.app, pages.dev, onrender.com, herokuapp.com, fly.dev, github.io, web.app, firebaseapp.com, workers.dev, ngrok domains and others), anyone can register a matching host. A bare * host matches anything. The P-01 probe confirms it live: it asks the verify endpoint, with an invalid token so nothing can be redeemed, to redirect to a look-alike host and to a control host that cannot exist, and reports when the look-alike is honoured.
+The Supabase snapshot's auth.uri_allow_list is read. Each entry's host is split into labels. When the labels after the last wildcard form a shared hosting suffix (vercel.app, netlify.app, pages.dev, onrender.com, herokuapp.com, fly.dev, github.io, web.app, firebaseapp.com, workers.dev, ngrok domains and others), anyone can register a matching host. A bare * host matches anything. An entry with an app's own scheme (`com.acme.app://**`, `exp://**`) opens an installed app, never a website, and is left out. The P-01 probe confirms it live: it asks the verify endpoint, with an invalid token so nothing can be redeemed, to redirect to a look-alike host and to a control host that cannot exist, and reports when the look-alike is honoured.
 
 ## Evidence required
 
@@ -52,7 +52,7 @@ List exact origins. For preview deployments, use a custom domain you own (such a
 
 ### Log signals
 
-- Auth requests (sign-up, OTP, recovery, authorize) whose redirect_to host is on a shared suffix but is not one of your deployments.
+- Auth requests (sign-up, OTP, recovery, authorize) whose redirect_to host is on a shared suffix but is not one of your deployments. Supabase Auth logs the path without its query, and records the redirect it accepted as the request's referer, so the referer's host is read too.
 - Password resets or magic links for many different users that all redirect to one unfamiliar host.
 - Sessions first used from an address that never requested the sign-in link.
 
@@ -72,14 +72,32 @@ logsource:
     product: supabase
     service: auth
 detection:
-    selection:
+    selection_redirect:
         redirect_to|contains:
             - '.vercel.app'
             - '.netlify.app'
             - '.pages.dev'
-    filter_own:
+    filter_own_redirect:
         redirect_host|expand: '%own_preview_hosts%'
-    condition: selection and not filter_own
+    selection_referer:
+        path:
+            - /verify
+            - /authorize
+            - /callback
+            - /signup
+            - /otp
+            - /magiclink
+            - /recover
+            - /invite
+            - /resend
+            - /user
+        referer_host|endswith:
+            - '.vercel.app'
+            - '.netlify.app'
+            - '.pages.dev'
+    filter_own_referer:
+        referer_host|expand: '%own_preview_hosts%'
+    condition: (selection_redirect and not filter_own_redirect) or (selection_referer and not filter_own_referer)
 falsepositives:
     - New preview deployments that are not on the list yet
 level: high

@@ -5,7 +5,7 @@ import unittest
 
 import _path  # noqa: F401
 from checks import auth_004
-from fixtures import TempProject, demo_app, demo_snapshots, run_check, where
+from fixtures import TempProject, demo_app, demo_snapshots, run_check, specs, where
 from lib import jsonio
 
 ROUTE = "app/api/account/password/route.ts"
@@ -60,6 +60,90 @@ class RuleTest(unittest.TestCase):
             with self.subTest(check):
                 source = ADMIN_SET.replace("  await supabaseAdmin", "  %s\n  await supabaseAdmin" % check)
                 self.assertEqual(self.check({"route.ts": source})["outcome"], "passed")
+
+    def test_a_failure_must_stop_the_set_on_every_path(self):
+        """The external review of ae177a4: a return under a further condition counted as one that always runs."""
+        partial = ADMIN_SET.replace("  await supabaseAdmin", "  const { error } = await anon.auth.signInWithPassword("
+                                    "{ email: user.email, password });\n  if (error) {\n"
+                                    "    if (body.rejectInvalid) return denied;\n  }\n  await supabaseAdmin")
+        result = self.check({"route.ts": partial})
+        self.assertEqual(result["outcome"], "failed")
+        self.assertIn("stops the route on some paths only", result["findings"][0]["actually"])
+        both = partial.replace("    if (body.rejectInvalid) return denied;\n",
+                               "    if (body.rejectInvalid) return denied;\n    else return other;\n")
+        self.assertEqual(self.check({"route.ts": both})["outcome"], "passed", "both arms leave")
+        chain = partial.replace("    if (body.rejectInvalid) return denied;\n",
+                                "    if (body.a) return denied;\n    else if (body.b) throw error;\n")
+        self.assertEqual(self.check({"route.ts": chain})["outcome"], "failed", "an else-if whose last arm goes on")
+        no_semicolons = ("export async function POST(req: Request) {\n  const user = await getUser(req)\n"
+                         "  const { password, current } = await req.json()\n"
+                         "  const { error } = await anon.auth.signInWithPassword({ email: user.email, password: current })\n"
+                         "  if (error) return new Response('no', { status: 403 })\n"
+                         "  await supabaseAdmin.auth.admin.updateUserById(user.id, { password })\n}\n")
+        self.assertEqual(self.check({"route.ts": no_semicolons})["outcome"], "passed")
+
+    def test_the_failure_must_be_what_stops_the_set(self):
+        """The external review of ae177a4: `if (!error) return` stopped the route when the password was right."""
+        signed_in = ADMIN_SET.replace("  await supabaseAdmin", "  const { error } = await anon.auth.signInWithPassword("
+                                      "{ email: user.email, password });\n  if (!error) return denied;\n"
+                                      "  await supabaseAdmin")
+        result = self.check({"route.ts": signed_in})
+        self.assertEqual(result["outcome"], "failed")
+        self.assertIn("stops when the check passes and goes on when it fails", result["findings"][0]["actually"])
+        self.assertEqual(self.check({"route.ts": signed_in.replace("if (!error)", "if (error)")})["outcome"], "passed")
+        self.assertEqual(self.check({"route.ts": signed_in.replace("if (!error)", "if (error || !user)")})["outcome"],
+                         "passed")
+        self.assertEqual(self.check({"route.ts": signed_in.replace("if (!error) return denied;",
+                                                                   "if (error !== null) throw error;")})["outcome"],
+                         "passed")
+        boolean = ADMIN_SET.replace("  await supabaseAdmin",
+                                    "  if (await bcrypt.compare(current, user.hash)) return denied;\n  await supabaseAdmin")
+        self.assertEqual(self.check({"route.ts": boolean})["outcome"], "failed", "a boolean check the wrong way round")
+        helper = ADMIN_SET.replace("  await supabaseAdmin", "  if (await checkCurrent(user, current)) return denied;\n"
+                                   "  await supabaseAdmin") + (
+            "\nasync function checkCurrent(user, password) {\n"
+            "  const { error } = await anon.auth.signInWithPassword({ email: user.email, password });\n"
+            "  return !error;\n}\n")
+        self.assertEqual(self.check({"route.ts": helper})["outcome"], "failed", "a helper's answer the wrong way round")
+        self.assertEqual(self.check({"route.ts": helper.replace("if (await checkCurrent", "if (!await checkCurrent")})[
+            "outcome"], "passed")
+
+    def test_a_condition_that_cannot_be_read_lowers_the_confidence(self):
+        unclear = ADMIN_SET.replace("  await supabaseAdmin", "  const { error } = await anon.auth.signInWithPassword("
+                                    "{ email: user.email, password });\n  if (error && body.strict) return denied;\n"
+                                    "  await supabaseAdmin")
+        made = self.check({"route.ts": unclear})["findings"][0]
+        self.assertIn("read it to confirm", made["actually"])
+        self.assertEqual(made["confidence"], auth_004.lower(specs()["AUTH-004"]["confidence"]))
+
+    def test_python_failure_outcomes(self):
+        view = ("def change_password(request):\n    ok = request.user.check_password(request.POST['old'])\n%s"
+                "    request.user.set_password(request.POST['new'])\n")
+        self.assertEqual(self.check({"views.py": view % "    if not ok:\n        return HttpResponseForbidden()\n"})[
+            "outcome"], "passed")
+        self.assertEqual(self.check({"views.py": view % "    if ok:\n        return HttpResponseForbidden()\n"})[
+            "outcome"], "failed")
+        nested = "    if not ok:\n        if request.POST.get('strict'):\n            return HttpResponseForbidden()\n"
+        self.assertEqual(self.check({"views.py": view % nested})["outcome"], "failed")
+        self.assertEqual(self.check({"views.py": view % "    assert ok\n"})["outcome"], "passed")
+
+    def test_django_rest_framework_validators(self):
+        """A reviewer's false positive: DRF runs validate_old_password in is_valid(), before save() can run."""
+        serializer = ("from rest_framework import serializers\n\n\n"
+                      "class ChangePasswordSerializer(serializers.Serializer):\n"
+                      "    old_password = serializers.CharField(%s)\n    new_password = serializers.CharField()\n\n"
+                      "    def validate_old_password(self, value):\n"
+                      "        if not self.context['request'].user.check_password(value):\n%s"
+                      "        return value\n\n    def save(self):\n        user = self.context['request'].user\n"
+                      "        user.set_password(self.validated_data['new_password'])\n        user.save()\n")
+        raises = "            raise serializers.ValidationError('Wrong password.')\n"
+        self.assertEqual(self.check({"accounts/serializers.py": serializer % ("", raises)})["outcome"], "passed")
+        self.assertEqual(self.check({"accounts/serializers.py": serializer % ("required=False", raises)})["outcome"],
+                         "failed", "a validator DRF skips when the field is left out")
+        self.assertEqual(self.check({"accounts/serializers.py": serializer % ("", "            pass\n")})["outcome"],
+                         "failed")
+        plain = serializer.replace("(serializers.Serializer)", "(object)")
+        self.assertEqual(self.check({"accounts/serializers.py": plain % ("", raises)})["outcome"], "failed")
 
     def test_reset_and_other_updates_are_left_out(self):
         self.assertEqual(self.check({"app/api/password-reset/route.ts": ADMIN_SET})["outcome"], "passed")

@@ -52,5 +52,18 @@ class RuleTest(unittest.TestCase):
         self.assertEqual(result["outcome"], "passed")
 
 
+class SchemeTest(unittest.TestCase):
+    def check(self, entries):
+        with TempProject({"app/x.ts": "", "snaps/supabase.json": snapshot({"uri_allow_list": entries})}) as root:
+            return run_check(auth_002, root + "/app", root + "/snaps")
+
+    def test_an_apps_own_scheme_is_no_website(self):
+        """A reviewer's false positive: a mobile app's deep link was reported as matching any host."""
+        self.assertEqual(self.check(["https://app.acme.example/**", "com.acme.app://**", "exp://**"])["outcome"],
+                         "passed")
+        self.assertEqual(self.check(["**"])["outcome"], "failed")
+        self.assertEqual(self.check(["*://*.vercel.app/**"])["outcome"], "failed")
+        self.assertEqual(self.check(["https://*.vercel.app/**"])["outcome"], "failed")
+
 if __name__ == "__main__":
     unittest.main()

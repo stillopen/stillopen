@@ -74,6 +74,55 @@ class RuleTest(unittest.TestCase):
             "seen.set(token, data.user)", "seen.set(token, data.user, 86400)")
         self.assertEqual(where(self.check({"lib/auth.ts": long})), [("lib/auth.ts", 1)])
 
+    def test_options_in_a_const_spreads_and_type_arguments(self):
+        def lru(declaration):
+            return CACHE_JS.replace("const seen = new Map();", declaration)
+        passing = {
+            "const": "const options = { max: 500, ttl: 1000 * 60 * 5 };\nconst seen = new LRUCache(options);",
+            "generic": "const seen = new LRUCache<string, JWTPayload>({ max: 1000, ttl: 300_000 });",
+            "spread": "const DEFAULTS = { ttl: 5 * 60 * 1000 };\nconst seen = new LRUCache({ max: 1000, ...DEFAULTS });",
+        }
+        for name, declaration in passing.items():
+            with self.subTest(name):
+                self.assertEqual(self.check({"lib/auth.ts": lru(declaration)})["outcome"], "passed")
+        failing = {
+            "generic_no_ttl": ("const seen = new LRUCache<string, JWTPayload>({ max: 1000 });", 1, "with no expiry"),
+            "const_no_ttl": ("const options = { max: 500 };\nconst seen = new LRUCache(options);", 2, "with no expiry"),
+            "const_day": ("const options = { max: 500, ttl: 24 * 3600 * 1000 };\nconst seen = new LRUCache(options);", 2,
+                          "for 1 day"),
+            "spread_no_ttl": ("const DEFAULTS = { allowStale: false };\nconst seen = new LRUCache({ max: 9, ...DEFAULTS });",
+                              2, "with no expiry"),
+        }
+        for name, (declaration, line, why) in failing.items():
+            with self.subTest(name):
+                result = self.check({"lib/auth.ts": lru(declaration)})
+                self.assertEqual(where(result), [("lib/auth.ts", line)])
+                self.assertEqual(result["findings"][0]["trace"][0]["text"], "The result of a token check is cached " + why)
+        for declaration in ("const seen = new LRUCache({ max: 1000, ...CACHE_DEFAULTS });",
+                            "const seen = new LRUCache({ max: 1000, ttl: config.tokenTtl });"):
+            with self.subTest(declaration):
+                found = self.check({"lib/auth.ts": lru(declaration)})["findings"]
+                self.assertEqual([f["confidence"] for f in found], ["low"])
+                self.assertIn("could not be read", found[0]["actually"])
+        from_exp = lru("const seen = new LRUCache({ max: 500 });").replace(
+            "seen.set(token, data.user)", "seen.set(token, data.user, { ttl: claims.exp * 1000 - Date.now() })")
+        self.assertEqual(self.check({"lib/auth.ts": from_exp})["outcome"], "passed")
+        constant = ("from cachetools import TTLCache, cached\nTTL = 24 * 3600\n\n@cached(TTLCache(maxsize=1024, ttl=TTL))\n"
+                    "def verify_token(token):\n    return client.auth.get_user(token).user\n")
+        self.assertEqual(where(self.check({"auth.py": constant})), [("auth.py", 4)])
+        self.assertEqual(self.check({"auth.py": constant.replace("24 * 3600", "300")})["outcome"], "passed")
+
+    def test_names_that_only_contain_me_or_viewer(self):
+        for source in ('localStorage.setItem("rememberMe", "true");\n',
+                       'localStorage.setItem("pdf-viewer-zoom", String(zoom));\n',
+                       'localStorage.setItem("zoom", String(viewer.zoom));\n'):
+            with self.subTest(source):
+                self.assertEqual(self.check({"lib/store.ts": source})["outcome"], "passed")
+        for source in ('localStorage.setItem("acme:me", JSON.stringify(data));\n',
+                       'localStorage.setItem("cache", JSON.stringify(me));\n'):
+            with self.subTest(source):
+                self.assertEqual(where(self.check({"lib/store.ts": source})), [("lib/store.ts", 1)])
+
     def test_preferences_and_list_removal(self):
         for source in ("localStorage.setItem('locale', user.locale);\n",
                        "localStorage.setItem('selectedPlan', 'pro');\n"):

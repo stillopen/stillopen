@@ -3,10 +3,13 @@
 Next.js route handlers (app and pages routers) and FastAPI routes. A route is reported
 when it is privileged (a path segment such as admin, internal, ops, staff, backoffice or
 cron), or it is a POST, PUT, PATCH or DELETE that writes, and nothing establishes who is
-calling: no auth call in the handler or one step into the functions it calls, no secret
-compared, no FastAPI Depends or Security on an auth function (at the route or on its
-router), and no middleware (middleware.ts, or proxy.ts from Next.js 16) that checks
-sign-in and whose matcher covers the path. Webhook routes (signature checks, provider
+calling: no auth call in the handler or one step into the functions it calls (a token
+library's verify counts: jsonwebtoken's jwt.verify, PyJWT's and python-jose's jwt.decode),
+no secret compared, no FastAPI Depends or Security on an auth function or on a class whose
+__call__ checks the caller (at the route or on its router), and no middleware (middleware.ts,
+or proxy.ts from Next.js 16) that refuses signed-out requests on the path: protect(), or a
+redirect, rewrite, 401 or 403 under a sign-in test, limited to the paths its conditions and
+early returns name, with a matcher that covers the path. Webhook routes (signature checks, provider
 event types) are WH-001's, and sign-in, callback, health, public form and demo paths are
 left out. Python dict, list and set methods on a local container (`out.update(...)`) are
 not writes.
@@ -44,6 +47,8 @@ _CALLER_WORDS = frozenset(("token", "req", "request", "session", "headers", "aut
 _AUTH_NAMES = frozenset(("auth", "getAuth", "currentUser", "getServerSession", "getToken", "jwtVerify", "verifyIdToken",
                          "validateRequest", "getKindeServerSession", "withApiAuthRequired", "authenticate", "authorize",
                          "protect", "withAuth"))
+_TOKEN_LIBRARIES = frozenset(("jwt", "jsonwebtoken", "jose", "jws"))
+_TOKEN_ARGS = frozenset(("token", "jwt", "bearer", "authorization", "access"))
 _SAFE_COMPARE = frozenset(("safeEqual", "timingSafeEqual", "compare_digest", "secureCompare", "constantTimeEqual"))
 _SECRET_WORDS = frozenset(("secret", "token", "key", "password", "apikey"))
 _SIGNATURE = frozenset(("signature", "webhook", "hmac", "svix"))
@@ -59,6 +64,11 @@ _PLAIN = {
         risk="An API route that changes data never checks who is calling, so anyone on the internet can use it."),
 }
 _LOOK_FOR = r"@(?:app|router)\.(?:get|post|put|patch|delete)"
+_MIDDLEWARE_NOTES = {
+    "matcher": "its matcher skips this path",
+    "elsewhere": "only on other paths",
+    "unsure": "only on some paths, and whether this is one of them could not be read",
+}
 
 
 def run(ctx, spec):
@@ -93,13 +103,16 @@ def _finding(ctx, spec, rel, line, method, path, reason, middleware):
     what = "answers %s requests" % method if reason == "privileged" else "changes data on %s requests" % method
     steps = [trace.step("flaw", "%s %s with no check of who is calling" % (path, what), here)]
     actually = "%s %s for %s with no check of who is calling." % (rel, what, path)
-    if middleware and middleware["auth"] and not _covers(middleware, path):
-        steps.append(trace.step("missing", "The middleware checks sign-in, but its matcher skips this path",
+    verdict = middleware_verdict(middleware, path)
+    if verdict in _MIDDLEWARE_NOTES:
+        note = _MIDDLEWARE_NOTES[verdict]
+        steps.append(trace.step("missing", "The middleware checks sign-in, but " + note,
                                 ctx.location(middleware["file"], middleware["line"])))
-        actually += " %s checks sign-in, but its matcher skips this path." % middleware["file"]
+        actually += " %s checks sign-in, but %s." % (middleware["file"], note)
     steps.append(trace.step("impact", "Anyone on the internet can call it, signed in or not"))
     return finding.make_finding(spec, [here], "code", key="%s:%s" % (method, path), trace_steps=steps,
-                                actually=actually, **_PLAIN[reason])
+                                actually=actually, confidence="low" if verdict == "unsure" else spec["confidence"],
+                                **_PLAIN[reason])
 
 
 def _segments(path):
@@ -147,10 +160,16 @@ def _writes(calls):
     return False
 
 
-def auth_call(name, args=frozenset()):
+def auth_call(name, args=frozenset(), owner=None):
     """True for calls that establish who is calling: getUser(req), getSession(), auth(), requireAdmin, isAdmin,
-    verifyApiKey. A lookup of another user (getUserById(params.id), get_user(user_id)) does not."""
+    verifyApiKey, and with its owner a token library's verify (`jwt.verify(token, secret)`). A lookup of another user
+    (getUserById(params.id), get_user(user_id)) does not, and neither does jsonwebtoken's `jwt.decode`, which reads a
+    token without checking its signature."""
     if name in _AUTH_NAMES:
+        return True
+    if name in ("verify", "verifySync", "verifyAsync") and (
+            set(events.words(owner or "")) & _TOKEN_LIBRARIES
+            or (owner is None and args & _TOKEN_ARGS and not args & _SIGNATURE)):
         return True
     found = set(events.words(name))
     if found & {"by", "id", "ids"}:
@@ -245,7 +264,7 @@ def _js_evidence(tokens, start, end):
     """(establishes the caller, is a webhook) for a token range."""
     calls = _js_calls_with_owner(tokens, start, end)
     names = [name for name, _owner, _args in calls]
-    if any(auth_call(name, args) or name in _SAFE_COMPARE for name, _owner, args in calls):
+    if any(auth_call(name, args, owner) or name in _SAFE_COMPARE for name, owner, args in calls):
         return True, False
     if any(name in ("constructEvent", "constructEventAsync") or (
             set(events.words(name)) & {"verify", "validate", "construct"} and set(events.words(name)) & _SIGNATURE)
@@ -287,47 +306,448 @@ def _js_unguarded(ctx, defs, middleware, tokens, path, method, body):
     reason = _classify(path, method, _writes(writes))
     if reason is None:
         return None
-    if middleware and middleware["auth"] and _covers(middleware, path):
+    if middleware_verdict(middleware, path) == "covered":
         return None
     return reason
 
 
 # Middleware
 
-def _reexports_auth(tokens):
-    """True for middleware that re-exports an auth middleware: next-auth/middleware (v4),
-    `export { auth as middleware }` (Auth.js v5), `export default auth` or `withAuth`."""
+_DENY_ALWAYS = frozenset(("protect", "redirectToSignIn"))
+_DENY_IF = frozenset(("redirect", "rewrite"))
+_LOGIN = re.compile(r"(?i)/(?:log-?in|sign-?in|auth)(?:[/?#]|$)")
+_IDENTITY = frozenset(("user", "session", "token", "auth", "claims", "authenticated", "signed", "logged", "jwt",
+                       "principal", "identity", "viewer", "uid"))
+_PATH_WORDS = frozenset(("pathname", "path", "paths", "url", "href", "route", "routes", "public", "protected",
+                         "private", "page", "pages", "api"))
+_ALL = {"groups": [], "except": [], "unknown": False}
+
+
+def _reexports_auth(ctx, tokens):
+    """True for middleware that re-exports an auth middleware that refuses signed-out requests: next-auth/middleware
+    (v4), or Auth.js v5's `export { auth as middleware }` or `export default auth` when the project defines the
+    `authorized` callback, which is what makes Auth.js middleware refuse anyone. `export default auth((req) => ...)`
+    is read like any other middleware."""
     for i, token in enumerate(tokens):
         if token.kind == "str" and token.value == "next-auth/middleware":
             return True
-        if token.kind == "name" and token.value in ("auth", "withAuth") and i + 2 < len(tokens) \
-                and tokens[i + 1].value == "as" and tokens[i + 2].value in ("middleware", "proxy", "default"):
-            return True
-        if token.value == "export" and i + 2 < len(tokens) and tokens[i + 1].value == "default" \
-                and tokens[i + 2].value in ("auth", "withAuth"):
+        v5 = (token.kind == "name" and token.value in ("auth", "withAuth") and i + 2 < len(tokens)
+              and tokens[i + 1].value == "as" and tokens[i + 2].value in ("middleware", "proxy", "default")) or (
+            token.value == "export" and i + 2 < len(tokens) and tokens[i + 1].value == "default"
+            and tokens[i + 2].value in ("auth", "withAuth")
+            and not (i + 3 < len(tokens) and jslex.is_punct(tokens[i + 3], "(")))
+        if v5 and _authorized_callback(ctx):
             return True
     return False
 
 
+def _authorized_callback(ctx):
+    """True when a file that configures Auth.js (NextAuth(...)) defines callbacks.authorized."""
+    for rel in events.js_files(ctx):
+        tokens = ctx.tokens(rel)
+        if not any(t.kind == "name" and t.value == "NextAuth" for t in tokens):
+            continue
+        for i in range(len(tokens) - 1):
+            if tokens[i].kind == "name" and tokens[i].value == "authorized" and jslex.is_punct(tokens[i + 1], "(", ":"):
+                return True
+    return False
+
+
 def _middleware(ctx, defs):
+    """The project's middleware (or proxy): its matchers, and the guards in it that refuse signed-out requests.
+
+    A guard is a refusal: Clerk's `protect()` or `redirectToSignIn()`, or a redirect, rewrite, 401 or 403 that runs
+    only when a sign-in check fails (its condition names the user, session, token or auth) or that sends to a
+    sign-in page. Each guard keeps the paths its conditions, early returns and else branches limit it to, here or
+    around the call into the helper that holds it (Supabase's updateSession, one step in)."""
     for rel in events.js_files(ctx):
         if not _MIDDLEWARE.match(rel):
             continue
         tokens = ctx.tokens(rel)
-        proven, _webhook = _js_evidence(tokens, 0, len(tokens))
-        if not proven:
-            proven = _reexports_auth(tokens)
-        if not proven:
-            for name, _owner, _args in _js_calls_with_owner(tokens, 0, len(tokens)):
-                for other, language, body in defs.get(name, ()):
-                    if language == "js" and _js_evidence(ctx.tokens(other), *body)[0]:
-                        proven = True
-        if not proven:
-            proven = any(t.kind == "str" and re.search(r"(?i)/(?:login|sign-?in)\b", t.value) for t in tokens) \
-                and any(t.kind == "name" and t.value == "redirect" for t in tokens)
+        guards = _guards(ctx, defs, tokens, 0, len(tokens), {}, True)
+        if _reexports_auth(ctx, tokens):
+            guards.append(_ALL)
         matchers, line = _matchers(tokens)
-        return {"file": rel, "auth": proven, "matchers": matchers, "line": line}
+        return {"file": rel, "auth": bool(guards), "guards": guards, "matchers": matchers, "line": line}
     return None
+
+
+def _guards(ctx, defs, tokens, lo, hi, cache, follow=False):
+    """The guards in tokens[lo:hi]; with follow, also those one step into the functions it calls. cache keeps one
+    reader per file."""
+    if id(tokens) not in cache:
+        cache[id(tokens)] = _PathReader(ctx, defs, tokens)
+    reader = cache[id(tokens)]
+    local = events.js_functions(tokens) if follow else {}
+    guards = []
+    for k in range(lo, min(hi, len(tokens))):
+        token = tokens[k]
+        called = token.kind == "name" and k + 1 < len(tokens) and jslex.is_punct(tokens[k + 1], "(")
+        if called and token.value in _DENY_ALWAYS:
+            guards.append(reader.scope(k, lo, True)[0])
+        elif (called and token.value in _DENY_IF) or (token.kind == "num" and token.value in ("401", "403")):
+            guard, identity = reader.scope(k, lo, False)
+            if identity or (called and reader.to_sign_in(k + 1, lo, hi)):
+                guards.append(guard)
+        elif called and follow and token.value not in local and not (k and jslex.is_punct(tokens[k - 1], ".")):
+            for other, language, body in defs.get(token.value, ()):
+                if language != "js":
+                    continue
+                around = reader.scope(k, lo, True)[0]
+                for inner in _guards(ctx, defs, ctx.tokens(other), body[0], body[1], cache):
+                    guards.append({"groups": around["groups"] + inner["groups"],
+                                   "except": around["except"] + inner["except"],
+                                   "unknown": around["unknown"] or inner["unknown"]})
+    return guards
+
+
+class _PathReader:
+    """Reads the conditions around a refusal in middleware: which paths they limit it to, and whether they test the
+    caller's sign-in."""
+
+    def __init__(self, ctx, defs, tokens):
+        self.ctx, self.defs, self.tokens = ctx, defs, tokens
+        self.match = events.pairs(tokens)
+        self.lists = {}     # {name: (kind, [paths])}: const NAME = ["/a", ...], new Set([...]), createRouteMatcher([...])
+        self.aliases = {}   # {name: (start, end)}: const isApi = pathname.startsWith("/api")
+        for i in range(1, len(tokens) - 2):
+            if tokens[i - 1].value in ("const", "let", "var") and jslex.is_punct(tokens[i], "{") and i in self.match:
+                close = self.match[i]       # const { data, error } = await supabase.auth.getUser()
+                if close + 2 < len(tokens) and jslex.is_punct(tokens[close + 1], "="):
+                    end = events.statement_end(self.tokens, self.match, close + 2)
+                    if end - 1 > close + 2 and jslex.is_punct(tokens[end - 1], ";"):
+                        end -= 1
+                    for _key, local in jslex.destructured(tokens, i):
+                        self.aliases.setdefault(local, (close + 2, end))
+                continue
+            if not (tokens[i - 1].value in ("const", "let", "var") and tokens[i].kind == "name"
+                    and jslex.is_punct(tokens[i + 1], "=")):
+                continue
+            k, kind = i + 2, "list"
+            if tokens[k].value == "createRouteMatcher" and k + 1 < len(tokens) and jslex.is_punct(tokens[k + 1], "("):
+                k, kind = k + 2, "pattern"
+            elif tokens[k].value == "new" and k + 2 < len(tokens) and tokens[k + 1].value == "Set":
+                k += 3
+            if k < len(tokens) and jslex.is_punct(tokens[k], "[") and k in self.match:
+                inside = tokens[k + 1:self.match[k]]
+                if inside and all(t.kind == "str" or jslex.is_punct(t, ",") for t in inside):
+                    self.lists[tokens[i].value] = (kind, [t.value for t in inside if t.kind == "str"])
+                    continue
+            end = events.statement_end(self.tokens, self.match, i + 2)
+            if end - 1 > i + 2 and jslex.is_punct(tokens[end - 1], ";"):
+                end -= 1
+            self.aliases[tokens[i].value] = (i + 2, end)
+
+    # The paths a refusal is limited to
+
+    def scope(self, k, lo, deny):
+        """(guard, tested sign-in) for the refusal at tokens[k], from the code between lo and it."""
+        guard = {"groups": [], "except": [], "unknown": False}
+        identity = False
+        for start, end, negated in self._conditions(k, lo):
+            identity = self._apply(guard, self.condition(start, end), negated) or identity
+        for start, end, body in self._early_returns(k, lo):
+            parsed = self.condition(start, end)
+            refuses = any((t.kind == "name" and t.value in _DENY_ALWAYS | _DENY_IF)
+                          or (t.kind == "num" and t.value in ("401", "403")) for t in self.tokens[body[0]:body[1]])
+            if not refuses:
+                identity = self._apply(guard, parsed, True) or identity
+            elif all(len(part) == 1 and part[0]["kind"] in ("path", "unknown") for part in parsed):
+                self._apply(guard, parsed, True)
+        return guard, identity or deny
+
+    @staticmethod
+    def _apply(guard, parsed, negated):
+        """Narrows the guard by a condition (or by its negation, for an else branch or an early return); True when
+        the condition tests sign-in."""
+        identity = any(atom["kind"] == "identity" and atom["positive"] == negated for part in parsed for atom in part)
+        paths = [atom for part in parsed for atom in part if atom["kind"] in ("path", "unknown")]
+        if not paths:
+            return identity
+        if not negated and len(parsed) == 1:
+            for atom in paths:
+                if atom["kind"] == "unknown":
+                    guard["unknown"] = True
+                elif atom["positive"]:
+                    guard["groups"].append(atom["tests"])
+                else:
+                    guard["except"] += atom["tests"]
+        elif not negated:
+            if all(any(atom["kind"] in ("path", "unknown") for atom in part) for part in parsed):
+                guard["unknown"] = guard["unknown"] or any(atom["kind"] == "unknown" for atom in paths)
+                positive = [test for atom in paths if atom["kind"] == "path" and atom["positive"] for test in atom["tests"]]
+                if positive:
+                    guard["groups"].append(positive)
+        elif all(len(part) == 1 for part in parsed) and len(paths) == len(parsed):
+            for atom in paths:     # not (a or b): neither holds
+                if atom["kind"] == "unknown":
+                    guard["unknown"] = True
+                elif atom["positive"]:
+                    guard["except"] += atom["tests"]
+                else:
+                    guard["groups"].append(atom["tests"])
+        elif len(parsed) == 1:
+            guard["unknown"] = True     # not (a and b), with a path in it: which paths it leaves is not read
+        return identity
+
+    def _conditions(self, k, lo):
+        """(start, end, negated) of the if conditions whose branch holds tokens[k]; negated for an else branch."""
+        tokens, match = self.tokens, self.match
+        found, pos = [], k
+        while pos > lo:
+            head = self._branch_head(self._statement_start(pos, lo))
+            if head is None:
+                brace = events.enclosing(tokens, match, pos)
+                if brace is None or brace < lo:
+                    break
+                head = self._branch_head(brace) if tokens[brace].value == "{" else None
+                if head is None:
+                    pos = brace
+                    continue
+            found.append(head[:3])
+            pos = head[3]
+        return found
+
+    def _branch_head(self, start):
+        """(start, end, negated, index of the if) when tokens[start] begins an if or else branch."""
+        tokens, match = self.tokens, self.match
+        before = start - 1
+        if before < 1:
+            return None
+        if jslex.is_punct(tokens[before], ")") and before in match and match[before] > 0 \
+                and tokens[match[before] - 1].value == "if":
+            return match[before] + 1, before, False, match[before] - 1
+        if tokens[before].kind == "name" and tokens[before].value == "else" and before > 0 \
+                and jslex.is_punct(tokens[before - 1], "}") and (before - 1) in match:
+            head = self._branch_head(match[before - 1])
+            if head is not None and not head[2]:
+                return head[0], head[1], True, head[3]
+        return None
+
+    def _statement_start(self, pos, lo):
+        tokens, match = self.tokens, self.match
+        j = pos - 1
+        while j >= lo:
+            token = tokens[j]
+            if token.kind == "punct":
+                if token.value in (";", "{", "}", "(", "[", "=>"):
+                    return j + 1
+                if token.value in (")", "]") and j in match:
+                    opener = match[j]
+                    if token.value == ")" and opener > 0 and tokens[opener - 1].value in ("if", "while", "for"):
+                        return j + 1
+                    j = opener - 1
+                    continue
+            elif token.kind == "name" and token.value in ("else", "do"):
+                return j + 1
+            j -= 1
+        return lo
+
+    def _early_returns(self, k, lo):
+        """(condition start, end, (body start, end)) of `if (...) return ...` statements that run before tokens[k] in
+        the blocks around it, so that k is only reached when they do not hold."""
+        tokens, match = self.tokens, self.match
+        found = []
+        brace = events.enclosing(tokens, match, k)
+        while brace is not None and brace >= lo:
+            if tokens[brace].value == "{":
+                j = brace + 1
+                while j < k:
+                    token = tokens[j]
+                    if token.kind == "name" and token.value == "if" and j + 1 < len(tokens) \
+                            and jslex.is_punct(tokens[j + 1], "(") and (j + 1) in match:
+                        close = match[j + 1]
+                        end = events.statement_end(tokens, match, close + 1)
+                        if end <= k and any(t.kind == "name" and t.value == "return" for t in tokens[close + 1:end]):
+                            found.append((j + 2, close, (close + 1, end)))
+                        j = max(end, j + 1)
+                        continue
+                    if token.kind == "punct" and token.value in jslex.OPEN and j in match and match[j] < k:
+                        j = match[j] + 1
+                        continue
+                    j += 1
+            brace = events.enclosing(tokens, match, brace)
+        return found
+
+    # Conditions
+
+    def condition(self, start, end):
+        """[[atom]]: the condition split at its top-level || and then &&."""
+        return [[self.atom(a, b) for a, b in self._split(s, e, "&&")] for s, e in self._split(start, end, "||")]
+
+    def _split(self, start, end, operator):
+        parts, depth, first = [], 0, start
+        for k in range(start, end):
+            token = self.tokens[k]
+            if token.kind == "punct" and token.value in jslex.OPEN:
+                depth += 1
+            elif token.kind == "punct" and token.value in jslex.CLOSE:
+                depth -= 1
+            elif depth == 0 and jslex.is_punct(token, operator):
+                parts.append((first, k))
+                first = k + 1
+        parts.append((first, end))
+        return [(a, b) for a, b in parts if a < b]
+
+    def atom(self, start, end, depth=0):
+        """{kind: path, identity, unknown or other, positive, tests} for one part of a condition."""
+        tokens = self.tokens
+        positive = True
+        while start < end and jslex.is_punct(tokens[start], "!"):
+            positive, start = not positive, start + 1
+        if start < end and jslex.is_punct(tokens[start], "(") and self.match.get(start) == end - 1:
+            parsed = self.condition(start + 1, end - 1)
+            if len(parsed) == 1 and len(parsed[0]) == 1:
+                inner = dict(parsed[0][0])
+                inner["positive"] = inner["positive"] == positive
+                return inner
+            kinds = {atom["kind"] for part in parsed for atom in part}
+            if kinds & {"path", "unknown"}:
+                return self._atom("unknown", positive)
+            if "identity" in kinds:     # (!user || expired): signed out when any part says so
+                absent = any(atom["kind"] == "identity" and not atom["positive"] for part in parsed for atom in part)
+                return self._atom("identity", absent != positive)
+            return self._atom("other", positive)
+        span = tokens[start:end]
+        lead = positive
+        if any(jslex.is_punct(t, "!==", "!=") for t in span):
+            positive = not positive
+        names = [t.value for t in span if t.kind == "name"]
+        tests = self._tests(start, end, names)
+        if tests is None:
+            return self._atom("unknown", positive)
+        if tests:
+            return self._atom("path", positive, tests)
+        if end - start == 1 and names and names[0] in self.aliases and depth < 3:
+            inner = dict(self.atom(*self.aliases[names[0]], depth=depth + 1))
+            if inner["kind"] != "other":
+                inner["positive"] = inner["positive"] == positive
+                if inner["kind"] == "identity" and set(events.words(names[0])) & {"error", "expired", "invalid"}:
+                    inner["positive"] = not inner["positive"]
+                return inner
+        words = {word for name in names for word in events.words(name)}
+        if words & _IDENTITY or any(auth_call(name) for name in names):
+            return self._atom("identity", self._present(span, lead, words))
+        if words & _PATH_WORDS or "nextUrl" in names:
+            return self._atom("unknown", positive)
+        return self._atom("other", positive)
+
+    @staticmethod
+    def _atom(kind, positive, tests=()):
+        """positive: a path test that holds, or for a sign-in test, one that holds when someone is signed in."""
+        return {"kind": kind, "positive": positive, "tests": list(tests)}
+
+    @staticmethod
+    def _present(span, lead, words):
+        """True when a sign-in test holds for a signed-in caller (`user`, `session.user.role === "admin"`), False
+        when it holds for a signed-out one (`!user`, `user.error`, `token === null`, `role !== "admin"`)."""
+        present = lead
+        for k, token in enumerate(span):
+            if jslex.is_punct(token, "===", "==", "!==", "!="):
+                near = [span[j].value for j in (k - 1, k + 1) if 0 <= j < len(span)]
+                if (token.value in ("!==", "!=")) != any(value in ("null", "undefined", "false") for value in near):
+                    present = not present
+                break
+        if words & {"error", "expired", "invalid", "anonymous"}:
+            present = not present
+        return present
+
+    def _tests(self, start, end, names):
+        """[(kind, value)] path tests in tokens[start:end]: prefix, exact, contains, pattern or regex; None when the
+        part tests a path in a way that is not read."""
+        tokens = self.tokens
+        span = tokens[start:end]
+        paths = [t.value for t in span if t.kind == "str" and t.value.startswith("/")]
+        tests = []
+        if paths:
+            if "startsWith" in names or "some" in names:
+                kind = "prefix"
+            elif "includes" in names or "has" in names or "indexOf" in names:
+                kind = "exact" if any(jslex.is_punct(t, "[") for t in span) else "contains"
+            elif any(jslex.is_punct(t, "===", "==", "!==", "!=") for t in span):
+                kind = "exact"
+            else:
+                return None
+            tests += [(kind, value) for value in paths]
+        for name in names:
+            if name in self.lists:
+                kind, values = self.lists[name]
+                if kind == "list":
+                    kind = "prefix" if "startsWith" in names else "exact"
+                tests += [(kind, value) for value in values]
+        for token in span:
+            if token.kind == "regex":
+                try:
+                    re.compile(token.value)
+                except re.error:
+                    return None
+                tests.append(("regex", token.value))
+        if tests:
+            return tests
+        for k in range(start, end - 1):
+            if tokens[k].kind == "name" and jslex.is_punct(tokens[k + 1], "(") and tokens[k].value in self.defs \
+                    and not (k and jslex.is_punct(tokens[k - 1], ".", "?.")):
+                for other, language, body in self.defs[tokens[k].value]:
+                    if language == "js":
+                        inside = self.ctx.tokens(other)[body[0]:body[1]]
+                        kind = "prefix" if any(t.value == "startsWith" for t in inside) else "exact"
+                        tests += [(kind, t.value) for t in inside if t.kind == "str" and t.value.startswith("/")]
+                if tests:
+                    return tests
+        return tests
+
+    def to_sign_in(self, paren, lo, hi):
+        """True when the redirect called at paren goes to a sign-in page: a path in its arguments, or a name built
+        from one (`url.pathname = "/auth/login"`, `const login = new URL("/login", req.url)`)."""
+        tokens = self.tokens
+        close = self.match.get(paren, paren)
+        inside = tokens[paren + 1:close]
+        if any(t.kind == "str" and _LOGIN.search(t.value) for t in inside):
+            return True
+        names = {t.value for t in inside if t.kind == "name"}
+        for j in range(lo, min(hi, len(tokens))):
+            if tokens[j].kind == "str" and _LOGIN.search(tokens[j].value) and any(
+                    t.kind == "name" and t.value in names for t in tokens[max(lo, j - 8):j]):
+                return True
+        return False
+
+
+def _test_matches(test, sample):
+    kind, value = test
+    if kind == "prefix":
+        return sample.startswith(value)
+    if kind == "exact":
+        return sample.rstrip("/") == value.rstrip("/") or sample == value
+    if kind == "contains":
+        return value in sample
+    try:
+        if kind == "pattern":
+            regex = matcher_regex(value)
+            return bool(re.fullmatch(regex, sample) or re.fullmatch(regex, sample + "/"))
+        return bool(re.search(value, sample))
+    except re.error:
+        return True
+
+
+def _guard_covers(guard, path):
+    sample = _concrete(path) or "/"
+    if any(_test_matches(test, sample) for test in guard["except"]):
+        return False
+    return all(any(_test_matches(test, sample) for test in group) for group in guard["groups"])
+
+
+def middleware_verdict(middleware, path):
+    """None when there is no middleware that checks sign-in; else covered, matcher (its matcher skips the path),
+    elsewhere (it refuses signed-out requests only on other paths) or unsure (on paths it names in a way not read)."""
+    if not middleware or not middleware.get("guards"):
+        return None
+    if not _covers(middleware, path):
+        return "matcher"
+    if any(not guard["unknown"] and _guard_covers(guard, path) for guard in middleware["guards"]):
+        return "covered"
+    if any(guard["unknown"] and _guard_covers(guard, path) for guard in middleware["guards"]):
+        return "unsure"
+    return "elsewhere"
 
 
 def _matchers(tokens):
@@ -448,10 +868,32 @@ def _env_secret(node):
     return False
 
 
+def _py_token_decode(node):
+    """True for PyJWT's or python-jose's `jwt.decode(token, key, ...)`, which checks the signature unless told not to
+    (`options={"verify_signature": False}`, or PyJWT 1's `verify=False`)."""
+    if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "decode"
+            and _name_of(node.func.value) in ("jwt", "jose", "pyjwt") and len(node.args) + len(node.keywords) >= 2):
+        return False
+    for keyword in node.keywords:
+        if keyword.arg == "verify" and isinstance(keyword.value, ast.Constant) and keyword.value.value is False:
+            return False
+        if keyword.arg == "options" and not isinstance(keyword.value, ast.Dict):
+            return False
+        if keyword.arg == "options" and any(
+                isinstance(key, ast.Constant) and key.value == "verify_signature"
+                and not (isinstance(value, ast.Constant) and value.value is True)
+                for key, value in zip(keyword.value.keys, keyword.value.values)):
+            return False
+    return True
+
+
 def _py_proves(nodes):
     """(establishes the caller, is a webhook) for Python statements."""
     calls = _py_calls(nodes)
     if any(auth_call(name, args) or name in _SAFE_COMPARE for name, _owner, args in calls):
+        return True, False
+    if any(_py_token_decode(node) or (isinstance(node, ast.Attribute) and node.attr == "is_authenticated")
+           for root in nodes for node in ast.walk(root)):
         return True, False
     if any(name == "construct_event" or (set(events.words(name)) & {"verify", "validate", "construct"}
                                          and set(events.words(name)) & _SIGNATURE) for name, _o, _a in calls):
@@ -471,9 +913,20 @@ class _FastApi:
         self.aliases = set()
         self.modules = {}
         self.local = {}     # {(file, router variable): prefix} for a router included in the file that defines it
+        self.classes = {}   # {class name: [ClassDef]}, for a class or its instance given to Depends
+        self.instances = {}     # {module-level name: class name} for `checker = JWTBearer()`
         files = [(rel, ctx.py_ast(rel)) for rel in events.py_files(ctx)]
         files = [(rel, tree) for rel, tree in files if tree is not None]
         trees = [tree for _rel, tree in files]
+        for tree in trees:
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ClassDef):
+                    self.classes.setdefault(node.name, []).append(node)
+        for tree in trees:
+            for node in getattr(tree, "body", []):
+                if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name) \
+                        and isinstance(node.value, ast.Call) and _name_of(node.value.func) in self.classes:
+                    self.instances[node.targets[0].id] = _name_of(node.value.func)
         for _round in range(2):
             for tree in trees:
                 for node in getattr(tree, "body", []):
@@ -510,7 +963,7 @@ class _FastApi:
         if isinstance(node, ast.Call) and _name_of(node.func) in ("Depends", "Security"):
             target = node.args[0] if node.args else next(
                 (kw.value for kw in node.keywords if kw.arg == "dependency"), None)
-            return target is not None and self._auth_target(_name_of(target))
+            return target is not None and (self._auth_target(_name_of(target)) or self._auth_class(target))
         if isinstance(node, ast.Subscript) and _name_of(node.value) == "Annotated":
             return any(self.depends_auth(child) for child in ast.walk(node.slice) if isinstance(child, ast.Call))
         if isinstance(node, (ast.Name, ast.Attribute)):
@@ -525,6 +978,34 @@ class _FastApi:
         for _rel, language, body in self.defs.get(name, ()):
             if language == "py" and (_py_proves([body])[0] or any(
                     self.depends_auth(default) for default in body.args.defaults)):
+                return True
+        return False
+
+
+    def _auth_class(self, target, seen=None):
+        """True when Depends is given a class of the project whose call checks the caller: an instance
+        (`Depends(JWTBearer())`, or a module-level `checker = JWTBearer()`) runs its __call__, the class itself
+        (`Depends(JWTBearer)`) its __init__. A method it inherits from a project class counts; FastAPI's own
+        HTTPBearer or OAuth2PasswordBearer only read the header, so a subclass that adds no check does not."""
+        if isinstance(target, ast.Call):
+            name, method = _name_of(target.func), "__call__"
+        elif isinstance(target, (ast.Name, ast.Attribute)) and _name_of(target) in self.instances:
+            name, method = self.instances[_name_of(target)], "__call__"
+        else:
+            name, method = _name_of(target), "__init__"
+        return self._class_checks(name, method, set())
+
+    def _class_checks(self, name, method, seen):
+        if name in seen:
+            return False
+        seen.add(name)
+        for node in self.classes.get(name, ()):
+            found = [item for item in node.body if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
+                     and item.name == method]
+            for body in found:
+                if _py_proves([body])[0] or any(self.depends_auth(default) for default in body.args.defaults):
+                    return True
+            if not found and any(self._class_checks(_name_of(base), method, seen) for base in node.bases):
                 return True
         return False
 
@@ -576,6 +1057,8 @@ def _fastapi_routes(ctx, fastapi):
 
 
 def _py_unguarded(ctx, defs, fastapi, path, method, node):
+    if any(_name_of(decorator) == "requires" for decorator in node.decorator_list):
+        return None     # Starlette's @requires("authenticated") answers 403 to anyone without the scope
     params = node.args.args + node.args.kwonlyargs
     defaults = list(node.args.defaults) + [d for d in node.args.kw_defaults if d is not None]
     if any(fastapi.depends_auth(default) for default in defaults) or any(

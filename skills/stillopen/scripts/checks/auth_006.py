@@ -1,11 +1,15 @@
 """AUTH-006: admin or role decided by something the user can change, or by a default that lets everyone in.
 
 - metadata: a role, admin flag, permission, plan or tier read from metadata the user can
-  write: Supabase user_metadata (raw_user_meta_data in SQL) and Clerk unsafeMetadata;
-- email: an email address deciding admin: an equality with an address, an @domain suffix,
-  or membership in an admin email list;
+  write: Supabase user_metadata (raw_user_meta_data in SQL) and Clerk unsafeMetadata,
+  directly, destructured or through a name bound to it; a one-time copy at the top level
+  of a migration (an UPDATE or INSERT outside a function body) is not a decision;
+- email: an email address deciding admin: an equality with an address or with a setting
+  naming the admins' addresses (process.env.ADMIN_EMAIL), an @domain suffix, or membership
+  in an admin email list;
 - default: an env flag that skips or disables auth or admin checks and defaults to on, an
-  admin list that defaults to "*", or an admin list that lets everyone in when it is empty.
+  admin list that defaults to "*", or an admin list that lets everyone in when it is empty
+  (not when the other half of the test is a negation: `!LIST.includes(x)`, `=== -1`).
 """
 import ast
 import re
@@ -59,8 +63,10 @@ def run(ctx, spec):
     for rel in ctx.files:
         if rel.endswith(".sql") and not events.is_test(rel):
             raw = ctx.read(rel)
-            for match in _SQL_ROLE.finditer(sql_without_comments(raw)):
-                findings.append(_finding(ctx, spec, rel, raw.count("\n", 0, match.start()) + 1, "metadata"))
+            code = sql_without_comments(raw)
+            for match in _SQL_ROLE.finditer(code):
+                if not _one_time_copy(code, match.start()):
+                    findings.append(_finding(ctx, spec, rel, raw.count("\n", 0, match.start()) + 1, "metadata"))
     if not findings:
         missed = events.unparsed(ctx, _LOOK_FOR)
         if missed:
@@ -99,6 +105,20 @@ def sql_without_comments(raw):
         else:
             i += 1
     return "".join(out)
+
+
+_DOLLAR_QUOTE = re.compile(r"\$[A-Za-z_]*\$")
+
+
+def _one_time_copy(code, pos):
+    """True when the read at pos is in an UPDATE or INSERT at the top level of a migration (`update auth.users set
+    raw_app_meta_data = ... raw_user_meta_data->>'role'`): it runs once, to move the value somewhere the user cannot
+    write, and decides nothing later. The same read in a function or trigger body ($$ ... $$), which runs for every
+    new user, or in a policy or view, still counts."""
+    if len(_DOLLAR_QUOTE.findall(code, 0, pos)) % 2:
+        return False
+    start = code.rfind(";", 0, pos) + 1
+    return bool(re.match(r"\s*(?:update|insert\s+into)\b", code[start:pos], re.I))
 
 
 def _finding(ctx, spec, rel, line, shape):
@@ -141,23 +161,86 @@ def _assigned_name(tokens, i):
 
 
 def _operand_words(tokens, i, step):
+    """Words of the names in the operand next to tokens[i] (step 1 after it, -1 before it), stepping over calls:
+    `user.email.toLowerCase()`, `process.env.ADMIN_EMAILS?.split(",")`."""
     words, k = set(), i + step
-    while 0 <= k < len(tokens) and (tokens[k].kind in ("name", "str") or jslex.is_punct(tokens[k], ".", "?.", "!")):
-        if tokens[k].kind == "name":
-            words |= set(events.words(tokens[k].value))
+    while 0 <= k < len(tokens):
+        token = tokens[k]
+        if token.kind == "name":
+            words |= set(events.words(token.value))
+        elif step < 0 and jslex.is_punct(token, ")", "]"):
+            opener = _opener(tokens, k)
+            if opener is None:
+                break
+            k = opener
+        elif step > 0 and jslex.is_punct(token, "(", "["):
+            k = jslex.matching(tokens, k)
+        elif not (token.kind == "str" or jslex.is_punct(token, ".", "?.", "!")):
+            break
         k += step
     return words
+
+
+def _opener(tokens, close):
+    depth = 0
+    for k in range(close, -1, -1):
+        if tokens[k].kind == "punct" and tokens[k].value in jslex.CLOSE:
+            depth += 1
+        elif tokens[k].kind == "punct" and tokens[k].value in jslex.OPEN:
+            depth -= 1
+            if depth == 0:
+                return k
+    return None
+
+
+def _admin_emails(words):
+    """True for an operand that names the admins' addresses: process.env.ADMIN_EMAIL, ADMIN_EMAILS, settings.STAFF_EMAILS."""
+    return bool(words & {"admin", "admins", "staff", "superuser", "superadmin", "moderator", "moderators"}) \
+        and bool(words & {"email", "emails"})
+
+
+def _js_metadata_names(tokens):
+    """(aliases, lines): names bound to user metadata (`const meta = user.user_metadata`), and the lines that
+    destructure a role from it (`const { role } = user.user_metadata`)."""
+    aliases, lines = set(), []
+    for i in range(1, len(tokens) - 1):
+        if tokens[i - 1].value not in ("const", "let", "var") or not jslex.is_punct(tokens[i + 1], "="):
+            continue
+        k = i + 2
+        while k < len(tokens) and (tokens[k].kind == "name" or jslex.is_punct(tokens[k], ".", "?.")):
+            k += 1
+        if k == i + 2 or tokens[k - 1].value not in METADATA or (
+                k < len(tokens) and not jslex.is_punct(tokens[k], ";", "??", "||") and tokens[k].line == tokens[k - 1].line):
+            continue
+        if tokens[i].kind == "name":
+            aliases.add(tokens[i].value)
+    for i in range(1, len(tokens) - 1):
+        if not (jslex.is_punct(tokens[i], "{") and tokens[i - 1].value in ("const", "let", "var")):
+            continue
+        close = jslex.matching(tokens, i)
+        k = close + 2
+        if close + 1 >= len(tokens) or not jslex.is_punct(tokens[close + 1], "="):
+            continue
+        while k < len(tokens) and (tokens[k].kind == "name" or jslex.is_punct(tokens[k], ".", "?.")):
+            k += 1
+        if k > close + 2 and (tokens[k - 1].value in METADATA or tokens[k - 1].value in aliases) \
+                and any(key != "..." and _role_key(key) for key, _local in jslex.destructured(tokens, i)):
+            lines.append(tokens[i].line)
+    return aliases, lines
 
 
 def _js_shapes(tokens):
     found = []
     contexts = _js_contexts(tokens)
+    aliases, destructured = _js_metadata_names(tokens)
+    found += [(line, "metadata") for line in destructured]
 
     def deciding(i):
         name = _assigned_name(tokens, i)
         return any(start <= i < end for start, end in contexts) or (name is not None and _adminish(name))
     for i, token in enumerate(tokens):
-        if token.kind == "name" and token.value in METADATA and i + 2 < len(tokens):
+        if token.kind == "name" and (token.value in METADATA or (
+                token.value in aliases and not (i and jslex.is_punct(tokens[i - 1], ".", "?.")))) and i + 2 < len(tokens):
             nxt = tokens[i + 1]
             if jslex.is_punct(nxt, ".", "?.") and tokens[i + 2].kind == "name" and _role_key(tokens[i + 2].value):
                 found.append((token.line, "metadata"))
@@ -171,12 +254,16 @@ def _js_shapes(tokens):
                 if literal.kind == "str" and "@" in literal.value and "email" in _operand_words(tokens, i, side) \
                         and deciding(i):
                     found.append((token.line, "email"))
+            left, right = _operand_words(tokens, i, -1), _operand_words(tokens, i, 1)
+            if ("email" in left and _admin_emails(right)) or ("email" in right and _admin_emails(left)):
+                found.append((token.line, "email"))
         if token.kind == "name" and token.value == "endsWith" and i > 1 and jslex.is_punct(tokens[i - 1], ".") \
                 and i + 2 < len(tokens) and tokens[i + 2].kind == "str" and tokens[i + 2].value.startswith("@") \
                 and "email" in _operand_words(tokens, i - 1, -1) and deciding(i):
             found.append((token.line, "email"))
-        if token.kind == "name" and token.value in ("includes", "has") and i > 1 and jslex.is_punct(tokens[i - 1], ".") \
-                and tokens[i - 2].kind == "name" and _adminish(tokens[i - 2].value) and i + 2 < len(tokens) \
+        if token.kind == "name" and token.value in ("includes", "has") and i > 1 and jslex.is_punct(tokens[i - 1], ".", "?.") \
+                and ((tokens[i - 2].kind == "name" and _adminish(tokens[i - 2].value))
+                     or _admin_emails(_operand_words(tokens, i - 1, -1))) and i + 2 < len(tokens) \
                 and jslex.is_punct(tokens[i + 1], "("):
             close = jslex.matching(tokens, i + 1)
             if any(t.kind == "name" and _emailish(t.value) for t in tokens[i + 2:close]):
@@ -195,10 +282,40 @@ def _js_shapes(tokens):
                 and jslex.is_punct(tokens[i + 3], "===", "==") and tokens[i + 4].value == "0" \
                 and jslex.is_punct(tokens[i + 5], "||"):
             or_at = i + 5
-        if or_at is not None and not jslex.is_punct(tokens[or_at + 1] if or_at + 1 < len(tokens) else None, "!") \
-                and not _js_denies(tokens, i):
+        if or_at is not None and not _js_negated(tokens, or_at + 1) and not _js_denies(tokens, i):
             found.append((token.line, "default"))
     return sorted(set(found))
+
+
+def _js_negated(tokens, start):
+    """True when the part of a condition starting at start tests that the user is not in the list: `!LIST.includes(x)`,
+    `LIST.indexOf(x) === -1` or `< 0`, `LIST.includes(x) === false`, `!== true`."""
+    if start >= len(tokens):
+        return False
+    if jslex.is_punct(tokens[start], "!"):
+        return True
+    k, depth = start, 0
+    while k < len(tokens):
+        token = tokens[k]
+        if token.kind == "punct" and token.value in jslex.OPEN:
+            depth += 1
+        elif token.kind == "punct" and token.value in jslex.CLOSE:
+            if depth == 0:
+                break
+            depth -= 1
+        elif depth == 0 and (jslex.is_punct(token, "||", "&&", ";", ",") or token.line > tokens[start].line + 2):
+            break
+        elif depth == 0 and k + 1 < len(tokens):
+            after = tokens[k + 1]
+            if jslex.is_punct(token, "===", "==") and (after.value == "false" or (
+                    jslex.is_punct(after, "-") and k + 2 < len(tokens) and tokens[k + 2].value == "1")):
+                return True
+            if jslex.is_punct(token, "!==", "!=") and after.value == "true":
+                return True
+            if jslex.is_punct(token, "<") and after.value == "0":
+                return True
+        k += 1
+    return False
 
 
 def is_list(name):
@@ -288,6 +405,13 @@ def _py_text(node):
         child.id if isinstance(child, ast.Name) else child.attr if isinstance(child, ast.Attribute) else "")}
 
 
+def _py_all_words(node):
+    """Words of the names and the string keys in an expression: os.environ["ADMIN_EMAIL"] gives os, environ, admin,
+    email."""
+    return _py_text(node) | {word for child in ast.walk(node) if isinstance(child, ast.Constant)
+                             and isinstance(child.value, str) for word in events.words(child.value)}
+
+
 def _py_denies(parents, node):
     """True when the if statement testing node refuses access: raise, return False or None, 401 or 403."""
     parent = parents.get(id(node))
@@ -305,15 +429,30 @@ def _py_denies(parents, node):
     return False
 
 
+def _py_metadata_aliases(tree):
+    """Names bound to user metadata: `meta = user.user_metadata` or `meta = user["user_metadata"]`."""
+    found = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            value = node.value
+            if isinstance(value, ast.BoolOp) and isinstance(value.op, ast.Or) and value.values:
+                value = value.values[0]
+            chain = _py_chain(value) if isinstance(value, (ast.Attribute, ast.Subscript, ast.Call)) else []
+            if chain and chain[-1] in METADATA:
+                found.add(node.targets[0].id)
+    return found
+
+
 def _py_shapes(tree):
     parents = events.py_parents(tree)
     found = []
+    aliases = _py_metadata_aliases(tree)
     for node in ast.walk(tree):
         if isinstance(node, (ast.Attribute, ast.Subscript, ast.Call)):
             chain = _py_chain(node)
             for k, part in enumerate(chain[:-1]):
-                if part in METADATA and _role_key(chain[k + 1]) and not isinstance(parents.get(id(node)),
-                                                                                   (ast.Attribute, ast.Subscript)):
+                if (part in METADATA or (k == 0 and part in aliases)) and _role_key(chain[k + 1]) \
+                        and not isinstance(parents.get(id(node)), (ast.Attribute, ast.Subscript)):
                     found.append((node.lineno, "metadata"))
                     break
         if isinstance(node, ast.Compare):
@@ -324,8 +463,11 @@ def _py_shapes(tree):
                         if isinstance(literal, ast.Constant) and isinstance(literal.value, str) and "@" in literal.value \
                                 and "email" in _py_text(other) and _py_deciding(parents, node):
                             found.append((node.lineno, "email"))
-                elif isinstance(op, (ast.In, ast.NotIn)) and "email" in _py_text(left) \
-                        and isinstance(right, ast.Name) and _adminish(right.id):
+                    if ("email" in _py_text(left) and _admin_emails(_py_all_words(right))) or (
+                            "email" in _py_text(right) and _admin_emails(_py_all_words(left))):
+                        found.append((node.lineno, "email"))
+                elif isinstance(op, (ast.In, ast.NotIn)) and "email" in _py_text(left) and (
+                        (isinstance(right, ast.Name) and _adminish(right.id)) or _admin_emails(_py_all_words(right))):
                     found.append((node.lineno, "email"))
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "endswith" \
                 and node.args and isinstance(node.args[0], ast.Constant) and str(node.args[0].value).startswith("@") \

@@ -69,6 +69,32 @@ class RuleTest(unittest.TestCase):
                 with TempProject({rel: source}) as root:
                     self.assertEqual(run_check(auth_001, root)["outcome"], "failed")
 
+    def test_server_processes_and_edge_functions_are_skipped(self):
+        per_request = ("  const supabase = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_ANON_KEY!, {\n"
+                       "    global: { headers: { Authorization: req.headers.authorization! } },\n  });\n")
+        express = ('import express from "express";\n' + IMPORT + "const app = express();\n"
+                   'app.get("/api/todos", async (req, res) => {\n' + per_request + "});\n")
+        edge = (IMPORT + "Deno.serve(async (req) => {\n"
+                '  const supabase = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, {\n'
+                '    global: { headers: { Authorization: req.headers.get("Authorization")! } },\n  });\n});\n')
+        cases = {"server/index.ts": express, "supabase/functions/list-todos/index.ts": edge,
+                 "functions/todos.ts": edge.replace("@supabase/supabase-js", "npm:@supabase/supabase-js@2"),
+                 "server/routes.ts": IMPORT + "export async function list(req, res) {\n" + per_request + "}\n",
+                 "lib/admin.ts": 'import "server-only";\n' + IMPORT + "export const s = createClient(url, %s);\n" % ANON}
+        for rel, source in cases.items():
+            with self.subTest(rel):
+                with TempProject({rel: source}) as root:
+                    self.assertEqual(run_check(auth_001, root)["outcome"], "passed")
+        # A browser module that loads supabase-js from a CDN or through npm: is still read.
+        for module in ("https://esm.example/@supabase/supabase-js@2", "npm:@supabase/supabase-js@2",
+                       "https://cdn.example/npm/@supabase/supabase-js@2/+esm"):
+            with self.subTest(module):
+                source = IMPORT.replace("@supabase/supabase-js", module) + "export const s = createClient(url, %s);\n" % ANON
+                self.assertEqual(where(self.check(source)), [("lib/client.ts", 2)])
+        # Reading a request header elsewhere in a browser file does not make its client a server one.
+        browser = IMPORT + "export const s = createClient(url, %s);\nfetch(u, { headers: req.headers });\n" % ANON
+        self.assertEqual(where(self.check(browser)), [("lib/client.ts", 2)])
+
     def test_options_in_a_variable_cannot_be_checked(self):
         source = IMPORT + "createClient(url, %s, options);\n" % ANON
         self.assertEqual(self.check(source)["outcome"], "could_not_check")
