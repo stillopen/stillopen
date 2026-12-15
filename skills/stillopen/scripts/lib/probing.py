@@ -7,20 +7,30 @@
   the free account"), and no token or cookie is ever recorded or written. A value that is
   not one line of header text, or two accounts with the same session, are refused before
   anything is sent;
-- one deadline bounds a whole request, so a target that answers a byte at a time cannot
-  hold the scan;
+- one deadline bounds a whole request, connecting included, so a target that answers a byte at a
+  time cannot hold the scan;
+- a host's addresses are looked up once per run (the budget keeps them): every later request to it
+  goes to one of those addresses, so a DNS answer that changes during the scan cannot send a
+  request, or a test account's session, somewhere else;
 - any failure stops the probe with the kind of error only, never its message, which can
   hold what was sent;
+- a probe can never name the host or the method another way: a Host, Content-Length,
+  Transfer-Encoding or method-override header is a programming error, and a path that does not
+  start with one "/" (an absolute address, //host) or whose query names _method is refused;
 - a path that matches a route the scan has not shown to only read (its code changes data on a GET,
   or could not be followed to the end) is never sent, by any probe (Client.refuse): it is compared
-  percent-decoded, as written and case-folded, with and without a trailing slash (fits), except a
-  GET of a path as it is sent that a route answering first matches (stage 5e, decision 2: the
+  as it is sent (percent-encoded, "#" included), percent-decoded once and twice, and decoded except
+  for its encoded slashes, each as written and tidied (a backslash as a slash, ";parameters"
+  dropped, runs of slashes as one, "." and ".." resolved), as written and case-folded, with and
+  without a trailing slash (fits), under the base URL's path and without it, except a GET of a path
+  as it is sent, already tidy, that a route answering first matches (stage 5e, decision 2: the
   refused route's winners). The client raises Refused, which is no
   ProbeStop: a probe that walks routes skips that route, lists it as not asked with the client's
   reason and goes on, and a probe that needed that one path says it could not check, and why.
 Every request is recorded as a timestamped activity event, including one that failed.
 """
 import http.client
+import ipaddress
 import json
 import os
 import re
@@ -28,9 +38,16 @@ import socket
 import ssl
 import threading
 import time
+import unicodedata
 from urllib.parse import quote, unquote, urlsplit
 
 from lib import activity
+
+
+def error_kind(exc):
+    """The name an error is reported by. Python 3.9's socket.timeout is its own class, named "timeout"; from 3.10 it
+    is TimeoutError, so a timeout is named TimeoutError on every version."""
+    return "TimeoutError" if isinstance(exc, socket.timeout) else type(exc).__name__
 
 ALLOWED_METHODS = ("GET", "HEAD", "OPTIONS")
 DEFAULT_BUDGET = 200
@@ -44,6 +61,12 @@ DEADLINE = 30.0      # seconds for a whole request, headers and body
 PATH_SAFE = "/?&=%:@!$'()*+,;~"
 NOT_ASKED = "not asked: its code changes data on a GET"
 _HEADER_TEXT = re.compile(r"^[\x20-\x7e\xa0-\xff]+$")
+# Headers that would name another host, give the request a body or turn a GET into another method.
+FORBIDDEN_HEADERS = frozenset(("host", "content-length", "transfer-encoding", "x-http-method-override",
+                               "x-http-method", "x-method-override"))
+METHOD_PARAMETERS = frozenset(("_method",))
+_ENCODED_SLASH = re.compile(r"%(?:2[fF]|5[cC])")
+MAX_ADDRESSES = 8       # addresses of one host tried in turn, within the deadline
 
 
 class ProbeStop(Exception):
@@ -56,11 +79,13 @@ class Refused(Exception):
 
 
 class Budget:
-    """Requests one run may still send, shared by every client of the run."""
+    """Requests one run may still send, shared by every client of the run, with the addresses each host was found at
+    (`pinned`, {(host, port): [getaddrinfo entries]}), looked up once per run."""
 
     def __init__(self, limit):
         self.limit = limit
         self.used = 0
+        self.pinned = {}
 
     def take(self):
         if self.used >= self.limit:
@@ -112,6 +137,22 @@ def accounts_from_env(env=None):
     return found
 
 
+_HOST_NAME = re.compile(r"[a-z0-9_](?:[a-z0-9_.-]{0,252})")
+
+
+def host_name(host):
+    """True for a host the user can confirm as it is reached: an ASCII name (one in another script in its xn-- form,
+    since the system's lookup maps look-alikes such as fullwidth letters onto ASCII ones) or an IP address."""
+    host = (host or "").lower()
+    if _HOST_NAME.fullmatch(host):
+        return True
+    try:
+        ipaddress.ip_address(host.split("%", 1)[0])
+    except ValueError:
+        return False
+    return host.isascii()
+
+
 def describe(account):
     if account is None or account is NOBODY:
         return "signed out"
@@ -148,15 +189,52 @@ class Response:
             return None
 
 
+def wire(path):
+    """A path as the client sends it: percent-encoded where it must be ("#" and spaces included), what is already
+    encoded kept."""
+    return quote(path, safe=PATH_SAFE)
+
+
+def tidy(path):
+    """A path as a server or a proxy that tidies it reads it: a backslash as a slash, each segment's ;parameters
+    dropped, runs of slashes as one, and "." and ".." segments resolved."""
+    out = []
+    for segment in path.replace("\\", "/").split("/"):
+        segment = segment.split(";", 1)[0]
+        if segment in ("", "."):
+            continue
+        if segment == "..":
+            if out:
+                out.pop()
+            continue
+        out.append(segment)
+    return "/" + "/".join(out)
+
+
+def _decodings(path):
+    """The ways a server may read a path's percent escapes: as sent, decoded once, decoded twice, and decoded but for
+    its encoded slashes (a router that splits at "/" first); a decoded one also cut at its first "#" or "?", as a
+    proxy that decodes a path and passes it on may have it read."""
+    once = unquote(path)
+    kept = "%2F".join(unquote(piece) for piece in _ENCODED_SLASH.split(path))
+    found = {path}
+    for text in (once, unquote(once), kept):
+        found.update((text, text.split("#", 1)[0], text.split("?", 1)[0]))
+    return found
+
+
 def _forms(path):
-    """The spellings a refused route's pattern is compared with: the path without its query, percent-decoded, as
-    written and case-folded, each with and without its trailing slashes and a final line break (which a framework's
-    `$` lets through)."""
-    raw = unquote(path.split("?", 1)[0].split("#", 1)[0])
+    """The spellings a refused route's pattern is compared with: the path as it is sent, without its query, each way a
+    server may decode it (_decodings), as written and tidied (tidy, also after Unicode's compatibility mapping, which
+    reads a fullwidth solidus as "/"), as written and case-folded, each with and without its trailing slashes and a
+    final line break (which a framework's `$` lets through)."""
+    target = wire(path).split("?", 1)[0]
     found = set()
-    for text in (raw, raw.casefold()):
-        for form in (text, text[:-1] if text.endswith("\n") else text):
-            found.update((form, form.rstrip("/") or "/"))
+    for decoded in _decodings(target):
+        for tidied in {decoded, tidy(decoded), tidy(unicodedata.normalize("NFKC", decoded))}:
+            for text in (tidied, tidied.casefold()):
+                for form in (text, text[:-1] if text.endswith("\n") else text):
+                    found.update((form, form.rstrip("/") or "/"))
     return found
 
 
@@ -167,8 +245,36 @@ def fits(compiled, path):
 
 def _cut(conn, flag):
     """The deadline passed: close the connection under the request, so a slow answer ends."""
-    flag.append(True)
-    sock = conn.sock
+    shut(conn.sock, flag)
+
+
+def connect_within(addresses, timeout, end, source_address=None):
+    """A socket connected to the first of these getaddrinfo entries that answers, each given what is left until `end`
+    (a time.monotonic() value), at most `timeout`; the socket keeps `timeout` for what follows. OSError when none
+    answers in time."""
+    last = None
+    for family, kind, proto, _name, where in addresses[:MAX_ADDRESSES]:
+        left = end - time.monotonic()
+        if left <= 0:
+            raise socket.timeout("the deadline passed while connecting")
+        sock = socket.socket(family, kind, proto)
+        try:
+            sock.settimeout(min(timeout, left))
+            if source_address:
+                sock.bind(source_address)
+            sock.connect(where)
+            sock.settimeout(timeout)
+            return sock
+        except OSError as exc:
+            last = exc
+            sock.close()
+    raise last if last is not None else OSError("no address to connect to")
+
+
+def shut(sock, flag=None):
+    """Close the connection under a socket another thread is reading, so its read ends (a deadline passed)."""
+    if flag is not None:
+        flag.append(True)
     if sock is not None:
         try:
             sock.shutdown(socket.SHUT_RDWR)
@@ -182,6 +288,9 @@ class Client:
         parts = urlsplit(base_url)
         if parts.scheme not in ("http", "https") or not parts.hostname:
             raise ValueError("the base URL must look like https://host")
+        if not host_name(parts.hostname):
+            raise ValueError("the host of %s://... must be written in ASCII letters, digits, dots and dashes (a name "
+                             "in another script in its xn-- form) or as an IP address" % parts.scheme)
         self.scheme = parts.scheme
         self.host = parts.hostname
         self.port = parts.port
@@ -217,9 +326,12 @@ class Client:
         return found[0] if found else None
 
     def _refused(self, path, method="GET"):
-        forms = _forms(path)
-        plain = path.split("?", 1)[0].split("#", 1)[0]
-        as_sent = method == "GET" and "%" not in plain and quote(plain, safe=PATH_SAFE) == plain
+        sent = wire(path)
+        forms = _forms(sent)
+        if self.prefix:
+            forms |= _forms(self.prefix + sent)     # the whole path the target reads, under the base URL's path
+        plain = sent.split("?", 1)[0]
+        as_sent = method == "GET" and "%" not in plain and wire(plain) == plain and tidy(plain) == plain
         for compiled, label, note, methods, winners in self.refused:
             if method in methods and any(compiled.fullmatch(form) for form in forms):
                 if as_sent and any(winner.fullmatch(plain) for winner in winners):
@@ -227,30 +339,70 @@ class Client:
                 return label, note
         return None
 
+    def _unsendable(self, method, path):
+        """Why a request is never sent whatever the routes, or None: its target does not start with one "/" (an
+        absolute address or //host, which a server can read as another host), or its query names _method (which some
+        frameworks read as the request's method)."""
+        sent = wire(path)
+        target, _mark, query = (self.prefix + sent).partition("?")
+        shown = sent.split("?")[0]
+        if not target.startswith("/") or target.startswith("//"):
+            return "%s %s not asked: a path the client sends starts with one /" % (method, shown)
+        names = {unquote(unquote(pair.split("=", 1)[0])).strip().lower() for pair in re.split(r"[&;]", query)}
+        if names & METHOD_PARAMETERS:
+            return "%s %s not asked: its query names the request's method" % (method, shown)
+        return None
+
+    def _addresses(self, port):
+        """The host's addresses, looked up once per run (Budget.pinned), at most MAX_ADDRESSES."""
+        key = (self.host, port)
+        if key not in self.budget.pinned:
+            found = socket.getaddrinfo(self.host, port, 0, socket.SOCK_STREAM)
+            self.budget.pinned[key] = found[:MAX_ADDRESSES]
+        return self.budget.pinned[key]
+
+    def _connector(self, end):
+        """http.client's connect, to the host's pinned addresses only and within the request's deadline (`end`, a
+        time.monotonic() value): each address gets what is left of it, at most the client's timeout."""
+        def connect(address, timeout=None, source_address=None):
+            return connect_within(self._addresses(address[1]), self.timeout, end, source_address)
+        return connect
+
+
     def fetch(self, method, path, account=None, headers=None, check_id=None, label=None):
         """Send one request; the answer as a Response. Raises ProbeStop. The activity log names the path without its
         query, or `label` when given (P-08 names the DNS question it asked)."""
         if method not in ALLOWED_METHODS:
             raise ValueError("probes never send %s" % method)
+        named = sorted(str(name) for name in headers or {} if str(name).strip().lower() in FORBIDDEN_HEADERS)
+        if named:
+            raise ValueError("probes never send a %s header" % ", ".join(named))
+        unsent = self._unsendable(method, path)
+        if unsent is not None:
+            raise Refused(unsent)
         refused = self._refused(path, method)
         if refused is not None:
             raise Refused(refused_reason(method, path, *refused))
-        path = quote(path, safe=PATH_SAFE)
+        path = wire(path)
         self.budget.take()
         if self._last is not None:
             wait = self.interval - (time.monotonic() - self._last)
             if wait > 0:
                 time.sleep(wait)
+        # The port is always given: without one, http.client reads an IPv6 address's last group as a port
+        # (2001:db8::1:5 would be 2001:db8::1, port 5), another address than the one confirmed.
+        port = self.port or (443 if self.scheme == "https" else 80)
         if self.scheme == "https":
-            conn = http.client.HTTPSConnection(self.host, self.port, timeout=self.timeout,
+            conn = http.client.HTTPSConnection(self.host, port, timeout=self.timeout,
                                                context=ssl.create_default_context())
         else:
-            conn = http.client.HTTPConnection(self.host, self.port, timeout=self.timeout)
+            conn = http.client.HTTPConnection(self.host, port, timeout=self.timeout)
         sent_headers = {"User-Agent": USER_AGENT, "Accept": "*/*"}
         sent_headers.update(headers or {})
         sent_headers.update(account.headers if account is not None else {})
         started = time.monotonic()
-        cut, failure = [], None
+        conn._create_connection = self._connector(started + self.deadline)
+        cut, failure, answer = [], None, None
         timer = threading.Timer(self.deadline, _cut, args=(conn, cut))
         timer.daemon = True
         try:
@@ -264,13 +416,17 @@ class Client:
                 name = name.lower()
                 got[name] = got[name] + ", " + value if name in got else value
         except OSError as exc:
-            failure = "the target could not be reached (%s)" % type(exc).__name__
+            failure = "the target could not be reached (%s)" % error_kind(exc)
         except http.client.HTTPException as exc:
-            failure = "the target answered with a broken response (%s)" % type(exc).__name__
+            failure = "the target answered with a broken response (%s)" % error_kind(exc)
         except Exception as exc:  # noqa: BLE001 - only the kind is told: a message can hold a header that was sent
-            failure = "the request could not be sent (%s)" % type(exc).__name__
+            failure = "the request could not be sent (%s)" % error_kind(exc)
         finally:
             timer.cancel()
+            if answer is not None:
+                # After a HEAD, an HTTP/1.0 answer or a body cut at MAX_BODY the answer holds the socket, and
+                # conn.close() leaves it open until the garbage collector finds it.
+                answer.close()
             conn.close()
             self._last = time.monotonic()
         if cut:

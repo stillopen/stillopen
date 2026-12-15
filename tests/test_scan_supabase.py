@@ -238,6 +238,18 @@ class P03Test(unittest.TestCase):
         self.assertIn("not exposed: coupons, credits, invoices", result["reason"])
         self.assertNotIn(ANON, json.dumps(fragment))
 
+    def test_a_table_name_is_one_path_segment(self):
+        """A name the migrations quote ("rpc/purge") must never reach PostgREST's RPC route, where a GET or a HEAD runs
+        a database function, nor add a query of its own."""
+        files = {"package.json": '{"dependencies": {"next": "14.2.0"}}\n',
+                 "supabase/migrations/20260101000000_init.sql": 'create table public."rpc/purge" (id int);\n'
+                                                               'create table public."a?b" (id int);\n'}
+        with TempProject(files) as root, MockSite("fixed") as site:
+            scan.Scan(context.Context(root), site.base_url, specs=specs(), supabase_url=site.base_url,
+                      supabase_key=ANON).run(["p03"])
+        self.assertEqual([request[:2] for request in site.requests],
+                         [("HEAD", "/rest/v1/rpc%2Fpurge?select=*&limit=0"), ("HEAD", "/rest/v1/a%3Fb?select=*&limit=0")])
+
     def test_fixed_twin(self):
         found, _fragment, _site, _run = run_p02("fixed", probes=("p03",))
         self.assertEqual(found["DB-001"]["outcome"], "could_not_check", "zero rows prove nothing")

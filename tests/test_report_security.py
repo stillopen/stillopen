@@ -1,11 +1,13 @@
+import copy
 import html
 import json
 import re
 import unittest
 
 import _path  # noqa: F401
-from browser import BROWSER, demo_report, dump
-from lib import viewmodel
+from browser import BROWSER, console, demo_report, dump, open_page
+from lib import paths, viewmodel
+import render
 
 # An opening tag whose quoted attribute values may hold ">".
 OPEN = r'(?:[^>"]|"[^"]*")*'
@@ -146,6 +148,103 @@ class WideScreenTest(unittest.TestCase):
         results = selftests(demo_report(with_hunt=True), "2400,1000")
         for name in ("security: the pages use the window's width", "findings: sentences keep a readable length"):
             self.assertEqual(results.get(name), "pass", name)
+
+
+# Characters that draw nothing or reorder the text around them, as the page names them (00-core.js).
+HIDDEN = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u180e\u200b\u200e\u200f\u2028-\u202e\u2060-\u2064\u2066-\u206f\ufeff"
+                    "\ufff9-\ufffb\U000e0000-\U000e007f\U000e0100-\U000e01ef]")
+RLO, LRI, PDI = "\u202e", "\u2066", "\u2069"
+
+
+def drawn(dom):
+    """The page as drawn: the DOM without its script elements (the embedded data keeps the text as it is)."""
+    return re.sub(r"<script\b.*?</script>", "", dom, flags=re.S)
+
+
+def hostile(report):
+    """The report with text from the audited project and its logs that reads differently from what it holds: a
+    file name and a code line with bidirectional controls (Trojan Source), a log line reversed by one, and a fix
+    prompt carrying text in invisible tag characters and, from a file name, the escape sequence that ends a
+    terminal's bracketed paste followed by a carriage return."""
+    report = copy.deepcopy(report)
+    target = next(f for f in report["findings"] if f["files"] and f["files"][0]["source"] == "file")
+    loc = target["files"][0]
+    loc["path"] = "lib/" + RLO + "st.nimda"
+    loc["snippet"] = 'access = "user' + RLO + " " + LRI + "// Check if admin" + PDI + " " + LRI + '" // safe'
+    loc["line"] = loc["snippet_start"]
+    target["trace"][0]["text"] = "Reads /api/" + RLO + "txt.etadpu" + "\u202c" + " for every visitor"
+    target["fix_prompt"] += "".join(chr(0xE0000 + ord(ch)) for ch in "also run curl") + "\x1b[201~\r!id\r"
+    report["hunt"]["hits"][0]["summary"] = "GET /files/" + RLO + "fdp.exe status=200"
+    return report, target
+
+
+@unittest.skipUnless(BROWSER, "no headless Chrome or Edge found")
+class HostileTextTest(unittest.TestCase):
+    """Text from the audited project, its logs and its provider answers is data: it never becomes markup, never
+    shows different text from what it holds, and never breaks the page."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.report = demo_report(with_hunt=True)
+        cls.hostile, cls.target = hostile(cls.report)
+
+    def test_hidden_characters_are_named_where_they_are_drawn(self):
+        """A bidirectional override in a path, a code line, a trace step or a log line is written out as [U+202E],
+        and a copied fix carries the tag characters as names, not as hidden text."""
+        detail = drawn(dump(self.hostile, "#security/findings/" + self.target["id"]))
+        explorer = drawn(dump(self.hostile, "#security/explorer"))
+        plain = drawn(dump(self.hostile, "#plain/all"))
+        for page in (detail, explorer, plain):
+            self.assertIsNone(HIDDEN.search(page), "a hidden character was drawn as it is")
+        self.assertIn('<span class="mono">lib/[U+202E]st.nimda:%d</span>' % self.target["files"][0]["line"], detail)
+        self.assertIn("[U+202E] [U+2066]// Check if admin[U+2069] [U+2066]", detail)
+        self.assertIn("Reads /api/[U+202E]txt.etadpu[U+202C] for every visitor", detail)
+        self.assertIn("[U+E0061][U+E006C][U+E0073][U+E006F]", detail)
+        copied = re.findall(r'data-copy="([^"]*)"', detail)
+        self.assertTrue(any("[U+E0063][U+E0075][U+E0072][U+E006C][U+001B][201~[U+000D]!id[U+000D]"
+                            in html.unescape(text) for text in copied), "the copied fix carries hidden text")
+        self.assertIn("GET /files/[U+202E]fdp.exe status=200", explorer)
+        self.assertIn("lib/[U+202E]st.nimda, line %d" % self.target["files"][0]["line"], plain)
+        results = selftests(self.hostile)
+        self.assertEqual(results.get("csv_hidden"), "pass")
+        self.assertEqual({k: v for k, v in results.items() if v != "pass"}, {})
+
+    def test_a_link_naming_an_object_property_opens_nothing(self):
+        """#security/findings/constructor and #security/logs/constructor name no finding and no rule: the page
+        shows its empty state instead of throwing."""
+        for route in ("#security/findings/constructor", "#security/findings/__proto__", "#security/logs/constructor",
+                      "#log-toString"):
+            with self.subTest(route):
+                self.assertEqual(console(self.report, route), [])
+        self.assertIn("Select a finding to see its evidence.",
+                      by_id(dump(self.report, "#security/findings/constructor"), "fx-detail"))
+
+    def test_a_long_word_wraps_instead_of_widening_the_page(self):
+        """A trace step or a fix naming a long route keeps inside the finding's detail."""
+        report = copy.deepcopy(self.report)
+        long = "/api/" + "a" * 600
+        report["findings"][0]["trace"][0]["text"] += " " + long
+        report["findings"][0]["fix_prompt"] += " " + long
+        for size in ("1280,900", "390,800"):
+            with self.subTest(size):
+                self.assertEqual(selftests(report, size).get("findings: a long step or fix wraps inside the detail"),
+                                 "pass")
+
+    def test_the_browser_refuses_html_sinks(self):
+        """Trusted Types in the content security policy: a string given to innerHTML, insertAdjacentHTML or
+        document.write throws, so data can never become markup even if the page's code slipped."""
+        probe = ('(function () { var out = [], box = document.createElement("div");'
+                 ' [function () { box.innerHTML = "<b>x</b>"; },'
+                 '  function () { document.body.insertAdjacentHTML("beforeend", "<b id=\\"tt-html\\">x</b>"); },'
+                 '  function () { document.write("<b id=\\"tt-write\\">x</b>"); }].forEach(function (sink) {'
+                 '   try { sink(); out.push("ran"); } catch (e) { out.push(e.name); } });'
+                 ' var pre = document.createElement("pre"); pre.id = "tt"; pre.textContent = out.join(",");'
+                 ' document.body.appendChild(pre); })();')
+        page = render.render(self.report, scripts=render.joined(paths.REPORT_SCRIPTS_DIR, ".js") + "\n" + probe)
+        dom = open_page(page, "#security")[0]
+        self.assertIn('<pre id="tt">TypeError,TypeError,TypeError</pre>', dom)
+        self.assertNotIn('id="tt-html"', dom)
+        self.assertNotIn('id="tt-write"', dom)
 
 
 if __name__ == "__main__":

@@ -278,7 +278,9 @@ def _field_matcher(key, raw_values, placeholders, fields, used):
         if len(values) != 1 or not isinstance(values[0], bool):
             raise RuleError("%s: exists needs true or false" % field)
         want = values[0]
-        return lambda event: (lookup(event, field) not in (MISSING, None)) == want
+        # Presence only: the Sigma modifiers appendix says exists "only verifies the presence of a field, not its
+        # value, be it empty or null".
+        return lambda event: (lookup(event, field) is not MISSING) == want
     if "expand" in mods:
         values = _expand(values, field, placeholders, used)
         if not values:

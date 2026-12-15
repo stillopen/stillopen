@@ -8,18 +8,26 @@ read. Recon and every check read the same list.
 blank_sql blanks comments, string literals and dollar-quoted bodies, keeping offsets and
 lines, so a statement inside a comment, a string or a function body never counts. read()
 replays the migration files in name order and gives the state they leave: tables with
-their columns, row-level security and the commands each grantee (anon, authenticated, public)
-holds on the whole table and on some of its columns (anon and authenticated all four by default,
-as Supabase grants them, then GRANT, REVOKE and default privileges, on the table and on all
-tables in its schema, each grantee and level kept apart; Table.allowed(role) adds public's),
-policies (permissive or restrictive,
-with ALTER POLICY applied, dropped with their table and renamed with it; CREATE TABLE IF NOT
-EXISTS of a table that exists changes nothing), UPDATE grants and revokes, BEFORE UPDATE
-triggers and the functions they run, functions with their bodies and EXECUTE grants and
-revokes (default privileges included; every definition of a name, its overloads, in
-definitions), extensions and storage buckets. A function whose body is BEGIN ATOMIC is read
-to the END that closes it, not cut at its first semicolon. The result is cached per context,
-since several checks read it.
+their columns (added, dropped and renamed), row-level security and the commands each grantee
+(anon, authenticated, public) holds on the whole table and on some of its columns (anon and
+authenticated all four by default, as Supabase grants them, then GRANT, REVOKE and default
+privileges, on the table, a list of tables and all tables in one or more schemas, each grantee
+and level kept apart, a revoke on the table taking the columns' too; Table.allowed(role) adds
+public's); tables renamed or moved to another schema with their policies, grants and triggers;
+policies (permissive or restrictive, their conditions read with comments left out, with ALTER
+POLICY applied, dropped with their table; CREATE TABLE IF NOT EXISTS of a table that exists
+changes nothing); UPDATE grants and revokes; BEFORE UPDATE triggers and the functions they
+run (dropped, replaced, disabled and enabled again); functions with their bodies and EXECUTE
+held by anon, authenticated and public, each overload apart (definitions holds every one, told
+apart by signature(): their input types), through grants and revokes on one, a list or all
+functions in a schema, drops, renames and moves to another schema; extensions and storage
+buckets. Default privileges are kept as PostgreSQL keeps them, a global layer and one per
+schema added together, for postgres, the role the migrations run as: PostgreSQL grants EXECUTE
+to public globally, and Supabase grants anon and authenticated per schema. A statement naming
+a function its arguments do not match is read so as never to close more than it can. A
+function whose body is BEGIN ATOMIC is read to the END that closes it, not cut at its first
+semicolon (statements()). closing() says what one statement takes away, for DB-002. The
+result is cached per context, since several checks read it.
 """
 import bisect
 import re
@@ -40,12 +48,15 @@ _FILES = weakref.WeakKeyDictionary()
 SINGLE_FILES = ("migrations.sql", "schema.sql")
 
 
-def blank_sql(text):
-    """Blank out comments, string literals and dollar-quoted bodies, keeping offsets and lines."""
+def blank_sql(text, comments_only=False):
+    """Blank out comments, string literals and dollar-quoted bodies, keeping offsets and lines. comments_only: blank
+    the comments alone, so a condition keeps its string literals ('admin', 'exports') but loses `-- was: using (true)`."""
     out = list(text)
     i, n = 0, len(text)
 
-    def blank(a, b):
+    def blank(a, b, literal=False):
+        if literal and comments_only:
+            return
         for k in range(a, min(b, n)):
             if out[k] != "\n":
                 out[k] = " "
@@ -70,14 +81,14 @@ def blank_sql(text):
                 if text[j] == "'":
                     break
                 j += 1
-            blank(i + 1, j)
+            blank(i + 1, j, literal=True)
             i = j + 1
         else:
             match = _DOLLAR.match(text, i)
             if match:
                 end = text.find(match.group(0), match.end())
                 end = n if end < 0 else end + len(match.group(0))
-                blank(i, end)
+                blank(i, end, literal=True)
                 i = end
             else:
                 i += 1
@@ -222,17 +233,25 @@ class Policy(Place):
 
 
 class Function(Place):
-    def __init__(self, rel, line, schema, name, arguments, returns, definer, search_path, body):
+    def __init__(self, rel, line, schema, name, arguments, returns, definer, search_path, body, signature=None):
         super().__init__(rel, line)
         self.schema, self.name, self.arguments, self.returns = schema, name, arguments, returns
         self.definer, self.search_path, self.body = definer, search_path, body
-        self.executable = {role: True for role in DIRECT_ROLES}
+        self.signature = signature          # its input argument types, as PostgreSQL tells overloads apart
+        # {grantee: holds EXECUTE}: PostgreSQL grants it to public on every new function, and Supabase to anon and
+        # authenticated; public's grant reaches every role.
+        self.executable = {role: True for role in GRANTEES}
+
+    def callers(self):
+        """anon and authenticated, each while it may run the function: by its own grant or by public's."""
+        return [role for role in DIRECT_ROLES if self.executable.get(role) or self.executable.get("public")]
 
 
 class Trigger(Place):
     def __init__(self, rel, line, name, function):
         super().__init__(rel, line)
         self.name, self.function = name, function
+        self.enabled = True     # False after alter table ... disable trigger (or enable replica trigger)
 
 
 class Bucket(Place):
@@ -253,23 +272,89 @@ class State:
         self.buckets = {}
         self.versions = []
         self.extensions = set()
-        self.default_revoked = {}
-        self.default_table_revoked = {}     # {schema or None: {role: commands revoked from new tables}}
+        # Default privileges for what the migrations create (as postgres), kept as PostgreSQL keeps them: a global
+        # layer (None) and one per schema, added together. PostgreSQL's global default grants EXECUTE on functions to
+        # public; Supabase's per-schema defaults grant anon and authenticated every command on tables and EXECUTE on
+        # functions. A per-schema revoke cannot take away a global grant, nor a global revoke a per-schema one.
+        self.table_defaults = {None: {}}           # {schema or None: {grantee: commands}}
+        self.function_defaults = {None: {"public"}}     # {schema or None: grantees holding EXECUTE}
 
     def extension_tables(self):
         return {("public", table) for name in self.extensions for table in EXTENSION_TABLES.get(name, ())}
 
+    def table_layer(self, schema):
+        if schema not in self.table_defaults:
+            self.table_defaults[schema] = {role: set(COMMANDS) for role in DIRECT_ROLES}
+        return self.table_defaults[schema]
+
+    def function_layer(self, schema):
+        if schema not in self.function_defaults:
+            self.function_defaults[schema] = set(DIRECT_ROLES)
+        return self.function_defaults[schema]
+
+    def new_table_privileges(self, schema):
+        """{grantee: commands} a table created now in schema starts with."""
+        found = {role: set() for role in GRANTEES}
+        for layer in (self.table_layer(None), self.table_layer(schema)):
+            for role, commands in layer.items():
+                found.setdefault(role, set()).update(commands)
+        return found
+
+    def new_function_executable(self, schema):
+        """{grantee: holds EXECUTE} for a function created now in schema."""
+        held = self.function_layer(None) | self.function_layer(schema)
+        return {role: role in held for role in GRANTEES}
+
+    def overloads(self, key, signature, opening=False, if_exists=False):
+        """The definitions of key a statement naming it with signature (None: no argument list) acts on. An exact match
+        of the input types; else, when the name has one definition and the statement would fail without it, that one;
+        else every definition for a statement that may open access (opening), none for one that closes it."""
+        found = list(self.definitions.get(key, {}).values())
+        if not found:
+            return []
+        if signature is not None:
+            matched = [function for function in found if function.signature == signature]
+            if matched:
+                return matched
+        if len(found) == 1 and not (if_exists and signature is not None):
+            return found
+        return found if opening else []
+
+    def remove_function(self, function):
+        key = (function.schema, function.name)
+        held = self.definitions.get(key, {})
+        for arguments in [arguments for arguments, other in held.items() if other is function]:
+            del held[arguments]
+        if not held:
+            self.definitions.pop(key, None)
+        if self.functions.get(key) is function:
+            if held:
+                self.functions[key] = list(held.values())[-1]
+            else:
+                self.functions.pop(key, None)
+
+    def add_function(self, function):
+        key = (function.schema, function.name)
+        held = self.definitions.setdefault(key, {})
+        for arguments in [arguments for arguments, other in held.items() if other.signature == function.signature]:
+            del held[arguments]
+        held[function.arguments.lower()] = function
+        self.functions[key] = function
+
 
 _STATEMENT = re.compile(r";")
 _QNAME = r"(?:%s\s*\.\s*)?%s" % (NAME, NAME)
-_SIGNATURE = r"\s*(?:\((?:[^()]|\([^()]*\))*\))?"
 _CREATE_TABLE = re.compile(r"^\s*create\s+(?:(?:global\s+|local\s+)?(?:temp|temporary)\s+|unlogged\s+)?table\s+"
                            r"(?:if\s+not\s+exists\s+)?" + QUALIFIED + r"\s*(\(|\bas\b|\bpartition\s+of\b|\bof\b)?",
                            re.I)
-_ADD_COLUMN = re.compile(r"\badd\s+(?:column\s+)?(?:if\s+not\s+exists\s+)?(" + NAME + r")", re.I)
-_ALTER_TABLE = re.compile(r"^\s*alter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?" + QUALIFIED, re.I)
+_ADD_COLUMN = re.compile(r"^\s*add\s+(?:column\s+)?(?:if\s+not\s+exists\s+)?(" + NAME + r")", re.I)
+_DROP_COLUMN = re.compile(r"^\s*drop\s+(?:column\s+)?(?:if\s+exists\s+)?(" + NAME + r")", re.I)
+_ALTER_TABLE = re.compile(r"^\s*alter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?" + QUALIFIED + r"(?:\s*\*)?", re.I)
 _RENAME = re.compile(r"^\s*rename\s+to\s+(" + NAME + r")\s*$", re.I)
-_RLS = re.compile(r"\b(enable|disable)\s+row\s+level\s+security\b", re.I)
+_RENAME_COLUMN = re.compile(r"^\s*rename\s+(?:column\s+)?(" + NAME + r")\s+to\s+(" + NAME + r")\s*$", re.I)
+_SET_SCHEMA = re.compile(r"^\s*set\s+schema\s+(" + NAME + r")\s*$", re.I)
+_RLS = re.compile(r"^\s*(enable|disable)\s+row\s+level\s+security\b", re.I)
+_TRIGGER_STATE = re.compile(r"^\s*(enable|disable)\s+(?:(replica|always)\s+)?trigger\s+(" + NAME + r")", re.I)
 _DROP_TABLES = re.compile(r"^\s*drop\s+table\s+(?:if\s+exists\s+)?(.+?)(?:\s+(?:cascade|restrict))?\s*$", re.I | re.S)
 _POLICY = re.compile(r"^\s*create\s+policy\s+(" + NAME + r")\s+on\s+" + QUALIFIED + r"(.*)$", re.I | re.S)
 _DROP_POLICY = re.compile(r"^\s*drop\s+policy\s+(?:if\s+exists\s+)?(" + NAME + r")\s+on\s+" + QUALIFIED, re.I)
@@ -279,25 +364,88 @@ _FOR = re.compile(r"\bfor\s+(all|select|insert|update|delete)\b", re.I)
 _TO = re.compile(r"\bto\s+(.+?)(?=\busing\b|\bwith\s+check\b|$)", re.I | re.S)
 _GRANT = re.compile(r"^\s*(grant|revoke)\s+(.+?)\s+on\s+(?:table\s+)?(" + _QNAME + r"(?:\s*,\s*" + _QNAME
                     + r")*)\s+(?:to|from)\s+(.+)$", re.I | re.S)
-_ALL_TABLES = re.compile(r"^\s*(grant|revoke)\s+(.+?)\s+on\s+all\s+tables\s+in\s+schema\s+(" + NAME
+_NAMES = NAME + r"(?:\s*,\s*" + NAME + r")*"
+_ALL_TABLES = re.compile(r"^\s*(grant|revoke)\s+(.+?)\s+on\s+all\s+tables\s+in\s+schema\s+(" + _NAMES
                          + r")\s+(?:to|from)\s+(.+)$", re.I | re.S)
-_FUNCTION_GRANT = re.compile(r"^\s*(grant|revoke)\s+(.+?)\s+on\s+(?:function|routine)\s+" + QUALIFIED
-                             + _SIGNATURE + r"\s+(?:to|from)\s+(.+)$", re.I | re.S)
+_FUNCTION_GRANT = re.compile(r"^\s*(grant|revoke)\s+(.+?)\s+on\s+(?:function|routine|procedure)\s+", re.I | re.S)
+_TO_ROLES = re.compile(r"\s*\b(?:to|from)\s+(.+)$", re.I | re.S)
 _ALL_FUNCTIONS = re.compile(r"^\s*(grant|revoke)\s+(.+?)\s+on\s+all\s+(?:functions|routines)\s+in\s+schema\s+("
-                            + NAME + r")\s+(?:to|from)\s+(.+)$", re.I | re.S)
-_DEFAULT_PRIVILEGES = re.compile(r"^\s*alter\s+default\s+privileges\s+(?:for\s+(?:role|user)\s+[^;]+?\s+)?"
-                                 r"(?:in\s+schema\s+(" + NAME + r")\s+)?(grant|revoke)\s+(.+?)\s+on\s+"
-                                 r"(?:functions|routines)\s+(?:to|from)\s+(.+)$", re.I | re.S)
-_DEFAULT_TABLES = re.compile(r"^\s*alter\s+default\s+privileges\s+(?:for\s+(?:role|user)\s+[^;]+?\s+)?"
-                             r"(?:in\s+schema\s+(" + NAME + r")\s+)?(grant|revoke)\s+(.+?)\s+on\s+tables\s+"
-                             r"(?:to|from)\s+(.+)$", re.I | re.S)
+                            + _NAMES + r")\s+(?:to|from)\s+(.+)$", re.I | re.S)
+_DEFAULTS = re.compile(r"^\s*alter\s+default\s+privileges\s+(?:for\s+(?:role|user)\s+(" + _NAMES + r")\s+)?"
+                       r"(?:in\s+schema\s+(" + _NAMES + r")\s+)?(grant|revoke)\s+(.+?)\s+on\s+"
+                       r"(tables|functions|routines|sequences|types|schemas|large\s+objects)\s+(?:to|from)\s+(.+)$",
+                       re.I | re.S)
+_GRANT_OPTION = re.compile(r"^\s*grant\s+option\s+for\b", re.I)
 _IF_NOT_EXISTS = re.compile(r"\bif\s+not\s+exists\b", re.I)
 _TRIGGER = re.compile(r"^\s*create\s+(?:or\s+replace\s+)?(?:constraint\s+)?trigger\s+(" + NAME
                       + r")\s+(before|after|instead\s+of)\s+(.+?)\s+on\s+" + QUALIFIED + r"(.*)$", re.I | re.S)
+_DROP_TRIGGER = re.compile(r"^\s*drop\s+trigger\s+(?:if\s+exists\s+)?(" + NAME + r")\s+on\s+" + QUALIFIED, re.I)
 _EXECUTES = re.compile(r"\bexecute\s+(?:function|procedure)\s+" + QUALIFIED, re.I)
 _FUNCTION = re.compile(r"^\s*create\s+(or\s+replace\s+)?function\s+" + QUALIFIED + r"\s*\(", re.I)
-_ALTER_FUNCTION = re.compile(r"^\s*alter\s+function\s+" + QUALIFIED + _SIGNATURE + r"(.*)$", re.I | re.S)
+_ALTER_FUNCTION = re.compile(r"^\s*alter\s+(?:function|routine)\s+", re.I)
+_DROP_FUNCTION = re.compile(r"^\s*drop\s+(?:function|routine|procedure)\s+(if\s+exists\s+)?", re.I)
 _SEARCH_PATH = re.compile(r'\bset\s+"?search_path"?\b', re.I)
+_RESET_SEARCH_PATH = re.compile(r'\breset\s+(?:all\b|"?search_path"?)|\bset\s+"?search_path"?\s*(?:to|=)\s*default\b',
+                                re.I)
+_ARG_MODE = re.compile(r"^(in|out|inout|variadic)\s+", re.I)
+_MULTIWORD_TYPES = frozenset(("double precision", "character varying", "bit varying", "timestamp with time zone",
+                              "timestamp without time zone", "time with time zone", "time without time zone"))
+_TYPE_ALIASES = {"int": "integer", "int4": "integer", "int8": "bigint", "int2": "smallint", "bool": "boolean",
+                 "varchar": "character varying", "char": "character", "bpchar": "character", "float8": "double precision",
+                 "float": "double precision", "float4": "real", "decimal": "numeric", "varbit": "bit varying",
+                 "timestamptz": "timestamp with time zone", "timestamp": "timestamp without time zone",
+                 "timetz": "time with time zone", "time": "time without time zone"}
+
+
+def signature(arguments):
+    """The input argument types of a routine's argument list, as PostgreSQL tells overloads apart: argument names,
+    modes, defaults, OUT arguments, schemas and type modifiers left out, and common aliases (int, int4, varchar,
+    timestamptz) spelled one way. ("uuid", "integer") for `p_user uuid, p_amount int default 0`."""
+    found = []
+    for part in split_top(arguments or ""):
+        text = re.sub(r"\s+", " ", part).strip()
+        text = re.split(r"\s+default\s+|\s*=", text, maxsplit=1, flags=re.I)[0].strip()
+        mode = _ARG_MODE.match(text)
+        if mode:
+            if mode.group(1).lower() == "out":
+                continue
+            text = text[mode.end():]
+        text = re.sub(r"\([^()]*\)", "", text.replace('"', "")).lower()
+        text = re.sub(r"\s*(\[\s*\d*\s*\])", "[]", text).strip()
+        if not text:
+            continue
+        words = text.split(" ")
+        array = text.endswith("[]")
+        base = text[:-2].strip() if array else text
+        if len(words) > 1 and base not in _MULTIWORD_TYPES and base.split(".")[-1] not in _MULTIWORD_TYPES:
+            base = " ".join(words[1:])          # the first word names the argument
+            base = base[:-2].strip() if array else base
+        base = base.rsplit(".", 1)[-1].strip()
+        found.append(_TYPE_ALIASES.get(base, base) + ("[]" if array else ""))
+    return tuple(found)
+
+
+_ROUTINE = re.compile(r"\s*" + QUALIFIED + r"\s*")
+_COMMA = re.compile(r"\s*,")
+
+
+def _routines(text, pos):
+    """([(key, signature or None)], the offset after them) for the comma-separated routines from pos: `a(uuid, int),
+    b`. The list is [] when none can be read."""
+    found = []
+    while True:
+        match = _ROUTINE.match(text, pos)
+        if not match:
+            return [], pos
+        key, pos, args = qualified(match.group(1), match.group(2)), match.end(), None
+        if pos < len(text) and text[pos] == "(":
+            close = _paren_end(text, pos)
+            args, pos = signature(text[pos + 1:close]), close + 1
+        found.append((key, args))
+        comma = _COMMA.match(text, pos)
+        if not comma:
+            return found, pos
+        pos = comma.end()
 _EXTENSION = re.compile(r"^\s*create\s+extension\s+(?:if\s+not\s+exists\s+)?(" + NAME + r")", re.I)
 _BUCKET_INSERT = re.compile(r"^\s*insert\s+into\s+storage\s*\.\s*buckets\s*\(([^)]*)\)\s*values\s*(.+)$",
                             re.I | re.S)
@@ -339,15 +487,6 @@ def _columns(body):
     return found
 
 
-def _condition(text, keyword):
-    """The text inside `using (...)` or `with check (...)` in a policy's tail, or None."""
-    match = re.search(r"\b%s\s*\(" % keyword, text, re.I)
-    if not match:
-        return None
-    start = match.end() - 1
-    return text[start + 1:_paren_end(text, start)].strip()
-
-
 def read(ctx):
     """The State the migration files leave, replayed in name order (cached per context)."""
     try:
@@ -362,19 +501,76 @@ def read(ctx):
         blank = blank_sql(raw)
         lines = _Lines(blank)
         state.versions.append(version(rel))
-        ends = [match.start() for match in _STATEMENT.finditer(blank)] + [len(blank)]
-        start, k = 0, 0
-        while k < len(ends):
-            close = _atomic_end(blank, start, ends[k])
-            while close is not None and k + 1 < len(ends) and ends[k] < close:
-                k += 1
-            _statement(state, rel, raw, blank, lines, start, ends[k])
-            start, k = ends[k] + 1, k + 1
+        for start, end in statements(blank):
+            _statement(state, rel, raw, blank, lines, start, end)
     try:
         _CACHE[ctx] = state
     except TypeError:
         pass
     return state
+
+
+def statements(blank):
+    """(start, end) of each statement in SQL whose comments and literals are blanked: cut at each semicolon, with a
+    BEGIN ATOMIC function body read whole."""
+    ends = [match.start() for match in _STATEMENT.finditer(blank)] + [len(blank)]
+    found, start, k = [], 0, 0
+    while k < len(ends):
+        close = _atomic_end(blank, start, ends[k])
+        while close is not None and k + 1 < len(ends) and ends[k] < close:
+            k += 1
+        found.append((start, ends[k]))
+        start, k = ends[k] + 1, k + 1
+    return found
+
+
+def closing(text):
+    """What one statement (comments and literals blanked) takes away from the API roles, as DB-002 needs it:
+    [(what, kind, target)], what a phrase with a %s for the object ("revokes access to %s", "drops %s", "moves %s out
+    of its schema", "makes %s security invoker"), kind "table" or "function" with a (schema, name) target, or "tables"
+    or "functions" with a schema. A revoke counts when it names
+    anon, authenticated or public and is not `revoke grant option for` alone."""
+    match = _ALL_TABLES.match(text)
+    if match:
+        if match.group(1).lower() == "revoke" and not _GRANT_OPTION.match(match.group(2)) \
+                and grantees(roles_of(match.group(4))):
+            return [("revokes access to %s", "tables", ident(part)) for part in split_top(match.group(3))]
+        return []
+    match = _ALL_FUNCTIONS.match(text)
+    if match:
+        if match.group(1).lower() == "revoke" and _executes(match.group(2)) and grantees(roles_of(match.group(4))):
+            return [("revokes access to %s", "functions", ident(part)) for part in split_top(match.group(3))]
+        return []
+    match = _FUNCTION_GRANT.match(text)
+    if match:
+        routines, pos = _routines(text, match.end())
+        to = _TO_ROLES.match(text, pos)
+        if match.group(1).lower() == "revoke" and to and _executes(match.group(2)) and grantees(roles_of(to.group(1))):
+            return [("revokes access to %s", "function", key) for key, _args in routines]
+        return []
+    match = _GRANT.match(text)
+    if match:
+        if match.group(1).lower() != "revoke" or _GRANT_OPTION.match(match.group(2)) \
+                or not grantees(roles_of(match.group(4))):
+            return []
+        found = []
+        for part in split_top(match.group(3)):
+            named = re.match(r"\s*" + QUALIFIED + r"\s*$", part)
+            if named:
+                found.append(("revokes access to %s", "table", qualified(named.group(1), named.group(2))))
+        return found
+    match = _DROP_FUNCTION.match(text)
+    if match:
+        return [("drops %s", "function", key) for key, _args in _routines(text, match.end())[0]]
+    match = _ALTER_FUNCTION.match(text)
+    if match:
+        routines, pos = _routines(text, match.end())
+        moved = re.match(r"\s*set\s+schema\s+(" + NAME + r")\s*$", text[pos:], re.I)
+        if len(routines) == 1 and moved and ident(moved.group(1)) != routines[0][0][0]:
+            return [("moves %s out of its schema", "function", routines[0][0])]
+        if len(routines) == 1 and re.search(r"\bsecurity\s+invoker\b", text[pos:], re.I):
+            return [("makes %s security invoker", "function", routines[0][0])]
+    return []
 
 
 _CREATE_ROUTINE = re.compile(r"\s*create\s+(?:or\s+replace\s+)?(?:function|procedure)\b", re.I)
@@ -415,12 +611,11 @@ def _statement(state, rel, raw, blank, lines, start, end):
         if match.group(3) == "(":
             open_paren = match.end() - 1
             columns = _columns(text[open_paren + 1:_paren_end(text, open_paren)])
-        revoked = {}
-        for schema in (None, key[0]):
-            for role, commands in state.default_table_revoked.get(schema, {}).items():
-                revoked.setdefault(role, set()).update(commands)
-        state.tables[key] = Table(rel, line, columns, {role: set(COMMANDS) - revoked.get(role, set())
-                                                      for role in DIRECT_ROLES})
+        table = Table(rel, line, columns, state.new_table_privileges(key[0]))
+        state.tables[key] = table
+        revoked = {role for role in DIRECT_ROLES if "update" not in table.privileges.get(role, set())}
+        if revoked:     # default privileges that leave UPDATE out count as a revoke of it
+            state.update_revoked[key] = revoked
         return
     match = _DROP_TABLES.match(text)
     if match:
@@ -431,51 +626,30 @@ def _statement(state, rel, raw, blank, lines, start, end):
             key = qualified(found.group(1), found.group(2))
             state.tables.pop(key, None)
             state.policies = [p for p in state.policies if (p.schema, p.table) != key]     # its policies go with it
-            state.update_revoked.pop(key, None)
-            state.update_columns.pop(key, None)
+            for store in (state.update_revoked, state.update_columns, state.triggers):      # and its triggers
+                store.pop(key, None)
         return
     match = _ALTER_TABLE.match(text)
     if match:
-        key = qualified(match.group(1), match.group(2))
-        table = state.tables.get(key)
-        rest = text[match.end():]
-        renamed = _RENAME.match(rest)
-        if renamed and table is not None:
-            new = (key[0], ident(renamed.group(1)))
-            state.tables[new] = state.tables.pop(key)
-            for policy in state.policies:
-                if (policy.schema, policy.table) == key:
-                    policy.table = new[1]       # policies follow their table
-            for store in (state.update_revoked, state.update_columns):
-                if key in store:
-                    store[new] = store.pop(key)
-            return
-        rls = _RLS.search(rest)
-        if table is not None and rls:
-            table.rls = rls.group(1).lower() == "enable"
-            table.rls_place = Place(rel, lines.at(start + match.end() + rls.start()))
-        if table is not None:
-            for column in _ADD_COLUMN.finditer(rest):
-                name = ident(column.group(1))
-                if name not in ("constraint",) and name not in table.columns:
-                    table.columns.append(name)
+        _alter_table(state, rel, lines, start, text, match)
         return
     match = _POLICY.match(text)
     if match:
         tail = match.group(4)
-        command = _FOR.search(tail)
-        to = _TO.search(tail)
-        raw_tail = original[len(original) - len(tail):] if tail else ""
+        source = blank_sql(original[match.start(4):], comments_only=True)
+        head = _policy_head(tail)
+        command = _FOR.search(head)
+        to = _TO.search(head)
         state.policies.append(Policy(
             rel, line, ident(match.group(2)) or "public", ident(match.group(3)), ident(match.group(1)),
             command.group(1).lower() if command else "all", roles_of(to.group(1)) if to else ["public"],
-            _condition(raw_tail, "using"), _condition(raw_tail, r"with\s+check"),
-            permissive=not _RESTRICTIVE.search(tail)))
+            _condition(tail, source, "using"), _condition(tail, source, r"with\s+check"),
+            permissive=not _RESTRICTIVE.search(head)))
         return
     match = _ALTER_POLICY.match(text)
     if match:
         name, key, tail = ident(match.group(1)), qualified(match.group(2), match.group(3)), match.group(4)
-        raw_tail = original[len(original) - len(tail):] if tail else ""
+        source = blank_sql(original[match.start(4):], comments_only=True)
         for policy in state.policies:
             if policy.name != name or (policy.schema, policy.table) != key:
                 continue
@@ -483,10 +657,10 @@ def _statement(state, rel, raw, blank, lines, start, end):
             if renamed:
                 policy.name = ident(renamed.group(1))
                 continue
-            to = _TO.search(tail)
+            to = _TO.search(_policy_head(tail))
             if to:
                 policy.roles = roles_of(to.group(1))
-            using, check = _condition(raw_tail, "using"), _condition(raw_tail, r"with\s+check")
+            using, check = _condition(tail, source, "using"), _condition(tail, source, r"with\s+check")
             policy.using = using if using is not None else policy.using
             policy.with_check = check if check is not None else policy.with_check
         return
@@ -495,67 +669,63 @@ def _statement(state, rel, raw, blank, lines, start, end):
         name, key = ident(match.group(1)), qualified(match.group(2), match.group(3))
         state.policies = [p for p in state.policies if not (p.name == name and (p.schema, p.table) == key)]
         return
-    match = _DEFAULT_TABLES.match(text)
+    match = _DEFAULTS.match(text)
     if match:
-        schema = ident(match.group(1)) if match.group(1) else None
-        commands = privilege_commands(match.group(3))
-        revoked = state.default_table_revoked.setdefault(schema, {})
-        for role in grantees(roles_of(match.group(4))):
-            if match.group(2).lower() == "revoke":
-                revoked.setdefault(role, set()).update(commands)
-            else:
-                revoked.setdefault(role, set()).difference_update(commands)
-        return
-    match = _DEFAULT_PRIVILEGES.match(text)
-    if match:
-        if re.search(r"\b(?:execute|all)\b", match.group(3), re.I):
-            schema = ident(match.group(1)) if match.group(1) else None
-            revoked = state.default_revoked.setdefault(schema, set())
-            for role in roles_of(match.group(4)):
-                if match.group(2).lower() == "revoke":
-                    revoked.add(role)
-                else:
-                    revoked.discard(role)
+        _default_privileges(state, match)
         return
     match = _FUNCTION_GRANT.match(text)
     if match:
-        function = state.functions.get(qualified(match.group(3), match.group(4)))
-        if function is not None and re.search(r"\b(?:execute|all)\b", match.group(2), re.I):
-            for role in roles_of(match.group(5)):
-                if role in function.executable:
-                    function.executable[role] = match.group(1).lower() == "grant"
+        routines, pos = _routines(text, match.end())
+        to = _TO_ROLES.match(text, pos)
+        if routines and to and _executes(match.group(2)):
+            granting = match.group(1).lower() == "grant"
+            for key, args in routines:      # grant ... on function a(uuid), b(int) names each
+                for function in state.overloads(key, args, opening=granting):
+                    for role in grantees(roles_of(to.group(1))):
+                        function.executable[role] = granting
         return
     match = _ALL_FUNCTIONS.match(text)
     if match:
-        schema = ident(match.group(3))
-        if re.search(r"\b(?:execute|all)\b", match.group(2), re.I):
-            for function in state.functions.values():
-                if function.schema == schema:
-                    for role in roles_of(match.group(4)):
-                        if role in function.executable:
+        schemas = {ident(part) for part in split_top(match.group(3))}
+        if _executes(match.group(2)):
+            for held in state.definitions.values():
+                for function in held.values():
+                    if function.schema in schemas:
+                        for role in grantees(roles_of(match.group(4))):
                             function.executable[role] = match.group(1).lower() == "grant"
         return
     match = _ALL_TABLES.match(text)
     if match:
-        schema = ident(match.group(3))
-        for key in [key for key in state.tables if key[0] == schema]:
-            _table_privileges(state.tables[key], match.group(2), roles_of(match.group(4)),
-                              match.group(1).lower() == "grant")
+        schemas = {ident(part) for part in split_top(match.group(3))}
+        if _GRANT_OPTION.match(match.group(2)):
+            return      # revoke grant option for ... leaves the privilege itself
+        granting = match.group(1).lower() == "grant"
+        keys = [key for key in state.tables if key[0] in schemas]
+        for key in keys:
+            _table_privileges(state.tables[key], match.group(2), roles_of(match.group(4)), granting)
         if re.search(r"\b(?:all|update)\b(?!\s*\()", match.group(2), re.I):
-            for key in [key for key in state.tables if key[0] == schema]:
-                _update_privilege(state, key, roles_of(match.group(4)), match.group(1).lower() == "grant")
+            for key in keys:
+                _update_privilege(state, key, roles_of(match.group(4)), granting)
         return
     match = _GRANT.match(text)
     if match:
-        _table_grant(state, match)
+        if not _GRANT_OPTION.match(match.group(2)):
+            _table_grant(state, match)
         return
     match = _TRIGGER.match(text)
     if match:
+        key, name = qualified(match.group(4), match.group(5)), ident(match.group(1))
+        held = [trigger for trigger in state.triggers.get(key, []) if trigger.name != name]   # or replace swaps it
         if match.group(2).lower() == "before" and re.search(r"\bupdate\b", match.group(3), re.I):
-            key = qualified(match.group(4), match.group(5))
             executes = _EXECUTES.search(match.group(6))
             function = qualified(executes.group(1), executes.group(2)) if executes else None
-            state.triggers.setdefault(key, []).append(Trigger(rel, line, ident(match.group(1)), function))
+            held.append(Trigger(rel, line, name, function))
+        _set_triggers(state, key, held)
+        return
+    match = _DROP_TRIGGER.match(text)
+    if match:
+        key, name = qualified(match.group(2), match.group(3)), ident(match.group(1))
+        _set_triggers(state, key, [trigger for trigger in state.triggers.get(key, []) if trigger.name != name])
         return
     match = _FUNCTION.match(text)
     if match:
@@ -565,32 +735,32 @@ def _statement(state, rel, raw, blank, lines, start, end):
         rest = text[close + 1:]
         returns = re.search(r"\breturns\s+(?:setof\s+)?(" + NAME + r"(?:\s*\.\s*" + NAME + r")?)", rest, re.I)
         key = qualified(match.group(2), match.group(3))
-        previous = state.functions.get(key)
+        args = signature(text[open_paren + 1:close])
+        previous = [other for other in state.definitions.get(key, {}).values() if other.signature == args]
         function = Function(
             rel, line, key[0], key[1], re.sub(r"\s+", " ", arguments),
             ident(returns.group(1).split(".")[-1]) if returns else None,
-            bool(re.search(r"\bsecurity\s+definer\b", rest, re.I)), bool(_SEARCH_PATH.search(rest)), original)
-        if previous is not None and match.group(1):
-            function.executable = dict(previous.executable)
+            bool(re.search(r"\bsecurity\s+definer\b", rest, re.I)), bool(_SEARCH_PATH.search(rest)), original,
+            signature=args)
+        if previous and match.group(1):
+            function.executable = dict(previous[0].executable)     # create or replace keeps its privileges
         else:
-            for schema in (None, key[0]):
-                for role in state.default_revoked.get(schema, ()):
-                    if role in function.executable:
-                        function.executable[role] = False
-        state.functions[key] = function
-        state.definitions.setdefault(key, {})[re.sub(r"\s+", " ", arguments).lower()] = function
+            function.executable = state.new_function_executable(key[0])
+        state.add_function(function)
         return
     match = _ALTER_FUNCTION.match(text)
     if match:
-        function = state.functions.get(qualified(match.group(1), match.group(2)))
-        rest = match.group(3)
-        if function is not None:
-            if re.search(r"\bsecurity\s+definer\b", rest, re.I):
-                function.definer = True
-            if re.search(r"\bsecurity\s+invoker\b", rest, re.I):
-                function.definer = False
-            if _SEARCH_PATH.search(rest):
-                function.search_path = True
+        routines, pos = _routines(text, match.end())
+        if len(routines) == 1:
+            _alter_function(state, routines[0], text[pos:])
+        return
+    match = _DROP_FUNCTION.match(text)
+    if match:
+        routines, pos = _routines(text, match.end())
+        if routines and re.match(r"\s*(?:cascade|restrict)?\s*$", text[pos:], re.I):
+            for key, args in routines:      # drop function a(uuid), b(int) drops both
+                for function in state.overloads(key, args, if_exists=bool(match.group(1))):
+                    state.remove_function(function)
         return
     match = _EXTENSION.match(text)
     if match:
@@ -602,11 +772,161 @@ def _statement(state, rel, raw, blank, lines, start, end):
         return
     match = _BUCKET_UPDATE.match(text)
     if match:
-        target = re.search(r"\bid\s*=\s*'([^']*)'", original[match.start(2):], re.I)
+        where = blank_sql(original[match.start(2):], comments_only=True)
+        targets = re.findall(r"\bid\s*=\s*'([^']*)'", where, re.I)
+        for listed in re.findall(r"\bid\s+in\s*\(([^)]*)\)", where, re.I):     # where id in ('a', 'b')
+            targets.extend(re.findall(r"'([^']*)'", listed))
         public = re.search(r"\bpublic\s*=\s*(true|false)\b", match.group(1), re.I)
-        bucket = state.buckets.get(target.group(1)) if target else None
-        if bucket is not None and public:
-            bucket.public = public.group(1).lower() == "true"
+        for bucket in [state.buckets.get(target) for target in targets]:
+            if bucket is not None and public:
+                bucket.public = public.group(1).lower() == "true"
+
+
+def _alter_table(state, rel, lines, start, text, match):
+    key = qualified(match.group(1), match.group(2))
+    table = state.tables.get(key)
+    rest = text[match.end():]
+    renamed, moved = _RENAME.match(rest), _SET_SCHEMA.match(rest)
+    if renamed or moved:
+        if table is not None:
+            _move_table(state, key, (key[0], ident(renamed.group(1))) if renamed else (ident(moved.group(1)), key[1]))
+        return
+    column = _RENAME_COLUMN.match(rest)
+    if column:
+        old, new = ident(column.group(1)), ident(column.group(2))
+        if table is not None and old in table.columns:
+            table.columns[table.columns.index(old)] = new
+            for held in state.update_columns.get(key, {}).values():
+                if old in held:
+                    held.discard(old)
+                    held.add(new)
+        return
+    at = match.end()
+    for part in split_top(rest):        # alter table t add column a text, enable row level security, ...
+        rls = _RLS.match(part)
+        added = _ADD_COLUMN.match(part)
+        dropped = _DROP_COLUMN.match(part)
+        trigger = _TRIGGER_STATE.match(part)
+        if table is not None and rls:
+            table.rls = rls.group(1).lower() == "enable"
+            table.rls_place = Place(rel, lines.at(start + at + rls.start(1)))
+        elif table is not None and added and ident(added.group(1)) not in _NOT_COLUMNS \
+                and ident(added.group(1)) not in table.columns:
+            table.columns.append(ident(added.group(1)))
+        elif table is not None and dropped and ident(dropped.group(1)) != "constraint":
+            name = ident(dropped.group(1))
+            table.columns = [other for other in table.columns if other != name]
+            for held in state.update_columns.get(key, {}).values():
+                held.discard(name)
+        elif trigger:
+            name = ident(trigger.group(3))
+            # enable replica fires only while replicating, never for an API request
+            enabled = trigger.group(1).lower() == "enable" and (trigger.group(2) or "").lower() != "replica"
+            for held in state.triggers.get(key, []):
+                if name in ("all", "user") or held.name == name:
+                    held.enabled = enabled
+        at += len(part) + 1
+
+
+def _move_table(state, key, new):
+    """Rename a table or move it to another schema: its policies, grants and triggers go with it."""
+    state.tables[new] = state.tables.pop(key)
+    for policy in state.policies:
+        if (policy.schema, policy.table) == key:
+            policy.schema, policy.table = new
+    for store in (state.update_revoked, state.update_columns, state.triggers):
+        if key in store:
+            store[new] = store.pop(key)
+
+
+def _policy_head(tail):
+    """A policy's clauses before its USING or WITH CHECK condition, where AS, FOR and TO are read."""
+    found = re.search(r"\busing\s*\(|\bwith\s+check\s*\(", tail, re.I)
+    return tail[:found.start()] if found else tail
+
+
+def _condition(blank, source, keyword):
+    """The text inside `using (...)` or `with check (...)`, or None: found in blank (the policy's tail with comments
+    and literals blanked), taken from source (the same text with comments alone blanked)."""
+    match = re.search(r"\b%s\s*\(" % keyword, blank, re.I)
+    if not match:
+        return None
+    start = match.end() - 1
+    return source[start + 1:_paren_end(blank, start)].strip()
+
+
+def _executes(privileges):
+    """True for a privilege list that holds EXECUTE (or ALL), and is not `grant option for` alone."""
+    return not _GRANT_OPTION.match(privileges) and bool(re.search(r"\b(?:execute|all)\b", privileges, re.I))
+
+
+def _default_privileges(state, match):
+    """ALTER DEFAULT PRIVILEGES for tables or functions, in each schema it names or globally. It reaches what the
+    migrations create only for postgres (FOR ROLE left out, or naming postgres), the role they run as."""
+    owners = {ident(part) for part in split_top(match.group(1))} if match.group(1) else None
+    if owners is not None and "postgres" not in owners or _GRANT_OPTION.match(match.group(4)):
+        return
+    granting = match.group(3).lower() == "grant"
+    kind = match.group(5).lower()
+    roles = grantees(roles_of(match.group(6)))
+    for schema in [ident(part) for part in split_top(match.group(2))] if match.group(2) else [None]:
+        if kind == "tables":
+            layer = state.table_layer(schema)
+            commands = privilege_commands(match.group(4))
+            for role in roles:
+                held = layer.setdefault(role, set())
+                if granting:
+                    held.update(commands)
+                else:
+                    held.difference_update(commands)
+        elif kind in ("functions", "routines") and _executes(match.group(4)):
+            layer = state.function_layer(schema)
+            for role in roles:
+                if granting:
+                    layer.add(role)
+                else:
+                    layer.discard(role)
+
+
+def _set_triggers(state, key, held):
+    if held:
+        state.triggers[key] = held
+    else:
+        state.triggers.pop(key, None)
+
+
+def _alter_function(state, routine, rest):
+    key, args = routine
+    renamed = re.match(r"\s*rename\s+to\s+(" + NAME + r")\s*$", rest, re.I)
+    moved = re.match(r"\s*set\s+schema\s+(" + NAME + r")\s*$", rest, re.I)
+    if renamed or moved:
+        new = (key[0], ident(renamed.group(1))) if renamed else (ident(moved.group(1)), key[1])
+        for function in state.overloads(key, args, opening=new[0] == "public"):
+            _move_function(state, function, new)
+        return
+    definer = re.search(r"\bsecurity\s+definer\b", rest, re.I)
+    for function in state.overloads(key, args, opening=bool(definer)):
+        if definer:
+            function.definer = True
+        if re.search(r"\bsecurity\s+invoker\b", rest, re.I):
+            function.definer = False
+        if _RESET_SEARCH_PATH.search(rest):
+            function.search_path = False
+        elif _SEARCH_PATH.search(rest):
+            function.search_path = True
+
+
+def _move_function(state, function, new):
+    """Rename a function or move it to another schema: its privileges go with it, and so do the triggers it runs."""
+    old = (function.schema, function.name)
+    state.remove_function(function)
+    function.schema, function.name = new
+    state.add_function(function)
+    if function.returns == "trigger":
+        for held in state.triggers.values():
+            for trigger in held:
+                if trigger.function == old:
+                    trigger.function = new
 
 
 def _update_privilege(state, key, roles, granting):
@@ -617,6 +937,7 @@ def _update_privilege(state, key, roles, granting):
             state.update_columns.get(key, {}).pop(role, None)
         else:
             revoked.add(role)
+            state.update_columns.get(key, {}).pop(role, None)   # a revoke on the table takes it off each column
 
 
 def privilege_commands(text, columns=False):
@@ -645,6 +966,9 @@ def _table_privileges(table, privileges, roles, granting):
                 held.update(commands)
             else:
                 held.difference_update(commands)
+    if not granting:    # a revoke on the table takes the same privileges off each of its columns too
+        for role in grantees(roles):
+            table.column_privileges.setdefault(role, set()).difference_update(privilege_commands(privileges))
 
 
 def _table_grant(state, match):
@@ -666,16 +990,21 @@ def _table_grant(state, match):
             for role in roles:
                 state.update_columns.setdefault(key, {}).setdefault(role, set()).update(
                     ident(c) for c in columns.group(1).split(","))
+        elif columns:
+            for role in roles:
+                state.update_columns.get(key, {}).get(role, set()).difference_update(
+                    ident(c) for c in columns.group(1).split(","))
         elif whole:
             _update_privilege(state, key, roles, granting)
 
 
 def _buckets(state, rel, lines, original, start, match):
     names = [ident(part) for part in match.group(1).split(",")]
-    values_text = original[match.start(2):]
+    values_text = blank_sql(original[match.start(2):], comments_only=True)
     parts = re.split(r"\bon\s+conflict\b", values_text, maxsplit=1, flags=re.I)
     conflict = re.search(r"\bpublic\s*=\s*(true|false|excluded\s*\.\s*public)\b", parts[1], re.I) \
         if len(parts) > 1 else None
+    nothing = len(parts) > 1 and re.search(r"\bdo\s+nothing\b", parts[1], re.I)     # an existing bucket stays
     k = 0
     text = parts[0]
     while k < len(text):
@@ -686,7 +1015,7 @@ def _buckets(state, rel, lines, original, start, match):
         values = [part.strip() for part in split_top(text[k + 1:close])]
         row = dict(zip(names, values))
         bucket_id = row.get("id", "").strip("'")
-        if bucket_id:
+        if bucket_id and not (nothing and bucket_id in state.buckets):
             public = row.get("public", "false").lower() == "true"
             if conflict and not conflict.group(1).lower().startswith("excluded"):
                 public = public or conflict.group(1).lower() == "true"

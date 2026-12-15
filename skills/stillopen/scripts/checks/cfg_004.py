@@ -10,9 +10,13 @@
   from an error's message, details, hint or stack counts: the shape of a database error
   passed straight through.
   A stack trace is reported wherever it is sent. A message is not reported when the status
-  is a 4xx, which is how validation errors are answered.
+  is a 4xx, which is how validation errors are answered. Neither is reported when it is only
+  sent outside production: a ternary's or conditional expression's arm, or what follows && or
+  `and`, whose condition reads the environment (NODE_ENV, isDev, settings.DEBUG), or a response
+  under an if that holds only outside production (or after one that returns in production).
 - debug:
-  - Django DEBUG = True in a settings module that is not for development or tests;
+  - Django DEBUG = True in a settings module that is not for development or tests, unless a
+    settings module sets it otherwise (at its top level, or under an if for production);
   - FastAPI(debug=True) or Starlette(debug=True), which return tracebacks on server errors;
   - Flask app.run(debug=True) listening on every interface, whose debugger runs code.
 """
@@ -240,6 +244,195 @@ def _derived(tokens, match, caught, start, end):
     return found
 
 
+# Conditions that tell development from production: a comparison with an environment's name (NODE_ENV ===
+# "development", !== "production"), a flag named for it (isDev, __DEV__, DEBUG, isProd), negated or combined.
+_DEV_NAME = re.compile(r"(?i)^(?:__dev__|(?:is_?)?(?:dev|development|debug|local)(?:_?(?:mode|env))?)$")
+_PROD_NAME = re.compile(r"(?i)^(?:is_?)?(?:prod|production)(?:_?(?:mode|env))?$")
+_PROD_WORDS = frozenset(("production", "prod"))
+_DEV_WORDS = frozenset(("development", "dev", "local", "test"))
+_FLIP = {"dev": "prod", "prod": "dev", None: None}
+
+
+def _combine(readings, op):
+    """The reading of readings joined by && or ||: "dev" when it can hold only outside production, "prod" when it
+    holds in production, else None."""
+    if op == "and":
+        return "dev" if "dev" in readings else ("prod" if all(r == "prod" for r in readings) else None)
+    return "dev" if all(r == "dev" for r in readings) else ("prod" if "prod" in readings else None)
+
+
+def _word_reading(word, equal):
+    """The reading of a comparison of the environment's name with word (== when equal, else !=)."""
+    word = word.lower()
+    if word in _PROD_WORDS:
+        return "prod" if equal else "dev"
+    if word in _DEV_WORDS:
+        return "dev" if equal else "prod"
+    return None
+
+
+def _js_split(tokens, match, a, b, op):
+    """tokens[a:b] split at the top-level op, as (start, stop) ranges."""
+    parts, start, k = [], a, a
+    while k < b:
+        if jslex.is_punct(tokens[k], *jslex.OPEN) and k in match:
+            k = match[k] + 1
+            continue
+        if jslex.is_punct(tokens[k], op):
+            parts.append((start, k))
+            start = k + 1
+        k += 1
+    parts.append((start, b))
+    return parts
+
+
+def _js_reading(tokens, match, a, b):
+    """"dev" for a condition in tokens[a:b] that holds only outside production, "prod" for one that holds in
+    production, else None."""
+    while a < b and jslex.is_punct(tokens[a], "(") and match.get(a) == b - 1:
+        a, b = a + 1, b - 1
+    if a >= b:
+        return None
+    for op, name in (("||", "or"), ("&&", "and")):
+        parts = _js_split(tokens, match, a, b, op)
+        if len(parts) > 1:
+            return _combine([_js_reading(tokens, match, x, y) for x, y in parts], name)
+    if jslex.is_punct(tokens[a], "!"):
+        return _FLIP[_js_reading(tokens, match, a + 1, b)]
+    for op in ("===", "==", "!==", "!="):
+        parts = _js_split(tokens, match, a, b, op)
+        if len(parts) == 2:
+            words = [tokens[x].value for x, y in parts if y - x == 1 and tokens[x].kind == "str"]
+            if len(words) != 1 or any(_js_from_request(tokens, x, y) for x, y in parts):
+                return None
+            return _word_reading(words[0], op in ("===", "=="))
+    if all(t.kind == "name" or jslex.is_punct(t, ".", "?.") for t in tokens[a:b]) and tokens[b - 1].kind == "name" \
+            and not _js_from_request(tokens, a, b):
+        name = tokens[b - 1].value
+        return "dev" if _DEV_NAME.match(name) else ("prod" if _PROD_NAME.match(name) else None)
+    return None
+
+
+_REQUEST_PARTS = frozenset(("query", "body", "headers", "params", "searchParams", "cookies", "nextUrl", "url",
+                            "query_params", "path_params", "args", "form", "GET", "POST", "META", "COOKIES"))
+
+
+def _js_from_request(tokens, a, b):
+    """True when tokens[a:b] reads the request (req.query.debug): whoever sends it chooses it, so it tells nothing
+    about the environment."""
+    names = [t.value for t in tokens[a:b] if t.kind == "name"]
+    return bool(names) and (names[0] in _REQUEST_NAMES or bool(set(names) & _REQUEST_PARTS))
+
+
+def _js_arm_gated(tokens, match, s, e, pos):
+    """True when tokens[pos], in the expression tokens[s:e], is in a ternary's arm or after an && that only runs
+    outside production."""
+    question = [k for k in _js_tops(tokens, match, s, e) if jslex.is_punct(tokens[k], "?")]
+    if question and question[0] < pos:
+        q = question[0]
+        colon = [k for k in _js_tops(tokens, match, q + 1, e) if jslex.is_punct(tokens[k], ":")]
+        reading = _js_reading(tokens, match, s, q)
+        if colon and q < pos < colon[0]:
+            return reading == "dev"
+        if colon and pos > colon[0]:
+            return reading == "prod"
+        return False
+    ands = [k for k in _js_tops(tokens, match, s, e) if jslex.is_punct(tokens[k], "&&") and k < pos]
+    return any(_js_reading(tokens, match, s, d) == "dev" for d in ands)
+
+
+def _js_tops(tokens, match, a, b):
+    """Indices of the top-level tokens of tokens[a:b]."""
+    k = a
+    while k < b:
+        yield k
+        k = match[k] + 1 if jslex.is_punct(tokens[k], *jslex.OPEN) and k in match else k + 1
+
+
+def _js_gated(tokens, match, pos):
+    """True when tokens[pos] is only sent outside production: in a ternary's arm, or after an &&, whose condition
+    reads the environment (stack: NODE_ENV === "production" ? undefined : err.stack, ...(isDev && { stack })), at
+    any level of the brackets around it."""
+    while True:
+        opener = events.enclosing(tokens, match, pos)
+        a = opener + 1 if opener is not None else 0
+        b = match.get(opener, len(tokens)) if opener is not None else len(tokens)
+        s, e = a, b
+        while s < b:
+            e = jslex.scan_to_comma(tokens, s, b)
+            if pos < e or e >= b:
+                break
+            s = e + 1
+        if s < e and jslex.is_punct(tokens[s], "..."):
+            s += 1
+        if s + 1 < e and tokens[s].kind in ("name", "str") and jslex.is_punct(tokens[s + 1], ":"):
+            s += 2
+        if _js_arm_gated(tokens, match, s, e, pos):
+            return True
+        if opener is None:
+            return False
+        pos = opener
+
+
+def _js_branch_gated(tokens, match, i):
+    """True when the response at tokens[i] only runs outside production: in the statement of an if whose condition
+    holds only there, in the else of one that holds in production, or after a guard that returns or throws when it
+    does."""
+    level = events.enclosing(tokens, match, i)
+    while True:
+        start = level + 1 if level is not None else 0
+        for k in _js_tops(tokens, match, start, i):
+            token = tokens[k]
+            if token.kind != "name" or token.value not in ("if", "else"):
+                continue
+            if token.value == "else":
+                consequent = k + 1
+                head = _js_if_before(tokens, match, k)
+                if head is not None and consequent <= i < events.statement_end(tokens, match, consequent) \
+                        and _js_reading(tokens, match, head[0], head[1]) == "prod":
+                    return True
+                continue
+            if k + 1 >= len(tokens) or not jslex.is_punct(tokens[k + 1], "(") or (k + 1) not in match:
+                continue
+            close = match[k + 1]
+            end = events.statement_end(tokens, match, close + 1)
+            reading = _js_reading(tokens, match, k + 2, close)
+            if close < i < end and reading == "dev":
+                return True
+            if end <= i and reading == "prod" and _js_exits(tokens, match, close + 1, end) \
+                    and not (end < len(tokens) and tokens[end].value == "else"):
+                return True
+        if level is None:
+            return False
+        level = events.enclosing(tokens, match, level)
+
+
+def _js_if_before(tokens, match, at):
+    """The condition range of the if whose statement ends just before the else at tokens[at], else None."""
+    j = at - 1
+    if j >= 0 and jslex.is_punct(tokens[j], ";"):
+        j -= 1
+    if j >= 0 and jslex.is_punct(tokens[j], "}") and j in match:
+        j = match[j] - 1
+        if j >= 0 and jslex.is_punct(tokens[j], ")") and j in match and match[j] >= 1 \
+                and tokens[match[j] - 1].value == "if":
+            return match[j] + 1, j
+    return None
+
+
+def _js_exits(tokens, match, start, end):
+    """True when the statement tokens[start:end] returns or throws: it starts with one, or is a block holding one at
+    its own level."""
+    if start >= end:
+        return False
+    if tokens[start].value in ("return", "throw"):
+        return True
+    if jslex.is_punct(tokens[start], "{") and start in match:
+        return any(tokens[k].value in ("return", "throw") and tokens[k].kind == "name"
+                   for k in _js_tops(tokens, match, start + 1, match[start]))
+    return False
+
+
 def _js_leaks(tokens):
     match = events.pairs(tokens)
     catches = _catches(tokens, match)
@@ -247,6 +440,8 @@ def _js_leaks(tokens):
     for i in range(1, len(tokens) - 1):
         paren = _responder(tokens, match, i)
         if paren is None or paren not in match:
+            continue
+        if _js_branch_gated(tokens, match, i):
             continue
         args = tokens[paren + 1:match[paren]]
         status = _status(tokens, match, i, paren)
@@ -263,12 +458,16 @@ def _js_leaks(tokens):
 
 
 def _js_error_text(args, caught, status, client, derived):
-    """What error text a response's arguments carry, or None."""
+    """What error text a response's arguments carry, or None. Text only sent outside production (_js_gated) does not
+    count."""
     args = _plain(args)
     server = status.startswith("5")
+    match = events.pairs(args)
     fields = []
     for k, token in enumerate(args):
         if token.kind != "name" or (k and jslex.is_punct(args[k - 1], ".", "?.")):
+            continue
+        if _js_gated(args, match, k):
             continue
         dotted = k + 2 < len(args) and jslex.is_punct(args[k + 1], ".", "?.")
         fields.append((k, token, args[k + 2].value if dotted else None))
@@ -301,9 +500,95 @@ def _py_name(node):
     return ""
 
 
+def _py_reading(node):
+    """"dev" for a condition that holds only outside production (settings.DEBUG, ENV != "production",
+    os.getenv("DEBUG")), "prod" for one that holds in production, else None. What the request holds tells
+    nothing."""
+    if isinstance(node, ast.BoolOp):
+        return _combine([_py_reading(value) for value in node.values],
+                        "and" if isinstance(node.op, ast.And) else "or")
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+        return _FLIP[_py_reading(node.operand)]
+    if _py_from_request(node):
+        return None
+    if isinstance(node, ast.Compare) and len(node.ops) == 1:
+        op, sides = node.ops[0], [node.left, node.comparators[0]]
+        words = [side.value for side in sides if isinstance(side, ast.Constant) and isinstance(side.value, str)]
+        if isinstance(op, (ast.Eq, ast.NotEq)) and len(words) == 1:
+            return _word_reading(words[0], isinstance(op, ast.Eq))
+        listed = sides[1]
+        if isinstance(op, (ast.In, ast.NotIn)) and isinstance(listed, (ast.Tuple, ast.List, ast.Set)) and listed.elts \
+                and all(isinstance(item, ast.Constant) and isinstance(item.value, str) for item in listed.elts):
+            readings = [_word_reading(item.value, True) for item in listed.elts]
+            reading = "dev" if all(r == "dev" for r in readings) else (
+                "prod" if all(r == "prod" for r in readings) else None)
+            return reading if isinstance(op, ast.In) else _FLIP[reading]
+        return None
+    if isinstance(node, (ast.Name, ast.Attribute)):
+        name = _py_name(node)
+    elif isinstance(node, ast.Call) and _py_name(node.func) in ("getenv", "get") and node.args \
+            and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str) \
+            and any(isinstance(part, ast.Name) and part.id in ("os", "environ") or
+                    isinstance(part, ast.Attribute) and part.attr == "environ" for part in ast.walk(node.func)):
+        name = node.args[0].value      # os.getenv("DEBUG"), os.environ.get("DEBUG")
+    else:
+        return None
+    return "dev" if _DEV_NAME.match(name) else ("prod" if _PROD_NAME.match(name) else None)
+
+
+def _py_from_request(node):
+    return any(isinstance(part, ast.Name) and part.id in _REQUEST_NAMES or
+               isinstance(part, ast.Attribute) and part.attr in _REQUEST_PARTS for part in ast.walk(node))
+
+
+def _py_walk(node):
+    """ast.walk, less what is only sent outside production: the arm of a conditional expression, or what follows an
+    `and`, whose condition reads the environment ("trace": traceback.format_exc() if settings.DEBUG else None)."""
+    todo = [node]
+    while todo:
+        current = todo.pop(0)
+        if isinstance(current, ast.IfExp):
+            reading = _py_reading(current.test)
+            todo.extend([current.test] + ([] if reading == "dev" else [current.body])
+                        + ([] if reading == "prod" else [current.orelse]))
+        elif isinstance(current, ast.BoolOp) and isinstance(current.op, ast.And):
+            for value in current.values:
+                todo.append(value)
+                if _py_reading(value) == "dev":
+                    break
+        else:
+            todo.extend(ast.iter_child_nodes(current))
+        yield current
+
+
+def _py_gated(parents, node, stop):
+    """True when the statement holding node only runs outside production, up to the stop node: in the body of an
+    if that holds only there, in the else of one that holds in production, or after such an if that returns or
+    raises."""
+    child = node
+    parent = parents.get(id(child))
+    while parent is not None and child is not stop:
+        if isinstance(parent, ast.If):
+            reading = _py_reading(parent.test)
+            if (reading == "dev" and any(child is item for item in parent.body)) or (
+                    reading == "prod" and any(child is item for item in parent.orelse)):
+                return True
+        for field in ("body", "orelse", "finalbody", "handlers"):
+            items = getattr(parent, field, None)
+            if not isinstance(items, list) or not any(child is item for item in items):
+                continue
+            for item in items[:[k for k, x in enumerate(items) if x is child][0]]:
+                if isinstance(item, ast.If) and not item.orelse and _py_reading(item.test) == "prod" \
+                        and item.body and isinstance(item.body[-1], (ast.Return, ast.Raise)):
+                    return True
+        child, parent = parent, parents.get(id(parent))
+    return False
+
+
 def _py_error_text(node, caught):
-    """What error text node carries: the stack, str(e), repr(e), f"{e}", e.args, else None."""
-    for child in ast.walk(node):
+    """What error text node carries: the stack, str(e), repr(e), f"{e}", e.args, else None. What is only sent
+    outside production does not count (_py_walk)."""
+    for child in _py_walk(node):
         if isinstance(child, ast.Call):
             name = _py_name(child.func)
             if name in ("format_exc", "format_exception", "format_tb", "format_stack"):
@@ -371,7 +656,7 @@ def _py_leaks(tree):
                 target = node.exc
             elif isinstance(node, ast.Call) and _py_name(node.func) == "abort":
                 target = node
-            if target is None:
+            if target is None or _py_gated(parents, node, function):
                 continue
             what = _py_error_text(target, handler.name)
             if not what:
@@ -393,12 +678,31 @@ def _debug_assignments(tree):
             and any(isinstance(target, ast.Name) and target.id == "DEBUG" for target in node.targets)]
 
 
+def _production_debug_assignments(tree):
+    """`DEBUG = ...` assignments under a module-level if that holds in production (in its body) or only outside it
+    (in its else): if os.environ.get("DJANGO_ENV") == "production": DEBUG = False."""
+    found = []
+
+    def visit(statements, production):
+        for node in statements:
+            if isinstance(node, ast.If):
+                reading = _py_reading(node.test)
+                visit(node.body, production or reading == "prod")
+                visit(node.orelse, production or reading == "dev")
+            elif production and isinstance(node, ast.Assign) and any(
+                    isinstance(target, ast.Name) and target.id == "DEBUG" for target in node.targets):
+                found.append(node)
+    visit(getattr(tree, "body", []), False)
+    return found
+
+
 def debug_overridden(ctx):
-    """True when some settings module sets DEBUG to anything but True, so a base module's True is overridden."""
+    """True when some settings module sets DEBUG to anything but True, so a base module's True is overridden: at its
+    top level, or under an if that holds in production."""
     for rel in events.py_files(ctx):
         tree = ctx.py_ast(rel) if _settings_module(rel) else None
         if tree is not None and any(not (isinstance(node.value, ast.Constant) and node.value.value is True)
-                                    for node in _debug_assignments(tree)):
+                                    for node in _debug_assignments(tree) + _production_debug_assignments(tree)):
             return True
     return False
 

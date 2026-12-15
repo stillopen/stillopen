@@ -5,6 +5,7 @@ import contextlib
 import io
 import socket
 import threading
+import time
 import unittest
 from unittest import mock
 
@@ -273,6 +274,31 @@ class CertificateRuleTest(unittest.TestCase):
         results, _fragment, _site = p08("fixed", hosts=[])
         self.assertEqual(results["MAIL-003"]["reason"], "P-08 had no HTTPS host to read a certificate from: the "
                                                         "targets are not HTTPS, and no --host was given.")
+
+    def test_a_handshake_ends_at_the_deadline_however_many_addresses(self):
+        """A host whose addresses never answer cannot hold the scan: one deadline bounds connecting and the
+        handshake, where each address used to get the whole timeout (CPython already bounds the handshake itself)."""
+        class Hanging:
+            def __init__(self, *args):
+                self.timeout = None
+
+            def settimeout(self, value):
+                self.timeout = value
+
+            def connect(self, _where):
+                time.sleep(min(self.timeout or 2.0, 2.0))
+                raise socket.timeout("no answer")
+
+            def close(self):
+                pass
+
+        entries = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.0.2.%d" % n, 443)) for n in range(1, 9)]
+        started = time.monotonic()
+        with mock.patch.object(scan_dns, "TLS_DEADLINE", 1.0), \
+                mock.patch("socket.getaddrinfo", lambda *a, **k: entries), mock.patch("socket.socket", Hanging):
+            got = scan_dns.read_certificate("app.example", 443, 10, lambda: None)
+        self.assertEqual((got["der"], got["failure"]), (None, "TimeoutError"))
+        self.assertLess(time.monotonic() - started, 4)
 
     def test_the_real_reader(self):
         taken = []

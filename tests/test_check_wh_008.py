@@ -80,6 +80,35 @@ class RuleTest(unittest.TestCase):
                               "enabled_events": ["product.created", "price.updated"]}], {"route.ts": template})
         self.assertEqual(result["outcome"], "passed")
 
+    def test_events_handled_by_prefix(self):
+        """A reviewer's false positive: `event.type.startsWith("customer.subscription.")` handles them all."""
+        endpoint = [{"url": "https://app.example/hook", "livemode": True, "status": "enabled",
+                     "enabled_events": ["customer.subscription.updated", "customer.subscription.deleted"]}]
+        js = ('export async function POST(req: Request) {\n  const event = await verify(req);\n'
+              '  if (event.type.startsWith("customer.subscription.")) { await sync(event.data.object); }\n}\n')
+        self.assertEqual(self.check(endpoint, {"route.ts": js})["outcome"], "passed")
+        python = ("def hook(request):\n    event = verify(request)\n"
+                  "    if event['type'].startswith(('customer.subscription.', 'invoice.')):\n        sync(event)\n")
+        self.assertEqual(self.check([dict(endpoint[0], enabled_events=["customer.subscription.updated",
+                                                                       "invoice.paid"])], {"hook.py": python})["outcome"],
+                         "passed")
+        result = self.check([dict(endpoint[0], enabled_events=["customer.subscription.updated", "invoice.paid"])],
+                            {"route.ts": js})
+        self.assertEqual(result["findings"][0]["actually"],
+                         "The endpoint https://app.example/hook receives invoice.paid, which no code handles.")
+        for other in ('url.startsWith("c")', 'url.startsWith("http")', "url.startsWith(prefix)"):
+            with self.subTest(other):
+                code = js.replace('event.type.startsWith("customer.subscription.")', other)
+                self.assertEqual(self.check(endpoint, {"route.ts": code})["outcome"], "failed")
+        regex = js.replace('event.type.startsWith("customer.subscription.")', "/^customer\\.subscription\\./.test(event.type)")
+        self.assertEqual(self.check(endpoint, {"route.ts": regex})["outcome"], "passed")
+        narrow = js.replace('event.type.startsWith("customer.subscription.")',
+                            "/^customer\\.subscription\\.(created|deleted)$/.test(event.type)")
+        self.assertEqual(self.check(endpoint, {"route.ts": narrow})["outcome"], "failed", "more than a prefix")
+        commented = js.replace('  if (event.type.startsWith("customer.subscription.")) { await sync(event.data.object); }',
+                               '  // if (event.type.startsWith("customer.subscription.")) {}')
+        self.assertEqual(self.check(endpoint, {"route.ts": commented})["outcome"], "failed")
+
     def test_tunnels_are_test_hosts_and_words_must_match_whole(self):
         self.assertTrue(wh_008.test_host("https://ab12-1-2-3-4.ngrok-free.app/api/webhooks"))
         self.assertTrue(wh_008.test_host("https://dev.app.example/hook"))

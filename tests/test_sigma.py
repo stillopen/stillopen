@@ -88,10 +88,21 @@ class ValueTest(unittest.TestCase):
         self.assertTrue(match(sel({"referer": None}), {"referer": ""}))
         self.assertFalse(match(sel({"referer": None}), {"referer": "x"}))
         self.assertTrue(match(sel({"table|exists": True}), {"table": "profiles"}))
-        self.assertFalse(match(sel({"table|exists": True}), {"table": None}))
         self.assertTrue(match(sel({"table|exists": False}), {}))
+        self.assertFalse(match(sel({"table|exists": True}), {}))
         with self.assertRaises(sigma.RuleError):
             sigma.compile_detection(sel({"table|exists": "yes"}))
+
+    def test_exists_is_presence_whatever_the_value(self):
+        """The Sigma modifiers appendix: exists "only verifies the presence of a field, not its value, be it empty or
+        null"."""
+        for value in (None, "", [], "x", {"a": 1}):
+            with self.subTest(value=value):
+                self.assertTrue(match(sel({"table|exists": True}), {"table": value}))
+                self.assertFalse(match(sel({"table|exists": False}), {"table": value}))
+        self.assertTrue(match(sel({"user.plan|exists": True}), {"user": {"plan": None}}), "a nested null is there")
+        self.assertTrue(match(sel({"user.plan|exists": False}), {"user": {}}))
+        self.assertTrue(match(sel({"user.plan|exists": False}), {"user": None}))
 
     def test_cidr(self):
         self.assertTrue(match(sel({"ip|cidr": "198.51.100.0/24"}), {"ip": "198.51.100.23"}))

@@ -28,6 +28,7 @@ import calendar
 import datetime
 import socket
 import ssl
+import threading
 import time
 from urllib.parse import quote, urlsplit
 
@@ -36,6 +37,7 @@ from lib import certinfo, dnsnames, doh, finding, probing, trace
 
 DAY = 86400.0
 TLS_TIMEOUT = 10.0
+TLS_DEADLINE = 30.0     # seconds for one handshake, connecting included
 MAX_FAILURES = 3
 # OpenSSL's verify codes (X509_V_ERR_*), as ssl.SSLCertVerificationError.verify_code gives them.
 NOT_YET_VALID, EXPIRED, MISMATCH = 9, 10, 62
@@ -57,22 +59,32 @@ def read_certificate(host, port, timeout, take):
     except ssl.SSLCertVerificationError as exc:
         error = (exc.verify_code, exc.verify_message)
     except (OSError, ValueError) as exc:
-        return {"der": None, "error": None, "failure": type(exc).__name__}
+        return {"der": None, "error": None, "failure": probing.error_kind(exc)}
     take()
     try:
         return {"der": _handshake(host, port, timeout, False), "error": error, "failure": None}
     except (OSError, ValueError) as exc:
-        return {"der": None, "error": error, "failure": type(exc).__name__}
+        return {"der": None, "error": error, "failure": probing.error_kind(exc)}
 
 
 def _handshake(host, port, timeout, verify):
+    """The DER certificate of one handshake, connecting and handshaking within TLS_DEADLINE whatever the host does: a
+    host that answers a byte at a time, or has many addresses that never answer, cannot hold the scan."""
     context = ssl.create_default_context()
     if not verify:
         context.check_hostname = False
         context.verify_mode = ssl.CERT_NONE
-    with socket.create_connection((host, port), timeout=timeout) as sock:
-        with context.wrap_socket(sock, server_hostname=host) as tls:
-            return tls.getpeercert(binary_form=True)
+    end = time.monotonic() + TLS_DEADLINE
+    addresses = socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)
+    with probing.connect_within(addresses, timeout, end) as sock:
+        timer = threading.Timer(max(0.0, end - time.monotonic()), probing.shut, args=(sock,))
+        timer.daemon = True
+        timer.start()
+        try:
+            with context.wrap_socket(sock, server_hostname=host) as tls:
+                return tls.getpeercert(binary_form=True)
+        finally:
+            timer.cancel()
 
 
 def _targets(scan):
@@ -394,7 +406,7 @@ def _mail_003(scan, reads, stopped):
             problems, span = judge_certificate(cert, error, now)
         except (ValueError, OverflowError, OSError, TypeError) as exc:
             unread.append("%s:%d (the certificate could not be judged: %s)" % (item["host"], item["port"],
-                                                                              type(exc).__name__))
+                                                                              probing.error_kind(exc)))
             continue
         code = error[0] if error else None
         if not problems and code is not None:

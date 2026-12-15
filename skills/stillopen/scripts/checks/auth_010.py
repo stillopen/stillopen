@@ -9,10 +9,12 @@ has no role, or `public`, and its condition asks that someone is signed in) and 
 that decides its command lets every signed-in user through: USING for select and delete
 (and update), WITH CHECK for insert, either for all. A clause lets every signed-in user through
 when it is empty or true, or when, after the checks that only ask that someone is signed in
-(`auth.uid() is not null`, `auth.role() = 'authenticated'`), nothing in it refers to the user:
-no other `auth.` call (`auth.uid()` compared with a column, a claim of `auth.jwt()`) and no
-function (a membership helper). A condition on the row alone (`bucket_id = 'avatars'`) still
-lets every signed-in user through. With OR, one such branch is enough. Postgres's stored forms
+(`auth.uid() is not null`, `auth.role() = 'authenticated'`, `auth.jwt() ->> 'role' =
+'authenticated'`), nothing in it refers to the user: no other `auth.` call (`auth.uid()`
+compared with a column, a claim of `auth.jwt()`) and no function (a membership helper; string,
+null and time functions and Storage's name helpers do not count). A condition on the row alone
+(`bucket_id = 'avatars'`, `storage.extension(name) = 'jpg'`) still lets every signed-in user
+through. With OR, one such branch is enough. Postgres's stored forms
 (`( SELECT auth.uid() AS uid)`, casts) are read like the written ones. A clause that reads
 `is_anonymous` is a guard. Restrictive policies grant nothing and are never reported, and a
 restrictive policy that reads `is_anonymous` for the same table and command covers the
@@ -38,9 +40,17 @@ MAX_SHOWN = 10
 _SELECTED = re.compile(r"\(\s*select\s+(auth\s*\.\s*\w+\s*\(\s*\))\s*(?:as\s+\w+\s*)?\)", re.I)
 _CAST = re.compile(r"::\s*[a-z_]+(?:\[\])?", re.I)
 _SIGNED_IN = re.compile(r"auth\.(?:uid|jwt)\(\)\s*is\s+not\s+null|auth\.role\(\)\s*=\s*'authenticated'"
-                        r"|'authenticated'\s*=\s*auth\.role\(\)", re.I)
+                        r"|'authenticated'\s*=\s*auth\.role\(\)"
+                        r"|\(\s*auth\.jwt\(\)\s*->>\s*'role'\s*\)\s*=\s*'authenticated'"
+                        r"|auth\.jwt\(\)\s*->>\s*'role'\s*=\s*'authenticated'", re.I)
 _STRING = re.compile(r"'(?:[^']|'')*'")
-_CALL = re.compile(r"\b(?!(?:and|or|not|in|is|exists|any|all)\b)[a-z_][\w.]*\s*\(", re.I)
+# A call can stand for a membership helper that reads the user; Postgres's string, null and time functions and
+# Supabase Storage's name helpers (storage.foldername, extension, filename) and operation checks cannot.
+_NOT_ABOUT_THE_USER = (r"lower|upper|coalesce|nullif|length|char_length|trim|btrim|ltrim|rtrim|now|date_trunc"
+                       r"|cardinality|array_length|storage\.(?:foldername|extension|filename|allow_only_operation"
+                       r"|allow_any_operation)")
+_CALL = re.compile(r"(?<![\w.])(?!(?:and|or|not|in|is|exists|any|all)\b)(?!(?:%s)\s*\()[a-z_][\w.]*\s*\("
+                   % _NOT_ABOUT_THE_USER, re.I)
 _ANONYMOUS = re.compile(r"is_anonymous", re.I)
 
 

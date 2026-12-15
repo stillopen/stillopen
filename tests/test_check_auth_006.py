@@ -41,6 +41,37 @@ class RuleTest(unittest.TestCase):
                "create function is_admin() returns boolean as $$ select raw_user_meta_data->>'role' = 'admin' $$;\n")
         self.assertEqual([line for line, _h in self.shapes({"supabase/migrations/1.sql": sql})], [2, 3])
 
+    def test_metadata_destructured_or_kept_in_a_name(self):
+        cases = {
+            "destructured": ('const { role } = user.user_metadata;\nif (role === "admin") open();\n', 1),
+            "default": ('const { role = "user", ...rest } = session?.user?.user_metadata ?? {};\n', 1),
+            "alias": ('const meta = user.user_metadata;\nif (meta.role === "admin") open();\n', 2),
+            "alias_destructured": ("const meta = user.user_metadata;\nconst { role } = meta;\n", 2),
+        }
+        for name, (source, line) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(where(self.check({"a.ts": source})), [("a.ts", line)])
+        python = "def is_admin(user):\n    meta = user.user_metadata or {}\n    return meta.get('role') == 'admin'\n"
+        self.assertEqual(where(self.check({"a.py": python})), [("a.py", 3)])
+        for source in ("const { full_name, avatar_url } = user.user_metadata;\n",
+                       "const meta = user.user_metadata;\nconst name = meta.full_name;\n"):
+            with self.subTest(source):
+                self.assertEqual(self.check({"a.ts": source})["outcome"], "passed")
+
+    def test_migrations_that_move_the_role_out(self):
+        moved = ("update auth.users set raw_app_meta_data = raw_app_meta_data\n"
+                 "  || jsonb_build_object('role', raw_user_meta_data->>'role');\n"
+                 "update auth.users set raw_user_meta_data = raw_user_meta_data - 'role';\n")
+        self.assertEqual(self.check({"supabase/migrations/2.sql": moved})["outcome"], "passed")
+        # The same copy in a trigger runs for every new sign-up, so the user still picks their role.
+        trigger = ("create function public.handle_new_user() returns trigger as $$\nbegin\n"
+                   "  insert into public.profiles (id, role) values (new.id, new.raw_user_meta_data->>'role');\n"
+                   "  return new;\nend;\n$$ language plpgsql security definer;\n")
+        self.assertEqual(where(self.check({"supabase/migrations/1.sql": trigger})), [("supabase/migrations/1.sql", 3)])
+        view = "create view admins as select id from auth.users where raw_user_meta_data->>'role' = 'admin';\n"
+        self.assertEqual(where(self.check({"supabase/migrations/3.sql": view + moved})),
+                         [("supabase/migrations/3.sql", 1)])
+
     def test_safe_metadata_and_display_names_pass(self):
         for source in ('if (user.app_metadata.role === "admin") open();\n',
                        'const name = user.user_metadata.full_name;\n',
@@ -60,6 +91,23 @@ class RuleTest(unittest.TestCase):
                 self.assertEqual(self.check({"a.ts": source})["outcome"], "failed")
         python = "ADMINS = {'a@acme.example'}\n\ndef can_refund(user):\n    return user.email in ADMINS\n"
         self.assertEqual(where(self.check({"a.py": python})), [("a.py", 4)])
+
+    def test_email_compared_with_the_admin_address_setting(self):
+        for source in ("export function isAdmin(user) {\n  return user.email === process.env.ADMIN_EMAIL;\n}\n",
+                       "if (user.email.toLowerCase() === ADMIN_EMAIL.toLowerCase()) open();\n",
+                       'if (process.env.ADMIN_EMAILS?.split(",").includes(session.user.email)) open();\n'):
+            with self.subTest(source):
+                self.assertEqual(self.check({"a.ts": source})["outcome"], "failed")
+        for source in ("def is_admin(user):\n    return user.email == os.environ['ADMIN_EMAIL']\n",
+                       "def can(user):\n    return user.email in settings.ADMIN_EMAILS\n",
+                       "def can(user):\n    return user.email in os.getenv('ADMIN_EMAILS', '').split(',')\n"):
+            with self.subTest(source):
+                self.assertEqual(where(self.check({"a.py": source})), [("a.py", 2)])
+        for files in ({"a.ts": "if (user.email === process.env.SUPPORT_EMAIL) notify();\n"},
+                      {"a.ts": "if (user.email === org.owner_email) showBadge();\n"},
+                      {"a.py": "def notify(user):\n    return user.email == settings.SUPPORT_EMAIL\n"}):
+            with self.subTest(files):
+                self.assertEqual(self.check(files)["outcome"], "passed")
 
     def test_emails_outside_admin_decisions_pass(self):
         source = ('export function sendInvite(user) {\n  if (user.email === "test@acme.example") return;\n'
@@ -88,6 +136,15 @@ class RuleTest(unittest.TestCase):
         self.assertEqual(self.check({"a.ts": js})["outcome"], "passed")
         denied = 'if (!ADMINS.length || ADMINS.includes(id) === false) {\n  return res.status(403).end();\n}\n'
         self.assertEqual(self.check({"b.ts": denied})["outcome"], "passed")
+        for source in ('if (!ADMIN_IDS.length || ADMIN_IDS.indexOf(user.id) === -1) redirect("/");\n',
+                       'if (!ADMINS.length || ADMINS.indexOf(id) < 0) notFound();\n',
+                       'if (ADMINS.length === 0 || ADMINS.includes(id) === false) {\n  redirect("/");\n}\n'):
+            with self.subTest(source):
+                self.assertEqual(self.check({"c.ts": source})["outcome"], "passed")
+        for source in ('if (!ADMIN_IDS.length || ADMIN_IDS.indexOf(user.id) !== -1) return true;\n',
+                       'if (!ADMINS.length || ADMINS.includes(id) === true) return true;\n'):
+            with self.subTest(source):
+                self.assertEqual(where(self.check({"c.ts": source})), [("c.ts", 1)])
 
     def test_feature_flags_are_not_auth_bypasses(self):
         self.assertEqual(self.check({"a.ts": 'const show = process.env.NEXT_PUBLIC_SHOW_LOGIN ?? "true";\n'})["outcome"],

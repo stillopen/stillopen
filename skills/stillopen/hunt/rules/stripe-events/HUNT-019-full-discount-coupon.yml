@@ -1,9 +1,10 @@
 title: Coupon or promotion code for 100% off created
 id: 36911a8c-9ffd-57fb-aad0-236d202b7050
 status: experimental
-description: Detects a coupon or promotion code created with 100% off. If you did not make it, someone else can act in your Stripe account.
+description: Detects a coupon or promotion code created with 100% off in live mode. If you did not make it, someone else can act in your Stripe account. Stripe's percent_off is a number with decimals (100.0 as well as 100), so it is compared as a number. Test mode (sandbox) coupons, which teams make to test checkout, are left out.
 references:
     - https://docs.stripe.com/billing/subscriptions/coupons
+    - https://docs.stripe.com/changelog/2018-07-27/coupons-use-floats-specify-percent-off
 author: stillopen
 date: 2026-12-04
 tags:
@@ -17,8 +18,10 @@ detection:
         type:
             - coupon.created
             - promotion_code.created
-        percent_off: 100
-    condition: selection
+        percent_off|gte: 100
+    sandbox:
+        livemode: false
+    condition: selection and not sandbox
 falsepositives:
     - A free coupon your team made on purpose, for testing or for a partner
 level: high

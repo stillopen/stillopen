@@ -418,16 +418,24 @@ class WritersTest(unittest.TestCase):
         self.assertNotEqual(read(page), SENTINEL)
 
     def test_a_dangling_gitignore_link_is_not_written_through(self):
+        """A .gitignore that is a link, even one that leads nowhere, is never written through, and no log is written
+        beside it: git does not read a .gitignore that is a link, so the raw logs would not be kept out of git."""
         logs = os.path.join(self.work, "logs2")
         os.makedirs(logs)
-        ignore = os.path.join(logs, ".gitignore")
-        with mock.patch.object(os.path, "lexists", lambda path: os.path.abspath(path) == os.path.abspath(ignore)):
-            base.ensure_gitignore(logs)
-        self.assertFalse(os.path.exists(ignore), "something stood there (a link to nowhere): it was left alone")
-        out = vercel.collect(FakeRunner(vercel_handler([[NOW - 60]])),
-                             argparse.Namespace(vercel_project="acme-web", vercel_activity=False, vercel_scope=None),
-                             NOW - 3600, NOW, logs, lambda s: None)
-        self.assertEqual(out[0]["rows"], 1)
+        ignore = os.path.abspath(os.path.join(logs, ".gitignore"))
+        stood, real_lstat, real_link = os.lstat(logs), base.outfile._lstat, base.outfile.link_at
+        args = argparse.Namespace(vercel_project="acme-web", vercel_activity=False, vercel_scope=None)
+        with mock.patch.object(base.outfile, "_lstat", lambda path: stood if os.path.abspath(path) == ignore
+                               else real_lstat(path)), \
+                mock.patch.object(base.outfile, "link_at", lambda path: os.path.abspath(path) == ignore
+                                  or real_link(path)):
+            with self.assertRaises(base.outfile.LinkedOutput):
+                base.ensure_gitignore(logs)
+            with self.assertRaises(base.outfile.LinkedOutput):
+                vercel.collect(FakeRunner(vercel_handler([[NOW - 60]])), args, NOW - 3600, NOW, logs, lambda s: None)
+        self.assertEqual(os.listdir(logs), [], "nothing was written through it, nor beside it")
+        out = vercel.collect(FakeRunner(vercel_handler([[NOW - 60]])), args, NOW - 3600, NOW, logs, lambda s: None)
+        self.assertEqual(out[0]["rows"], 1, "control: without the link the same run works")
 
     def test_hunt(self):
         logs = os.path.join(self.work, "logs")

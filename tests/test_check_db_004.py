@@ -65,6 +65,26 @@ class FirestoreTest(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(check({RULES: firestore(body)})["outcome"], "passed")
 
+    def test_joined_signed_in_checks_and_wildcard_paths(self):
+        joined = {
+            "two_checks": "    match /posts/{id} {\n      allow update: if request.auth != null && request.auth.uid "
+                          "!= null;\n    }\n",
+            "helper": "    function isSignedIn() { return request.auth != null && request.auth.uid != null; }\n"
+                      "    match /posts/{id} {\n      allow delete: if isSignedIn();\n    }\n",
+            "every_top_level_document": "    match /{collection}/{doc} {\n      allow read: if true;\n    }\n",
+        }
+        for name, body in joined.items():
+            with self.subTest(name):
+                self.assertEqual(check({RULES: firestore(body)})["outcome"], "failed")
+        owner = "    match /posts/{id} {\n      allow update: if request.auth != null && (request.auth.uid != null " \
+                "&& request.auth.uid == resource.data.owner);\n    }\n"
+        self.assertEqual(check({RULES: firestore(owner)})["outcome"], "passed")
+        one_collection = "    match /posts/{doc} {\n      allow read: if true;\n    }\n"
+        self.assertEqual(check({RULES: firestore(one_collection)})["outcome"], "passed")
+        named_bucket = ("rules_version = '2';\nservice firebase.storage {\n  match /b/demo-app.appspot.example/o {\n"
+                        "    match /{allPaths=**} {\n      allow read: if true;\n    }\n  }\n}\n")
+        self.assertEqual(where(check({"storage.rules": named_bucket})), [("storage.rules", 5)])
+
     def test_storage_and_firebase_json_paths(self):
         storage = ("rules_version = '2';\nservice firebase.storage {\n  match /b/{bucket}/o {\n"
                    "    match /{allPaths=**} {\n      allow read, write: if request.auth != null;\n    }\n  }\n}\n")
@@ -97,6 +117,26 @@ class RealtimeDatabaseTest(unittest.TestCase):
                      '    ".read": true,\n    ".write": true\n  }\n}\n')
         self.assertEqual(where(check({"database.rules.json": commented})),
                          [("database.rules.json", 5), ("database.rules.json", 6)])
+
+    def test_time_limited_and_wildcard_roots(self):
+        """`now` is milliseconds since the epoch (Firebase's Realtime Database rules reference), so `now < N` lets
+        everyone through until N; a $wildcard at the root reaches every top-level path."""
+        until = '{\n  "rules": {\n    ".read": "now < 1798761600000",  // 2027-1-1\n    ".write": "%s"\n  }\n}\n'
+        result = check({"database.rules.json": until % "now < 1798761600000"})
+        self.assertEqual(where(result), [("database.rules.json", 3), ("database.rules.json", 4)])
+        self.assertIn("until 2027-01-01", result["findings"][1]["actually"])
+        expired = until.replace("1798761600000", "1704067200000") % "now < 1704067200000"
+        self.assertEqual(check({"database.rules.json": expired})["outcome"], "passed")
+        flipped = '{"rules": {"orders": {".write": "1798761600000 > now"}}}'
+        self.assertEqual(check({"database.rules.json": flipped})["outcome"], "failed")
+        child_read = '{"rules": {"orders": {".read": "now < 1798761600000"}}}'
+        self.assertEqual(check({"database.rules.json": child_read})["outcome"], "passed", "one path's reads")
+        for name, rules in (("open", '{"rules": {"$any": {".read": true}}}'),
+                            ("signed_in", '{"rules": {"$top": {"$id": {".read": "auth != null"}}}}')):
+            with self.subTest(name):
+                self.assertEqual(check({"database.rules.json": rules})["outcome"], "failed")
+        one_path = '{"rules": {"users": {"$uid": {".read": true}}}}'
+        self.assertEqual(check({"database.rules.json": one_path})["outcome"], "passed")
 
     def test_odd_json_does_not_raise(self):
         for text in ('{"rules": {"x": [1, 2]}}', '{"rules": {"x": [[1, 2]]}}', "[1]", '{"rules": [1]}', "null"):

@@ -64,7 +64,7 @@
   };
 
   SO.csvCell = function (value) {
-    var text = value === null || value === undefined ? "" : String(value);
+    var text = value === null || value === undefined ? "" : SO.shown(value);
     if (/^[=+\-@\t\r]/.test(text)) text = "'" + text;
     return "\"" + text.replace(/"/g, "\"\"") + "\"";
   };
@@ -176,7 +176,7 @@
     if (row.hit) parts.push(row.hit.rule, JSON.stringify(row.hit.group));
     if (row.step && row.step.location) parts.push(row.step.location.snippet);
     if (row.step) parts = parts.concat(row.step.searched);
-    return parts.join(" ").toLowerCase();
+    return SO.shown(parts.join(" ")).toLowerCase();
   }
 
   SO.secRoutes.explorer = function (arg, params) {
@@ -189,7 +189,7 @@
       if (findingSelect) findingSelect.value = "";
     }
     ruleChip.hidden = !state.rule;
-    ruleChip.firstChild.textContent = "Rule " + state.rule;
+    ruleChip.firstChild.textContent = SO.shown("Rule " + state.rule);
     draw();
   };
 
@@ -344,8 +344,15 @@
   SO.selftests.push(
     {name: "csv_formula", run: function () { return SO.csvCell("=HYPERLINK(\"x\")") === "\"'=HYPERLINK(\"\"x\"\")\""; }},
     {name: "csv_prefixes", run: function () {
-      return ["+1", "-1", "@a", "\tx", "\rx"].every(function (v) { return SO.csvCell(v).charAt(1) === "'"; }) &&
-        SO.csvCell("plain, text") === "\"plain, text\"";
+      /* A carriage return is written out by name (csv_hidden), which no spreadsheet reads as a formula. */
+      return ["+1", "-1", "@a", "\tx"].every(function (v) { return SO.csvCell(v).charAt(1) === "'"; }) &&
+        SO.csvCell("\rx") === "\"[U+000D]x\"" && SO.csvCell("plain, text") === "\"plain, text\"";
+    }},
+    {name: "csv_hidden", run: function () {
+      /* A bidirectional control or a tag character is written out, as on the page, so a spreadsheet cannot show a
+         log value reversed or carry hidden text; one at the start does not hide a formula either. */
+      return SO.csvCell("a\u202Eb") === "\"a[U+202E]b\"" && SO.csvCell("\uDB40\uDC41") === "\"[U+E0041]\"" &&
+        SO.csvCell("\u200B=1+1") === "\"[U+200B]=1+1\"" && SO.csvCell("a\u001B[2Jb") === "\"a[U+001B][2Jb\"";
     }},
     {name: "curl_quoting", run: function () { return SO.curl("https://x.example/?a='b'") === "curl -i 'https://x.example/?a='\\''b'\\'''"; }},
     {name: "explorer_rows", run: function () {

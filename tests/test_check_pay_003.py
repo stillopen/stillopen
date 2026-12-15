@@ -87,5 +87,38 @@ class RuleTest(unittest.TestCase):
         self.assertEqual(self.check({"plans.py": safe})["outcome"], "passed")
 
 
+class FailClosedTest(unittest.TestCase):
+    """The review of catch_true: where a true answer denies access, a catch that returns true fails closed."""
+
+    JS = ("export async function %s(userId) {\n  try {\n    return compute(await getSubscription(userId));\n"
+          "  } catch {\n    return true;\n  }\n}\n")
+    PY = "def %s(user_id):\n    try:\n        return compute(get_subscription(user_id))\n    except Exception:\n        return True\n"
+
+    def outcome(self, files):
+        with TempProject(files) as root:
+            return run_check(pay_003, root)["outcome"]
+
+    def test_denials_pass(self):
+        for name in ("hasReachedPlanLimit", "isFeatureLocked", "isOverPlanQuota", "isPlanLimitReached", "hasNoAccess",
+                     "isNotPro", "isPlanRestricted", "isBlockedByPlan"):
+            with self.subTest(name):
+                self.assertEqual(self.outcome({"lib/plan.ts": self.JS % name}), "passed")
+        for name in ("is_over_plan_quota", "has_reached_plan_limit", "is_subscription_expired"):
+            with self.subTest(name):
+                self.assertEqual(self.outcome({"plan.py": self.PY % name}), "passed")
+        promise = ("export async function isFeatureLocked(u) {\n"
+                   "  return await lookupPlan(u).then((p) => p === \"free\").catch(() => true);\n}\n")
+        self.assertEqual(self.outcome({"a.ts": promise}), "passed")
+
+    def test_grants_still_fail(self):
+        for name in ("isPro", "hasAccess", "isWithinPlanLimit", "hasActiveSubscription", "isNotPlanLocked",
+                     "canAccessPremium", "isFreeTrialActive"):
+            with self.subTest(name):
+                self.assertEqual(self.outcome({"lib/plan.ts": self.JS % name}), "failed")
+        self.assertEqual(self.outcome({"plan.py": self.PY % "is_not_plan_limited"}), "failed", "two denials cancel")
+        self.assertEqual(pay_003.denies("hasReachedPlanLimit"), True)
+        self.assertEqual(pay_003.denies("isNotOverQuota"), False)
+
+
 if __name__ == "__main__":
     unittest.main()

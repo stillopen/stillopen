@@ -32,6 +32,14 @@ class TokenizeTest(unittest.TestCase):
         toks = jslex.tokenize("a\n/* one\ntwo */\n`x\ny`\nb")
         self.assertEqual([(t.value, t.line) for t in toks], [("a", 1), ("x\ny", 4), ("b", 6)])
 
+    def test_an_apostrophe_in_jsx_text_opens_no_string(self):
+        tokens = jslex.tokenize("const el = <p>Don't {user.email}, it's yours</p>; const s = 'ok';")
+        self.assertEqual([t.value for t in tokens if t.kind == "str"], ["ok"])
+        self.assertIn("email", [t.value for t in tokens if t.kind == "name"])
+        for src, text in (("return'x'", "x"), ("import a from'x'", "x"), ("case'a':", "a"), ("y?'a':'b'", "a")):
+            with self.subTest(src):
+                self.assertIn(("str", text), kinds_values(src))
+
     def test_unterminated_string_stops_at_line_end(self):
         toks = kinds_values("<p>Don't panic</p>\nconst k = 1")
         self.assertIn(("name", "const"), toks)

@@ -6,10 +6,13 @@ PUBLIC, and Supabase grants it on functions in `public` to `anon` and `authentic
 they can be called at /rest/v1/rpc/<name> with the public key.
 
 Code: the migrations, replayed in order. A SECURITY DEFINER function in `public` (trigger
-functions aside) is reported while `anon` or `authenticated` can still run it. A revoke
-naming those roles (or `revoke ... on all functions in schema public`) closes it, and a
-later grant opens it again; a revoke from `public` alone does not, since Supabase grants
-the roles directly. A definer function without a pinned search_path gets a note.
+functions aside) is reported while `anon` or `authenticated` can still run it, by its own
+grant or by public's: each overload apart, as PostgreSQL keeps its privileges. A revoke
+(on the function, a list of functions or all functions in the schema) closes it only when
+it names those roles and `public` too, as Supabase documents, and a later grant opens it
+again; so do default privileges (a global revoke from public, a per-schema one from the
+roles). A function dropped, moved out of `public` or made security invoker is not
+reported. A definer function without a pinned search_path gets a note.
 Snapshot: live functions with security_definer and anon or authenticated in executable_by.
 A function the code already reports is not reported twice.
 """
@@ -33,14 +36,16 @@ def run(ctx, spec):
     findings = []
     reported = set()
     state = migrations.read(ctx)
-    for key, function in sorted(state.functions.items()):
-        if key[0] != "public" or not function.definer or function.returns in _NOT_CALLABLE:
+    for key, overloads in sorted(state.definitions.items()):
+        if key[0] != "public":
             continue
-        callers = [role for role in migrations.DIRECT_ROLES if function.executable.get(role)]
-        if not callers:
-            continue
-        reported.add(key)
-        findings.append(_code_finding(ctx, spec, key, function, callers))
+        for function in overloads.values():         # each overload holds its own privileges
+            callers = function.callers()
+            if not function.definer or function.returns in _NOT_CALLABLE or not callers:
+                continue
+            reported.add(key)
+            findings.append(_code_finding(ctx, spec, key, function, callers))
+            break
     unknown = None
     snapshot = ctx.snapshot("supabase")
     items = snapshot.get("items") if isinstance(snapshot, dict) and isinstance(snapshot.get("items"), dict) else {}
@@ -61,11 +66,16 @@ def _shape(callers):
 def _code_finding(ctx, spec, key, function, callers):
     here = ctx.location(function.file, function.line)
     who = " and ".join(callers)
+    if any(function.executable.get(role) for role in callers):
+        missing = trace.step("missing", "EXECUTE is never revoked from %s" % who,
+                             searched=["revoke execute on function %s.%s(...) from anon, authenticated" % key])
+    else:
+        missing = trace.step("missing", "EXECUTE is revoked from %s but not from public, which every role belongs to"
+                             % who, searched=["revoke execute on function %s.%s(...) from public" % key])
     steps = [
         trace.step("flaw", "%s.%s runs with its owner's rights (SECURITY DEFINER), which skip row-level security"
                    % key, here),
-        trace.step("missing", "EXECUTE is never revoked from %s" % who,
-                   searched=["revoke execute on function %s.%s(...) from anon, authenticated" % key]),
+        missing,
     ]
     if not function.search_path:
         steps.append(trace.step("note", "Its search_path is not pinned either; Supabase advises set search_path = ''"))

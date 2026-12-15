@@ -1,9 +1,10 @@
 title: Burst of failed card payments
 id: 3fd9d731-f4f2-5920-b33e-5128a18fae5e
 status: experimental
-description: Detects 20 or more failed charges within 10 minutes. Card testers use small payments to find which stolen cards still work.
+description: Detects 20 or more failed live-mode charges within 10 minutes. Card testers use small payments to find which stolen cards still work. Test mode (sandbox) charges are left out, since they move no money and a test suite paying with Stripe's decline test cards fails charges in bursts.
 references:
     - https://docs.stripe.com/disputes/prevention/card-testing
+    - https://docs.stripe.com/testing
 author: stillopen
 date: 2026-12-04
 tags:
@@ -24,7 +25,7 @@ title: Failed charge
 id: cd36b97c-4571-5cc2-afc5-c6cd47e723a1
 name: stillopen_charge_failed
 status: experimental
-description: A Stripe charge that failed.
+description: A live-mode Stripe charge that failed.
 author: stillopen
 date: 2026-12-04
 logsource:
@@ -33,5 +34,7 @@ logsource:
 detection:
     selection:
         type: charge.failed
-    condition: selection
+    sandbox:
+        livemode: false
+    condition: selection and not sandbox
 level: informational

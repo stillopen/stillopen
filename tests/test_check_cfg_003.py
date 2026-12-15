@@ -36,6 +36,41 @@ class RuleTest(unittest.TestCase):
         css = "export default defineConfig({\n  css: { devSourcemap: true },\n  esbuild: { sourcemap: true },\n});\n"
         self.assertEqual(self.check({"vite.config.ts": css})["outcome"], "passed")
 
+    def test_maps_sentry_deletes_after_the_build(self):
+        """Reported: productionBrowserSourceMaps with withSentryConfig told to delete the client maps."""
+        base = ('import { withSentryConfig } from "@sentry/nextjs";\n'
+                "const nextConfig = { productionBrowserSourceMaps: true };\n")
+        cases = {
+            "deleteSourcemapsAfterUpload": ("export default withSentryConfig(nextConfig, { org: \"o\", sourcemaps: "
+                                            "{ deleteSourcemapsAfterUpload: true } });\n", "passed"),
+            "delete": ("export default withSentryConfig(nextConfig, { sourcemaps: { delete: true } });\n", "passed"),
+            "options kept in a name": ("const sentryOptions = { silent: true, sourcemaps: { delete: true } };\n"
+                                       "export default withSentryConfig(nextConfig, sentryOptions);\n", "passed"),
+            "delete: false": ("export default withSentryConfig(nextConfig, { sourcemaps: { delete: false } });\n",
+                              "failed"),
+            "disabled": ("export default withSentryConfig(nextConfig, { sourcemaps: { disable: true, "
+                         "deleteSourcemapsAfterUpload: true } });\n", "failed"),
+            "no upload": ("export default withSentryConfig(nextConfig, { sourcemaps: { upload: false, "
+                          "deleteSourcemapsAfterUpload: true } });\n", "failed"),
+            "Sentry's defaults": ("export default withSentryConfig(nextConfig, { org: \"o\" });\n", "failed"),
+            "files listed instead": ("export default withSentryConfig(nextConfig, { sourcemaps: "
+                                     "{ filesToDeleteAfterUpload: [\".next/static/**/*.map\"] } });\n", "failed"),
+            "in a comment": ("// export default withSentryConfig(nextConfig, { sourcemaps: { delete: true } });\n"
+                             "export default nextConfig;\n", "failed"),
+        }
+        for name, (tail, expected) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.check({"next.config.mjs": base + tail})["outcome"], expected)
+
+    def test_vite_maps_sentry_deletes(self):
+        vite = ('import { sentryVitePlugin } from "@sentry/vite-plugin";\nexport default defineConfig({\n'
+                "  build: { sourcemap: true },\n  plugins: [sentryVitePlugin({ org: \"o\"%s })],\n});\n")
+        for options, expected in ((", sourcemaps: { delete: true }", "passed"), ("", "failed"),
+                                  (", sourcemaps: { delete: false }", "failed"),
+                                  (", sourcemaps: { deleteSourcemapsAfterUpload: true }", "failed")):
+            with self.subTest(options):
+                self.assertEqual(self.check({"vite.config.ts": vite % options})["outcome"], expected)
+
     def test_settings_elsewhere_and_off_pass(self):
         self.assertEqual(self.check({"next.config.js": "module.exports = { productionBrowserSourceMaps: false };\n",
                                      "lib/notes.ts": "const productionBrowserSourceMaps = true;\n"})["outcome"],

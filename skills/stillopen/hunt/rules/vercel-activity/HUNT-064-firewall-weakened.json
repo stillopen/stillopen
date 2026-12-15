@@ -9,7 +9,9 @@
     "placeholders": {},
     "match": [
       {"createdAt": 1796464800000, "id": "uev_00022", "principal": {"email": "intruder.example@acme.example", "type": "user", "username": "intruder_example"}, "principalId": "usr_int001", "text": "intruder_example created a firewall bypass for 203.0.113.0/24", "tokenId": "tkn_int001", "type": "firewall-bypass-created", "userId": "usr_int001", "viaIds": []},
-      {"createdAt": 1796464860000, "id": "uev_00023", "principal": {"email": "intruder.example@acme.example", "type": "user", "username": "intruder_example"}, "principalId": "usr_int001", "text": "intruder_example disabled Attack Challenge Mode", "tokenId": "tkn_int001", "type": "attack-mode-disabled", "userId": "usr_int001", "viaIds": []}
+      {"createdAt": 1796464860000, "id": "uev_00023", "principal": {"email": "intruder.example@acme.example", "type": "user", "username": "intruder_example"}, "principalId": "usr_int001", "text": "intruder_example disabled Attack Challenge Mode", "tokenId": "tkn_int001", "type": "attack-mode-disabled", "userId": "usr_int001", "viaIds": []},
+      {"createdAt": 1796465040000, "id": "uev_00902", "principal": {"email": "intruder.example@acme.example", "type": "user", "username": "intruder_example"}, "principalId": "usr_int001", "text": "intruder_example created a conditional firewall bypass", "tokenId": "tkn_int001", "type": "firewall-conditional-bypass-created", "userId": "usr_int001", "viaIds": []},
+      {"createdAt": 1796465100000, "id": "uev_00903", "principal": {"email": "intruder.example@acme.example", "type": "user", "username": "intruder_example"}, "principalId": "usr_int001", "text": "intruder_example removed the team's IP blocking rules", "tokenId": "tkn_int001", "type": "team-ip-blocking-rules-removed", "userId": "usr_int001", "viaIds": []}
     ],
     "no_match": [
       {"createdAt": 1796464800000, "id": "uev_00024", "principal": {"email": "owner.example@acme.example", "type": "user", "username": "owner_example"}, "principalId": "usr_own001", "text": "owner_example enabled Attack Challenge Mode", "tokenId": "tkn_own001", "type": "attack-mode-enabled", "userId": "usr_own001", "viaIds": []},

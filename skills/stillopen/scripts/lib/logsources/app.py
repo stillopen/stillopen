@@ -5,6 +5,7 @@ tried last, so it only takes records no other source recognises. The app chooses
 events it logs, so a rule that names an event these logs never had is reported as
 unable to see it, not as quiet.
 """
+from lib.fieldpath import leaves
 from lib.logsources.base import Source, clean
 from lib.timeparse import parse_time
 
@@ -29,10 +30,16 @@ class App(Source):
             when = parse_time(record.get(key))
             if when is not None:
                 break
-        return clean(dict(record)), when
+        # Every key as logged, an empty or null value too: a rule can ask for an empty value ('') or a null, and
+        # exists checks a field's presence whatever its value, at the top as in nested objects.
+        return dict(record), when
+
+    def seen(self, fields):
+        """The fields that held a value: a key logged only as null or empty still leaves a rule blind to it."""
+        return leaves(clean(fields))
 
     def summary(self, fields):
-        parts = ["%s=%s" % (key, fields[key]) for key in _SUMMARY_KEYS if key in fields][:5]
+        parts = ["%s=%s" % (key, fields[key]) for key in _SUMMARY_KEYS if fields.get(key) not in (None, "", [])][:5]
         return " ".join(parts) or "app event"
 
 

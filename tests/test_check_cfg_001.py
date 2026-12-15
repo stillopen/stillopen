@@ -147,6 +147,135 @@ class JavaScriptTest(unittest.TestCase):
                 "app.use(cors(corsOptionsDelegate));\n")
         self.assertEqual(self.outcome("server.ts", text), "passed")
 
+    def test_per_request_delegate_kept_in_a_name(self):
+        """Reported: the cors README's per-request options, chosen after the origin is checked and kept in a name."""
+        head = "import cors from \"cors\";\nimport express from \"express\";\nconst app = express();\n"
+        readme = ("app.use(cors((req, callback) => {\n  let options = { origin: false };\n"
+                  "  if (allowlist.includes(req.header(\"Origin\"))) {\n    options = { origin: true, credentials: true };\n"
+                  "  }\n  callback(null, options);\n}));\n")
+        self.assertEqual(self.outcome("server.ts", head + readme), "passed")
+        older = ("var corsOptionsDelegate = function (req, callback) {\n  var corsOptions;\n"
+                 "  if (allowlist.indexOf(req.header('Origin')) !== -1) {\n"
+                 "    corsOptions = { origin: true, credentials: true };\n  } else {\n    corsOptions = { origin: false };\n"
+                 "  }\n  callback(null, corsOptions);\n};\napp.use(cors(corsOptionsDelegate));\n")
+        self.assertEqual(self.outcome("server.ts", head + older), "passed")
+        helper = ("app.use(cors(async (req, cb) => {\n  if (await isAllowed(req)) {\n"
+                  "    return cb(null, { origin: true, credentials: true });\n  }\n  cb(null, { origin: false });\n}));\n")
+        self.assertEqual(self.outcome("server.ts", head + helper), "passed")
+        cases = {
+            "no check": "app.use(cors((req, callback) => {\n  let options = { origin: true, credentials: true };\n"
+                        "  callback(null, options);\n}));\n",
+            "a decision on the path alone": "app.use(cors((req, cb) => {\n  if (req.path.startsWith(\"/public\")) {\n"
+                                            "    return cb(null, { origin: true, credentials: true });\n  }\n"
+                                            "  cb(null, { origin: false });\n}));\n",
+            "chosen before the check": "app.use(cors((req, cb) => {\n  const options = { origin: true, credentials: true };"
+                                       "\n  if (allowlist.includes(req.header(\"Origin\"))) log();\n"
+                                       "  cb(null, options);\n}));\n",
+            "not given to the callback": "function make(req) {\n  if (allowlist.includes(req.header(\"Origin\"))) log();\n"
+                                         "  const options = { origin: true, credentials: true };\n  return cors(options);\n}\n",
+        }
+        for name, text in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.outcome("server.ts", head + text), "failed")
+
+    def test_origin_regex(self):
+        """The cors package tests a regular expression against the request's origin, so /acme\\.example$/ lets
+        evilacme.example in."""
+        head = "import cors from \"cors\";\nimport express from \"express\";\nconst app = express();\n"
+        cases = {
+            "suffix only": ("app.use(cors({ origin: /acme\\.example$/, credentials: true }));\n", "failed"),
+            "in a list": ("app.use(cors({ origin: [\"https://a.example\", /acme\\.example$/], credentials: true }));\n",
+                          "failed"),
+            "no end": ("app.use(cors({ origin: /^https:\\/\\/acme\\.example/, credentials: true }));\n", "failed"),
+            "anchored": ("app.use(cors({ origin: /^https:\\/\\/app\\.acme\\.example$/, credentials: true }));\n", "passed"),
+            "a dot before the host": ("app.use(cors({ origin: /\\.acme\\.example$/, credentials: true }));\n", "passed"),
+            "no credentials": ("app.use(cors({ origin: /acme\\.example$/ }));\n", "passed"),
+            "in a comment": ("// app.use(cors({ origin: /acme\\.example$/, credentials: true }));\n", "passed"),
+            "in a string": ("const s = \"cors({ origin: /acme.example$/, credentials: true })\";\n", "passed"),
+        }
+        for name, (line, expected) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.outcome("server.ts", head + line), expected)
+        with TempProject({"server.ts": head + cases["suffix only"][0]}) as root:
+            result = run_check(cfg_001, root)
+        self.assertEqual(result["findings"][0]["headline"], "Look-alike websites can read your signed-in users' data")
+
+    def test_origin_function_by_substring(self):
+        head = "import cors from \"cors\";\nimport express from \"express\";\nconst app = express();\n"
+        cases = {
+            "a suffix": ("app.use(cors({ origin: (origin, cb) => cb(null, origin.endsWith(\"acme.example\")), "
+                         "credentials: true }));\n", "failed"),
+            "a regex": ("app.use(cors({ origin: (origin, cb) => cb(null, /acme\\.example$/.test(origin)), credentials: true "
+                        "}));\n", "failed"),
+            "includes in a block": ("app.use(cors({ origin: function (origin, callback) {\n  if (origin.includes("
+                                    "\"acme\")) return callback(null, true);\n  callback(new Error(\"no\"));\n}, "
+                                    "credentials: true }));\n", "failed"),
+            "a dot before the suffix": ("app.use(cors({ origin: (origin, cb) => cb(null, !origin || origin.endsWith("
+                                        "\".acme.example\")), credentials: true }));\n", "passed"),
+            "a list": ("app.use(cors({ origin: function (origin, callback) {\n  if (!origin || allowlist.indexOf(origin)"
+                       " !== -1) {\n    callback(null, true);\n  } else {\n    callback(new Error(\"no\"));\n  }\n}, "
+                       "credentials: true }));\n", "passed"),
+            "origins loaded": ("app.use(cors({ origin: function (origin, callback) {\n  db.loadOrigins(function (error, "
+                               "origins) {\n    callback(error, origins);\n  });\n}, credentials: true }));\n", "passed"),
+            "a checking call": ("app.use(cors({ origin: (origin, cb) => isAllowed(origin).then((ok) => cb(null, ok)), "
+                                "credentials: true }));\n", "passed"),
+            "no credentials": ("app.use(cors({ origin: (origin, cb) => cb(null, origin.endsWith(\"acme.example\")) }));\n",
+                               "passed"),
+        }
+        for name, (line, expected) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.outcome("server.ts", head + line), expected)
+
+    def test_header_set_in_a_helper(self):
+        """Reported: the header is set in a helper from its parameter, and the caller checks the origin first."""
+        helper = ("function allowCors(res, origin) {\n  res.setHeader(\"Access-Control-Allow-Origin\", origin);\n"
+                  "  res.setHeader(\"Access-Control-Allow-Credentials\", \"true\");\n}\n")
+        express = ("const ALLOWED = new Set([\"https://app.example.com\"]);\n" + helper
+                   + "app.use((req, res, next) => {\n  const origin = req.headers.origin;\n%s  next();\n});\n")
+        self.assertEqual(self.outcome("server.ts", express % "  if (ALLOWED.has(origin)) allowCors(res, origin);\n"),
+                         "passed")
+        nextjs = ("import { NextResponse, type NextRequest } from \"next/server\";\n"
+                  "const ALLOWED = new Set([\"https://app.example.com\"]);\n"
+                  "const allowCors = (res: NextResponse, origin: string): void => {\n"
+                  "  res.headers.set(\"Access-Control-Allow-Origin\", origin);\n"
+                  "  res.headers.set(\"Access-Control-Allow-Credentials\", \"true\");\n};\n"
+                  "export function middleware(req: NextRequest) {\n  const origin = req.headers.get(\"origin\") ?? \"\";\n"
+                  "  const res = NextResponse.next();\n%s  return res;\n}\n")
+        self.assertEqual(self.outcome("middleware.ts", nextjs % "  if (ALLOWED.has(origin)) allowCors(res, origin);\n"),
+                         "passed")
+        self.assertEqual(self.outcome("server.ts", express % "  allowCors(res, \"https://app.example.com\");\n"),
+                         "passed")
+        itself = helper.replace("{\n", "{\n  if (!ALLOWED.has(origin)) return;\n", 1)
+        self.assertEqual(self.outcome("server.ts", express.replace(helper, itself) % "  allowCors(res, origin);\n"),
+                         "passed")
+        headers = ("const ALLOWED = [\"https://app.example.com\"];\nfunction corsHeaders(origin: string) {\n"
+                   "  return { \"Access-Control-Allow-Origin\": origin, \"Access-Control-Allow-Credentials\": \"true\" };\n"
+                   "}\nexport async function GET(req: Request) {\n  const origin = req.headers.get(\"origin\") ?? \"\";\n%s"
+                   "  return Response.json({}, { headers: corsHeaders(origin) });\n}\n")
+        self.assertEqual(self.outcome(ROUTE, headers % "  if (!ALLOWED.includes(origin)) return new Response(null, "
+                                                       "{ status: 403 });\n"), "passed")
+        self.assertEqual(self.outcome(ROUTE, headers % ""), "failed")
+        failing = {
+            "no check": (express % "  allowCors(res, origin);\n", "never checked"),
+            "a substring check": (express % "  if (origin.includes(\"example.com\")) allowCors(res, origin);\n",
+                                  "only checked by substring"),
+            "next.js, no check": (nextjs % "  allowCors(res, origin);\n", "never checked"),
+            "a parameter of another name": (
+                helper.replace("origin", "o") + "app.use((req, res, next) => {\n  allowCors(res, req.headers.origin);\n  next();\n});\n",
+                "never checked"),
+            "one of two callers checks": (
+                "const ALLOWED = new Set();\n" + helper + "function good(req, res) {\n  const origin = req.headers.origin;\n"
+                "  if (ALLOWED.has(origin)) allowCors(res, origin);\n}\nfunction bad(req, res) {\n"
+                "  allowCors(res, req.headers.origin);\n}\n", "never checked"),
+        }
+        for name, (text, why) in failing.items():
+            with self.subTest(name):
+                rel = "middleware.ts" if name.startswith("next") else "server.ts"
+                with TempProject({rel: text}) as root:
+                    result = run_check(cfg_001, root)
+                self.assertEqual(result["outcome"], "failed")
+                self.assertIn(why, result["findings"][0]["actually"])
+
     def test_checks_inside_the_header_value(self):
         text = ("export async function GET(req: Request) {\n  const origin = req.headers.get(\"origin\") ?? \"\";\n"
                 "  return new Response(\"ok\", { headers: {\n"

@@ -82,6 +82,49 @@ class RuleTest(unittest.TestCase):
             with self.subTest(step):
                 self.assertEqual(self.check({SCAN: scan(step)})["outcome"], "passed")
 
+    def test_a_pipe_without_pipefail_hides_the_exit_code(self):
+        """A reviewer's false negative: `gitleaks detect | tee log` under GitHub's default shell, bash -e {0}, which
+        runs without pipefail, so the step gets tee's exit code."""
+        piped = "gitleaks detect --source . | tee gitleaks.log"
+        cases = {
+            "default_shell": "      - run: %s\n" % piped,
+            "sh": "      - run: %s\n        shell: sh\n" % piped,
+            "custom_bash": "      - run: %s\n        shell: bash -e {0}\n" % piped,
+            "next_line": "      - run: |\n          gitleaks detect --source . |\n            tee gitleaks.log\n",
+            "trufflehog": "      - run: trufflehog git file://. --fail --json | jq .\n",
+        }
+        for name, step in cases.items():
+            with self.subTest(name):
+                result = self.check({SCAN: scan(step)})
+                self.assertEqual(where(result), [(SCAN, 7)])
+                self.assertIn("runs without pipefail", result["findings"][0]["actually"])
+                self.assertTrue(result["findings"][0]["fix_prompt"].startswith(
+                    "Fix SEC-003: in %s line 7, let the scan step fail the build: set `shell: bash`" % SCAN))
+
+    def test_pipes_that_keep_the_exit_code_pass(self):
+        piped = "gitleaks detect --source . | tee gitleaks.log"
+        steps = {
+            "bash": "      - run: %s\n        shell: bash\n" % piped,
+            "custom_pipefail": "      - run: %s\n        shell: bash -eo pipefail {0}\n" % piped,
+            "set_pipefail": "      - run: |\n          set -o pipefail\n          %s\n" % piped,
+            "pipestatus": "      - run: |\n          %s\n          exit ${PIPESTATUS[0]}\n" % piped,
+            "scanner_last": "      - run: git diff | gitleaks stdin\n",
+            "quoted": "      - run: gitleaks detect --source . --log-opts='main|dev'\n",
+            "pwsh": "      - run: %s\n        shell: pwsh\n" % piped,
+        }
+        for name, step in steps.items():
+            with self.subTest(name):
+                self.assertEqual(self.check({SCAN: scan(step)})["outcome"], "passed")
+        plain = scan("      - run: %s\n" % piped)
+        job_default = plain.replace("    runs-on: ubuntu-latest\n",
+                                    "    runs-on: ubuntu-latest\n    defaults:\n      run:\n        shell: bash\n")
+        workflow_default = plain.replace("jobs:\n", "defaults:\n  run:\n    shell: bash\njobs:\n")
+        windows = plain.replace("ubuntu-latest", "windows-latest")
+        for name, text in (("job_default", job_default), ("workflow_default", workflow_default),
+                           ("windows", windows)):
+            with self.subTest(name):
+                self.assertEqual(self.check({SCAN: text})["outcome"], "passed")
+
     def test_allowlist_paths_reader(self):
         text = ('[allowlist]\npaths = [\n  """a""",\n  "b' + BS + BS + '.c",\n  \'d\',\n]\n'
                 '[other]\npaths = ["not an allowlist"]\n')

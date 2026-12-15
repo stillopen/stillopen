@@ -52,12 +52,33 @@ class RuleTest(unittest.TestCase):
         self.assertEqual(where(result), [(".env.local", 2)])
         self.assertEqual(result["findings"][0]["confidence"], "high")
 
-    def test_example_files_and_anon_keys_pass(self):
+    def test_example_files_with_placeholders_and_anon_keys_pass(self):
         result = self.check({
-            ".env.example": "STRIPE_SECRET_KEY=%s\n" % STRIPE,
+            ".env.example": "STRIPE_SECRET_KEY=\nSTRIPE_WEBHOOK_SECRET=whsec_%s\nNEXT_PUBLIC_STRIPE_SECRET=\n"
+                            "SUPABASE_SERVICE_ROLE_KEY=your-service-role-key\n" % ("x" * 24),
             ".env": "NEXT_PUBLIC_SUPABASE_ANON_KEY=%s\n" % ANON,
         })
         self.assertEqual(result["outcome"], "passed")
+
+    def test_a_real_key_in_an_example_file_is_reported(self):
+        """A reviewer's false negative: example files were skipped whole, so a real key left in one was missed."""
+        result = self.check({".gitignore": ".env*\n!.env.example\n",
+                             ".env.example": "# Copy to .env.local\nSTRIPE_SECRET_KEY=%s\nAPP_URL=\n" % STRIPE})
+        self.assertEqual(where(result), [(".env.example", 2)])
+        found = result["findings"][0]
+        self.assertEqual(found["headline"], "A real secret key is saved in your example settings file")
+        self.assertEqual(found["actually"], ".env.example, an example file meant to be committed, holds 1 real "
+                                            "secret value (Stripe live secret key).")
+        self.assertTrue(found["fix_prompt"].startswith("Fix SEC-001: in .env.example line 2, replace the real key"))
+        self.assertNotIn(STRIPE, json.dumps(result))
+        sample = self.check({"config/.env.sample": "SUPABASE_SERVICE_ROLE_KEY=%s\n" % SERVICE})
+        self.assertEqual(where(sample), [("config/.env.sample", 1)])
+
+    def test_example_files_kept_out_of_git_or_holding_test_keys_pass(self):
+        ignored = self.check({".gitignore": ".env*\n", ".env.example": "STRIPE_SECRET_KEY=%s\n" % STRIPE})
+        self.assertEqual(ignored["outcome"], "passed")
+        test_key = "sk_" + "test_" + STRIPE.split("_", 2)[2]
+        self.assertEqual(self.check({".env.example": "STRIPE_SECRET_KEY=%s\n" % test_key})["outcome"], "passed")
 
     def test_comments_and_server_code_do_not_fire(self):
         result = self.check({
@@ -83,6 +104,30 @@ class RuleTest(unittest.TestCase):
         })
         self.assertEqual(where(result), [("pages/index.tsx", 1), ("src/main.ts", 1)])
 
+
+class PlaceholderTest(unittest.TestCase):
+    """A reviewer's false positive: keys that are not real were reported as committed secrets."""
+
+    def check(self, files):
+        with TempProject(files) as root:
+            return run_check(sec_001, root)["outcome"]
+
+    def test_values_that_are_not_keys(self):
+        demo = ".".join((plant._b64({"alg": "HS256", "typ": "JWT"}),
+                         plant._b64({"iss": "supabase-demo", "role": "service" + "_role", "exp": 1983812996}),
+                         "c2FtcGxlLXNpZ25hdHVyZS1ub3QtcmVhbA"))
+        placeholder = "sk_test_" + "X" * 24
+        self.assertEqual(self.check({".gitignore": "node_modules\n", ".env": "STRIPE_SECRET_KEY=%s\n" % placeholder}),
+                         "passed")
+        self.assertEqual(self.check({".gitignore": "node_modules\n", ".env": "STRIPE_SECRET_KEY=%s\n" % STRIPE}),
+                         "failed")
+        self.assertEqual(self.check({".gitignore": "node_modules\n",
+                                     ".env.test": "SUPABASE_SERVICE_ROLE_KEY=%s\n" % demo}), "passed")
+        self.assertEqual(self.check({".gitignore": "node_modules\n",
+                                     ".env.test": "SUPABASE_SERVICE_ROLE_KEY=%s\n" % SERVICE}), "failed")
+        self.assertTrue(sec_001.placeholder("AKIA" + "IOSFODNN7EXAMPLE"))     # AWS's documented example key
+        self.assertFalse(sec_001.placeholder(STRIPE))
+        self.assertFalse(sec_001.placeholder(SERVICE))
 
 if __name__ == "__main__":
     unittest.main()

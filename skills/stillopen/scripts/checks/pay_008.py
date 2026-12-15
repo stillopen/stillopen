@@ -3,7 +3,9 @@
 A route that serves a signed-in user (lib.routedata.serves_user) and writes a paid column
 (plan, tier, is_pro, subscription_status, credits, pro_until and the like: DB-003's
 entitlement pattern, role and admin columns aside) with a Supabase insert, update or upsert,
-a Prisma create, update or upsert, or a Python attribute assignment. The value counts when
+a Prisma create, update or upsert, or a Python attribute assignment. A column that names a
+plan (plan_id, plan_name) counts only on the user's own account row (_grants): a planner's
+meal_plan_items.plan_id is no paid column. The value counts when
 it comes from the request, or when it is a paid value ("pro", true, "active") written by a
 route that reads payment words from the request (session id, receipt, transaction,
 purchase, payment, success, order, product). It is reported when neither the route nor a
@@ -32,6 +34,13 @@ _VERIFY_CALLS = frozenset(("retrieve", "verifyReceipt", "verify_receipt", "getTr
 _VERIFY_HOSTS = re.compile(r"api\.revenuecat\.com|buy\.itunes\.apple\.com|api\.storekit\.itunes\.apple\.com"
                            r"|androidpublisher\.googleapis\.com|api\.paddle\.com|api\.lemonsqueezy\.com")
 _WRITES = frozenset(("update", "upsert", "insert", "create"))
+# A column that names a plan (plan_id, plan_name) rather than granting one: paid only on the user's own account row.
+_NAMING = re.compile(r"_(?:id|name)$")
+_ACCOUNT_WORDS = frozenset(("user", "users", "profile", "profiles", "account", "accounts", "customer", "customers",
+                            "member", "members", "membership", "memberships", "subscription", "subscriptions",
+                            "billing", "org", "orgs", "organization", "organizations", "team", "teams", "workspace",
+                            "workspaces", "tenant", "tenants", "wallet", "wallets", "entitlement", "entitlements",
+                            "license", "licenses", "me", "current"))
 
 
 def snake(name):
@@ -42,6 +51,17 @@ def snake(name):
 def paid_column(name):
     column = snake(name)
     return bool(db_003.entitlement_columns([column])) and not _ROLE_COLUMNS.search(column)
+
+
+def _grants(column, record):
+    """True when writing the paid column grants a plan. A column that names one (plan_id, plan_name) does so only on
+    the user's own account row: record is the table, model or object written (profiles, prisma.user, current_user),
+    or None when the code does not say, which counts. A meal plan's items (meal_plan_items, prisma.exercise) are not."""
+    if not paid_column(column):
+        return False
+    if not _NAMING.search(snake(column)) or record is None:
+        return True
+    return bool(_ACCOUNT_WORDS & set(events.words(record)))
 
 
 def run(ctx, spec):
@@ -158,8 +178,27 @@ def _local_object(tokens, start, before, name):
     return None
 
 
+def _js_record(tokens, match, k):
+    """The table or model the write at tokens[k] goes to: supabase.from("profiles").update -> profiles,
+    prisma.user.update -> user; None when the code does not name one."""
+    j = k - 2
+    if j >= 0 and tokens[j].kind == "name":
+        return tokens[j].value
+    while j >= 0 and jslex.is_punct(tokens[j], ")") and j in match:
+        opener = match[j]
+        if opener >= 2 and tokens[opener - 1].value in ("from", "table", "into") \
+                and tokens[opener + 1].kind == "str" and opener + 2 == j:
+            return tokens[opener + 1].value
+        if opener >= 3 and tokens[opener - 1].kind == "name" and jslex.is_punct(tokens[opener - 2], ".", "?."):
+            j = opener - 3      # through a call before the write: from("t").select().update(...)
+            continue
+        break
+    return None
+
+
 def _js_writes(ctx, handler, reads):
     tokens = ctx.tokens(handler.source)
+    match = events.pairs(tokens)
     start, end = handler.body
     bound = routedata.bound_names(reads)
     spans = [(read.start, read.end) for read in reads if read.start is not None]
@@ -176,8 +215,15 @@ def _js_writes(ctx, handler, reads):
             entries = _local_object(tokens, start, k, tokens[args[0][0]].value)
         if entries and "data" in entries and tokens[k].value != "insert":
             entries = jslex.object_entries(tokens, *entries["data"]) or {}
+        elif entries and tokens[k].value == "upsert" and ("update" in entries or "create" in entries):
+            merged = {}     # Prisma's upsert: what it writes is in update and create
+            for part in ("update", "create"):
+                for column, value in (jslex.object_entries(tokens, *entries[part]) or {} if part in entries else {}).items():
+                    merged.setdefault(column, value)
+            entries = merged
+        record = _js_record(tokens, match, k)
         for column, (a, b) in (entries or {}).items():
-            if not paid_column(column):
+            if not _grants(column, record):
                 continue
             from_request = any(t.kind == "name" and t.value in bound for t in tokens[a:b]) or any(
                 a <= s < b for s, _e in spans)
@@ -200,8 +246,8 @@ def _py_writes(handler, reads):
     def from_request(node):
         return any(isinstance(n, ast.Name) and n.id in bound or id(n) in read_nodes for n in ast.walk(node))
 
-    def add(column, value, line):
-        if not paid_column(column):
+    def add(column, value, line, record):
+        if not _grants(column, record):
             return
         paid = isinstance(value, ast.Constant) and (value.value is True or isinstance(value.value, str)
                                                     and value.value.lower() in _PAID_VALUES)
@@ -211,11 +257,22 @@ def _py_writes(handler, reads):
     for node in ast.walk(handler.body):
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in _WRITES \
                 and node.args and isinstance(node.args[0], ast.Dict):
+            record = _py_record(node.func.value)
             for key, value in zip(node.args[0].keys, node.args[0].values):
                 if isinstance(key, ast.Constant) and isinstance(key.value, str):
-                    add(key.value, value, node.lineno)
+                    add(key.value, value, node.lineno, record)
         if isinstance(node, ast.Assign):
             for target in node.targets:
                 if isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name):
-                    add(target.attr, node.value, node.lineno)
+                    add(target.attr, node.value, node.lineno, target.value.id)
     return found
+
+
+def _py_record(node):
+    """The table a Python write goes to: client.table("profiles").update(...) -> profiles; None when unnamed."""
+    while isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+        if node.func.attr in ("table", "from_") and node.args and isinstance(node.args[0], ast.Constant) \
+                and isinstance(node.args[0].value, str):
+            return node.args[0].value
+        node = node.func.value
+    return None

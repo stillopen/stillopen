@@ -5,10 +5,13 @@
   value covers previews; an unknown value means could not check;
 - code: an origin or redirect allowlist that admits every site on a shared hosting domain
   (vercel.app, netlify.app, pages.dev and the like), where anyone can publish: a glob where
-  a glob matcher or Next.js serverActions.allowedOrigins reads it, a regular expression with
-  a wildcard before the domain (or, in JavaScript, no `^` at the start), or a suffix test
-  such as `origin.endsWith(".vercel.app")` that grants access. Globs and patterns must sit
-  where a name says origin, cors, redirect, callback or allow.
+  a glob matcher, Next.js serverActions.allowedOrigins, Django's CSRF_TRUSTED_ORIGINS or
+  better-auth's trustedOrigins reads it, a regular expression with a wildcard before the
+  domain (or, in JavaScript, no `^` at the start), or a suffix test such as
+  `origin.endsWith(".vercel.app")` that grants access. Globs and patterns must sit where a
+  name says origin, cors, redirect, callback or allow. A test that is the condition of an if
+  that refuses (throws, returns false, a 4xx, a redirect elsewhere than the value tested)
+  keeps previews out and is left alone; negated, it lets only that domain through.
 """
 import ast
 import re
@@ -172,7 +175,9 @@ def _admits(kind, names, globbing):
 
 def _js_suffix_trusts(tokens, match, k, functions):
     """True when `X.endsWith(".vercel.app")` grants access: X is an origin or redirect target, the test is not
-    negated, and the function around it is not one that refuses or flags previews."""
+    negated, the function around it is not one that refuses or flags previews, and it is not the condition of an if
+    that refuses (if (origin.endsWith(".vercel.app")) return res.sendStatus(403)). A negated test whose if refuses
+    (if (!origin.endsWith(...)) return 403) lets only that domain through, and grants."""
     open_index = events.enclosing(tokens, match, k)
     if open_index is None or open_index < 3 or tokens[open_index - 1].value not in _SUFFIX_CALLS \
             or not jslex.is_punct(tokens[open_index - 2], ".", "?."):
@@ -189,7 +194,11 @@ def _js_suffix_trusts(tokens, match, k, functions):
         elif not jslex.is_punct(token, ".", "?."):
             break
         j -= 1
+    refused = _js_if_refuses(tokens, match, j + 1, names)
     if j >= 0 and jslex.is_punct(tokens[j], "!"):
+        if refused is not True:
+            return False
+    elif refused:
         return False
     owners = [name for name, spans in functions.items() if any(start <= k < end for start, end in spans)]
     if any(_REFUSING.search(name) for name in owners):
@@ -197,10 +206,50 @@ def _js_suffix_trusts(tokens, match, k, functions):
     return any(_ORIGIN_WORDS.search(name) for name in names)
 
 
+_JS_REFUSALS = frozenset(("throw", "Error"))
+
+
+_GENERIC = frozenset(("req", "request", "headers", "get", "nextUrl", "url", "String", "URL", "new"))
+
+
+def _js_if_refuses(tokens, match, start, tested=()):
+    """For a test starting at tokens[start]: True when it is (a part of) the condition of an if whose statement
+    refuses, False when it is the condition of one that does not, None when it is no if's condition. A statement
+    refuses when it throws, makes an Error, returns false or null, sets a 4xx status, or redirects elsewhere than
+    the value tested (the names in tested, the request's own aside): sending the visitor to the tested address
+    grants it. A leading ! is the caller's to read."""
+    at = start - 1 if start and jslex.is_punct(tokens[start - 1], "!") else start
+    opener = events.enclosing(tokens, match, at)
+    while opener is not None and opener > 0 and jslex.is_punct(tokens[opener], "(") \
+            and tokens[opener - 1].kind == "punct" and not jslex.is_punct(tokens[opener - 1], ")", "]"):
+        opener = events.enclosing(tokens, match, opener)        # a grouping parenthesis: (a && b)
+    if opener is None or opener == 0 or not jslex.is_punct(tokens[opener], "(") or tokens[opener - 1].value != "if" \
+            or opener not in match:
+        return None
+    close = match[opener]
+    end = events.statement_end(tokens, match, close + 1)
+    tested = set(tested) - _GENERIC
+    for k in range(close + 1, end):
+        token = tokens[k]
+        if (token.kind == "name" and token.value in _JS_REFUSALS) or (token.kind == "num" and _CLIENT_ERROR.match(
+                token.value)) or (token.value == "return" and k + 1 < end and tokens[k + 1].value in ("false", "null")):
+            return True
+        if token.kind == "name" and token.value == "redirect" and k + 1 < end and jslex.is_punct(tokens[k + 1], "(") \
+                and (k + 1) in match and not any(t.kind == "name" and t.value in tested
+                                                 for t in tokens[k + 2:match[k + 1]]):
+            return True     # NextResponse.redirect(new URL("https://app.example.com")): away from the preview
+    return False
+
+
+_CLIENT_ERROR = re.compile(r"^4\d\d$")
+
+
 def _javascript(tokens, rel=""):
     match = events.pairs(tokens)
     globbing = any(t.kind == "name" and t.value in GLOB_MATCHERS for t in tokens)
     next_config = bool(_NEXT_CONFIG.search(rel))
+    better_auth = any(t.kind == "str" and (t.value == "better-auth" or t.value.startswith("better-auth/"))
+                      for t in tokens)      # its trustedOrigins take wildcards (better-auth.com/docs/reference/options)
     functions = None
     on_line = {}
     for token in tokens:
@@ -221,24 +270,86 @@ def _javascript(tokens, rel=""):
                 continue
         else:
             names = _js_context(tokens, match, k) + on_line.get(token.line, [])
-            if not _admits(kind, names, globbing or (next_config and "allowedOrigins" in names)):
+            if not _admits(kind, names, globbing or (next_config and "allowedOrigins" in names)
+                           or (better_auth and "trustedOrigins" in names)):
+                continue
+            if token.kind == "regex" and _js_regex_refuses(tokens, match, k):
                 continue
         found.append((token.line, "the allowlist accepts every %s address that fits %s, and anyone can publish "
                                   "there" % (domain, _shown(token))))
     return sorted(set(found))
 
 
+def _js_regex_refuses(tokens, match, k):
+    """True when the regular expression at tokens[k] is tested (/re/.test(x), /re/.exec(x), x.match(/re/)), not
+    negated, as the condition of an if that refuses: if (/\\.vercel\\.app$/.test(origin)) return 403."""
+    if k + 3 < len(tokens) and jslex.is_punct(tokens[k + 1], ".") and tokens[k + 2].value in ("test", "exec") \
+            and jslex.is_punct(tokens[k + 3], "("):
+        start = k
+    else:
+        opener = events.enclosing(tokens, match, k)
+        if opener is None or opener < 2 or tokens[opener - 1].value != "match" \
+                or not jslex.is_punct(tokens[opener - 2], ".", "?."):
+            return False
+        start = opener - 3
+        while start > 0 and (tokens[start - 1].kind == "name" or jslex.is_punct(tokens[start - 1], ".", "?.")):
+            start -= 1
+    negated = start and jslex.is_punct(tokens[start - 1], "!")
+    tested = [t.value for t in tokens[k + 4:match.get(k + 3, k + 4)] if t.kind == "name"] if start == k else \
+        [tokens[j].value for j in range(start, k) if tokens[j].kind == "name"]
+    return not negated and _js_if_refuses(tokens, match, start, tested) is True
+
+
 def _shown(token):
     return "/%s/" % token.value if token.kind == "regex" else '"%s"' % token.value
+
+
+def _py_if_refuses(test, parents, tested=()):
+    """For a test (a call): (negated, True when it is (a part of) the condition of an if whose body refuses, False
+    when of one that does not, None when of none). A body refuses when it raises, returns False or None, calls
+    abort, names a 4xx status, or redirects elsewhere than the value tested (the names in tested)."""
+    node, negated = test, False
+    parent = parents.get(id(node))
+    while isinstance(parent, (ast.UnaryOp, ast.BoolOp)):
+        if isinstance(parent, ast.UnaryOp):
+            if not isinstance(parent.op, ast.Not):
+                return negated, None
+            negated = not negated
+        node, parent = parent, parents.get(id(parent))
+    if not isinstance(parent, ast.If) or parent.test is not node:
+        return negated, None
+    for item in parent.body:
+        for child in ast.walk(item):
+            if isinstance(child, ast.Raise) or (isinstance(child, ast.Return) and (
+                    child.value is None or isinstance(child.value, ast.Constant) and child.value.value in (False, None))):
+                return negated, True
+            if isinstance(child, ast.Call) and _name(child.func) in ("abort", "HttpResponseForbidden",
+                                                                      "PermissionDenied"):
+                return negated, True
+            if isinstance(child, ast.Constant) and type(child.value) is int and 400 <= child.value < 500:
+                return negated, True
+            if isinstance(child, (ast.Name, ast.Attribute)) and re.match(r"^HTTP_4\d\d_", _name(child)):
+                return negated, True
+            if isinstance(child, ast.Call) and _name(child.func) in ("redirect", "RedirectResponse",
+                                                                      "HttpResponseRedirect") and not any(
+                    _name(part) in set(tested) - {"request", "req", "headers", "get", "url"}
+                    for argument in child.args + [k.value for k in child.keywords] for part in ast.walk(argument)):
+                return negated, True
+    return negated, False
+
+
+def _name(node):
+    return node.id if isinstance(node, ast.Name) else node.attr if isinstance(node, ast.Attribute) else ""
 
 
 def _py_suffix_trusts(call, parents):
     """The Python twin of _js_suffix_trusts, for `origin.endswith(".vercel.app")`."""
     names = [n.id if isinstance(n, ast.Name) else n.attr for n in ast.walk(call.func.value)
              if isinstance(n, (ast.Name, ast.Attribute))]
-    parent = parents.get(id(call))
-    if isinstance(parent, ast.UnaryOp) and isinstance(parent.op, ast.Not):
+    negated, refused = _py_if_refuses(call, parents, names)
+    if (negated and refused is not True) or (not negated and refused):
         return False
+    parent = parents.get(id(call))
     node = parent
     while node is not None:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and _REFUSING.search(node.name):
@@ -274,7 +385,7 @@ def _python(tree):
                     if func.attr in ("compile", "match", "fullmatch", "search"):
                         regex = True
                         anchored = anchored and func.attr != "search"
-            elif isinstance(parent, (ast.Assign, ast.AnnAssign)):
+            elif isinstance(parent, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
                 targets = parent.targets if isinstance(parent, ast.Assign) else [parent.target]
                 target_names = [getattr(t, "id", getattr(t, "attr", "")) for t in targets]
                 names.extend(target_names)
@@ -290,8 +401,11 @@ def _python(tree):
         if kind == "suffix":
             if suffix_call is None or not _py_suffix_trusts(suffix_call, parents):
                 continue
-        elif not _admits(kind, names, globbing):
-            continue
+        elif not _admits(kind, names, globbing or "CSRF_TRUSTED_ORIGINS" in names):
+            continue      # Django's CSRF_TRUSTED_ORIGINS takes "https://*.example.com" for every subdomain
+        elif regex and isinstance(parents.get(id(node)), ast.Call) and _py_if_refuses(
+                parents[id(node)], parents) == (False, True):
+            continue      # if re.search(r"\.vercel\.app$", origin): raise ...
         found.append((node.lineno, "the allowlist accepts every %s address that fits \"%s\", and anyone can "
                                    "publish there" % (domain, node.value)))
     return sorted(set(found))

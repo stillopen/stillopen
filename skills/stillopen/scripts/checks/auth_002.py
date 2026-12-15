@@ -27,6 +27,9 @@ def run(ctx, spec):
     snippet = "\n".join(entries)
     findings = []
     for index, entry in enumerate(entries):
+        scheme = entry.split("://", 1)[0].lower() if "://" in entry else ""
+        if scheme and scheme not in ("http", "https", "*"):
+            continue    # an app's own scheme (com.acme.app://**, exp://**) opens an installed app, never a website
         suffix = hosts.shared_wildcard_suffix(entry)
         if suffix is None:
             continue

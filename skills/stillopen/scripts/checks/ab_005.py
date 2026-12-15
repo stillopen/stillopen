@@ -8,15 +8,19 @@ calls are requests and module-level httpx functions, httpx.Client,
 urllib.request.urlopen, time.sleep, subprocess.run/call/check_call/check_output,
 smtplib.SMTP, psycopg2.connect, Stripe resource calls (stripe.Customer.create and the
 like), and a Supabase query (.table/.from_/.rpc ... .execute()) without `await`, which is
-the sync client. Calls inside nested functions and lambdas (such as those handed to
-run_in_threadpool) and calls handed to asyncio.gather, create_task, ensure_future,
-wait_for or shield are left alone. Functions are found in the route's own module or the
-module it imports them from.
+the sync client. A call is named through the module's imports (import requests as rq,
+from time import sleep). Calls inside nested functions and lambdas (such as those handed
+to run_in_threadpool) are left alone; calls handed to asyncio.gather, create_task,
+ensure_future, wait_for or shield count as awaited, and the project's coroutines among
+them are followed. Functions are found in the route's own module or the module it imports
+them from.
 
 Also reported: a route parameter named like a page size (limit, page_size, per_page,
-size, take, count, top, max_results) typed int with no `le` or `lt`, and not capped in
-the code (`min(limit, 100)`, or a comparison that raises or returns), whose value reaches
-a SQL LIMIT (in a string that also says SELECT or FROM), a .limit(), .fetchmany() or
+size, take, count, top, max_results) typed int (conint, PositiveInt, NonNegativeInt,
+StrictInt) with no `le` or `lt` (nor annotated_types' Le or Lt), and not capped in the code
+(`min(limit, 100)`, or a comparison that raises or returns), whose value reaches a SQL
+LIMIT (in a string that also says SELECT or FROM, not in a log or print call or a
+docstring), a .limit(), .fetchmany() or
 .paginate() call, or islice(), in the route or one step into a project function it is
 passed to. A Supabase query is left alone: the Data API returns at most 1,000 rows by
 default (max_rows).
@@ -36,6 +40,8 @@ _SUPABASE = frozenset(("table", "from_", "rpc"))
 _TASK_CALLS = frozenset(("gather", "create_task", "ensure_future", "wait_for", "shield", "run_coroutine_threadsafe"))
 _PAGE_NAMES = frozenset(("limit", "pagesize", "perpage", "size", "take", "count", "top", "maxresults"))
 _LIMIT_CALLS = frozenset(("limit", "fetchmany", "paginate", "islice"))
+_INT_TYPES = frozenset(("int", "conint", "PositiveInt", "NonNegativeInt", "StrictInt"))
+_LOG_CALLS = frozenset(("debug", "info", "warning", "warn", "error", "exception", "critical", "log", "print"))
 _SQL_LIMIT = re.compile(r"(?is)\b(?:select|from)\b.*\blimit\b")
 _BLOCKING = dict(
     headline="One slow request can stall every other request to this server",
@@ -173,32 +179,42 @@ def _direct(func):
     return [node.id] + names
 
 
+def _dotted(func, imported):
+    """The full dotted name of a plain name or attribute chain, its first name read through the module's imports
+    (import requests as rq: rq.get -> requests.get; from time import sleep: sleep -> time.sleep), or [] when it goes
+    through a call."""
+    direct = _direct(func)
+    if not direct:
+        return []
+    module = imported.get(direct[0])
+    return module.split(".") + direct[1:] if module else direct
+
+
 def _blocking(call, imported):
     """A label for a blocking call, else None."""
     func = call.func
     chain = _chain(func)
     if not chain:
         return None
-    last, first = chain[-1], chain[0]
-    direct = [] if isinstance(func, ast.Name) else _direct(func)
-    if first == "requests" and last in _HTTP_VERBS and len(direct) == 2:
+    last = chain[-1]
+    dotted = _dotted(func, imported)
+    first = dotted[0] if dotted else None
+    if first == "requests" and last in _HTTP_VERBS and len(dotted) == 2:
         return "requests.%s" % last
-    if first == "httpx" and len(direct) == 2 and (last in _HTTP_VERBS or last == "Client"):
+    if first == "httpx" and len(dotted) == 2 and (last in _HTTP_VERBS or last == "Client"):
         return "httpx.%s" % last
-    if direct[-2:] == ["time", "sleep"] or isinstance(func, ast.Name) and func.id == "sleep" \
-            and imported.get("sleep") == "time.sleep":
+    if dotted == ["time", "sleep"]:
         return "time.sleep"
-    if direct and direct[-1] == "urlopen" and direct[0] in ("urllib", "request") \
-            or isinstance(func, ast.Name) and func.id == "urlopen" and imported.get("urlopen") == "urllib.request.urlopen":
+    if dotted == ["urllib", "request", "urlopen"]:
         return "urlopen"
-    if first == "subprocess" and len(direct) == 2 and last in ("run", "call", "check_call", "check_output"):
+    if first == "subprocess" and len(dotted) == 2 and last in ("run", "call", "check_call", "check_output"):
         return "subprocess.%s" % last
-    if first == "smtplib" and len(direct) == 2 and last in ("SMTP", "SMTP_SSL"):
+    if first == "smtplib" and len(dotted) == 2 and last in ("SMTP", "SMTP_SSL"):
         return "smtplib.%s" % last
-    if first == "psycopg2" and len(direct) == 2 and last == "connect":
+    if first == "psycopg2" and len(dotted) == 2 and last == "connect":
         return "psycopg2.connect"
-    if first == "stripe" and len(direct) >= 3 and last in _STRIPE_METHODS and "Webhook" not in direct:
-        return ".".join(direct)
+    if first == "stripe" and len(dotted) >= 3 and last in _STRIPE_METHODS and "Webhook" not in dotted:
+        return ".".join(dotted)
     if last == "execute" and isinstance(func, ast.Attribute) and _SUPABASE & set(chain[1:-1]):
         return "the sync Supabase client's .execute()"
     return None
@@ -207,7 +223,8 @@ def _blocking(call, imported):
 def _calls_on_loop(function):
     """(calls not awaited, awaited calls) in a function's own body, nested functions and lambdas left out.
 
-    Calls handed to asyncio.gather, create_task, ensure_future, wait_for or shield count as awaited.
+    Calls handed to asyncio.gather, create_task, ensure_future, wait_for or shield count as awaited: the coroutine
+    they make runs on the event loop too.
     """
     found, awaited, waited = [], set(), []
 
@@ -223,6 +240,7 @@ def _calls_on_loop(function):
                     target = arg.value if isinstance(arg, ast.Starred) else arg
                     if isinstance(target, ast.Call):
                         awaited.add(id(target))
+                        waited.append(target)
             if id(node) not in awaited:
                 found.append(node)
         for child in ast.iter_child_nodes(node):
@@ -260,13 +278,16 @@ def _page_param(arg):
 
 
 def _upper_bounded(annotation, default):
+    """True for an upper bound: le or lt given to Query, Field, conint or annotated_types' Interval, or annotated_types'
+    Le(n) or Lt(n)."""
     nodes = [n for root in (annotation, default) if root is not None for n in ast.walk(root)]
-    return any(isinstance(n, ast.Call) and any(kw.arg in ("le", "lt") for kw in n.keywords) for n in nodes)
+    return any(isinstance(n, ast.Call) and (any(kw.arg in ("le", "lt") for kw in n.keywords)
+                                            or handlers._name(n) in ("Le", "Lt") and n.args) for n in nodes)
 
 
 def _is_int(annotation):
-    return any(isinstance(n, ast.Name) and n.id in ("int", "conint") for n in ast.walk(annotation)) \
-        or any(isinstance(n, ast.Call) and getattr(n.func, "id", "") == "conint" for n in ast.walk(annotation))
+    return any(isinstance(n, (ast.Name, ast.Attribute, ast.Call)) and handlers._name(n) in _INT_TYPES
+               for n in ast.walk(annotation))
 
 
 def _defaults(function):
@@ -343,8 +364,24 @@ def _sql(node):
     return " ".join(n.value for n in ast.walk(node) if isinstance(n, ast.Constant) and isinstance(n.value, str))
 
 
+def _said(function):
+    """The ids of what a function only says, not runs: its log and print calls and the strings written in them,
+    docstrings and other lone strings. A call nested in a log call's arguments still runs."""
+    found = set()
+    for node in ast.walk(function):
+        if isinstance(node, ast.Call) and handlers._name(node) in _LOG_CALLS:
+            found.add(id(node))
+            found.update(id(n) for arg in list(node.args) + [kw.value for kw in node.keywords]
+                         for n in ast.walk(arg) if isinstance(n, (ast.Constant, ast.JoinedStr)))
+        elif isinstance(node, ast.Expr) and isinstance(node.value, (ast.Constant, ast.JoinedStr)):
+            found.update(id(n) for n in ast.walk(node))
+    return found
+
+
 def _limit_target(function, name):
-    """(what, line) where the name reaches a query limit in the function, else None."""
+    """(what, line) where the name reaches a query limit in the function, else None. What a log or print call says
+    is no SQL (_said)."""
+    said = _said(function)
     for node in ast.walk(function):
         if isinstance(node, ast.Call) and any(_uses(part, name) for part in list(node.args) +
                                               [kw.value for kw in node.keywords]):
@@ -353,9 +390,10 @@ def _limit_target(function, name):
                 if callee == "limit" and _SUPABASE & set(_chain(node.func)):
                     continue
                 return ".%s()" % callee if callee != "islice" else "islice()", node.lineno
-            if any(_SQL_LIMIT.search(_sql(part)) for part in node.args):
+            if id(node) not in said and any(_SQL_LIMIT.search(_sql(part)) for part in node.args):
                 return "a SQL LIMIT", node.lineno
-        if isinstance(node, ast.JoinedStr) and _uses(node, name) and _SQL_LIMIT.search(_sql(node)):
+        if isinstance(node, ast.JoinedStr) and id(node) not in said and _uses(node, name) \
+                and _SQL_LIMIT.search(_sql(node)):
             return "a SQL LIMIT", node.lineno
     return None
 

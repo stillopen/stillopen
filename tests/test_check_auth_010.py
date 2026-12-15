@@ -85,6 +85,20 @@ class RuleTest(unittest.TestCase):
             self.assertFalse(admits(rule("select", ["authenticated"], owned)), owned)
         self.assertFalse(admits(rule("select", ["authenticated"], "true", permissive=False)), "restrictive grants nothing")
 
+    def test_role_claims_and_functions_that_do_not_read_the_user(self):
+        admits = auth_010.admits_everyone_signed_in
+        for clause in ("(auth.jwt() ->> 'role'::text) = 'authenticated'::text",
+                       "auth.jwt()->>'role' = 'authenticated'",
+                       "bucket_id = 'public' and lower(storage.extension(name)) = 'jpg'",
+                       "(storage.foldername(name))[1] = 'shared'", "coalesce(published, false)"):
+            with self.subTest(clause):
+                self.assertTrue(admits(self.rule(["authenticated"], clause)))
+        for clause in ("auth.jwt()->>'role' = 'service_role'", "public.lower(team_id)", "private.lower_bound(team_id)",
+                       "bucket_id = 'avatars' and (storage.foldername(name))[1] = auth.uid()::text",
+                       "(auth.jwt() ->> 'role') = 'authenticated' and team_id in (select private.my_teams())"):
+            with self.subTest(clause):
+                self.assertFalse(admits(self.rule(["authenticated"], clause)))
+
     MFA = ("create policy \"mfa\" on public.notes as restrictive to authenticated "
            "using ((select auth.jwt()->>'aal') = 'aal2');\n")
     GUARD = ("create policy \"no anonymous\" on public.notes as restrictive for select to authenticated "

@@ -10,7 +10,8 @@
 - request_reads(ctx, handler): the values the route reads from the request (query string,
   JSON or form body, headers, cookies; not path parameters), and the local names bound to
   them. A whole-body read (`await req.json()`, `req.body`, a FastAPI dict or model body) has
-  the key "*". TypeScript annotations, `as` casts, `cookies()` and `headers()` stores, and
+  the key "*" (the rest of a destructured body too, with the keys its siblings take out of it in
+  `without`). TypeScript annotations, `as` casts, `cookies()` and `headers()` stores, and
   destructuring from a stored body are followed.
 - tables(ctx): {table: columns} from the Supabase migrations, and {"prisma:" + accessor:
   fields} for the models in prisma/schema.prisma.
@@ -31,7 +32,11 @@
   refund, cancel or delete; emails sent with Resend, SendGrid, Nodemailer or Postmark; outbound
   requests with a writing method (fetch, axios, requests); and a call to a helper imported from
   elsewhere, which the project does not define, whose name says it changes data. What a logging
-  call holds never counts. writes_on_get(ctx, handler) is the same for a GET handler, and for a
+  call holds never counts, nor do the shapes of a Knex write, a save and a Model.create() on what a known library
+  that only computes in memory or the runtime gives (_js_library_reads: crypto's hashes, next/headers' cookies,
+  pdf-lib, new URL(...), new Map(...)), nor a
+  Python save into a buffer in memory (_py_saved_in_memory: io.BytesIO(), Django's HttpResponse), nor an add on a
+  name only ever given a container built in place (_py_container_name: active_sessions = set()). writes_on_get(ctx, handler) is the same for a GET handler, and for a
   handler of every method the changes outside a branch for another method.
 - safety(ctx, handler): the live scan's state for the code specific to a route (GET, HEAD and
   OPTIONS, scanned_methods): its body, its defaults, the dependencies, decorators, middleware and
@@ -233,12 +238,15 @@ class Read:
 
     For JavaScript, start and end are the token range of the read expression; for Python, node is the read
     (a function argument or the call). wrapped is True when the names hold a call's result on the read
-    (Schema.parse(await req.json())), not the read itself.
+    (Schema.parse(await req.json())), not the read itself. without, for the rest of a destructured body
+    (const { id, plan, ...rest } = body), holds the keys its siblings take out of it, which the rest cannot hold.
     """
 
-    def __init__(self, key, line, names=(), source="body", start=None, end=None, node=None, wrapped=False):
+    def __init__(self, key, line, names=(), source="body", start=None, end=None, node=None, wrapped=False,
+                 without=()):
         self.key, self.line, self.names, self.source = key, line, list(names), source
         self.start, self.end, self.node, self.wrapped = start, end, node, wrapped
+        self.without = frozenset(without)
 
     def __repr__(self):
         return "<Read %s (%s) line %d as %s>" % (self.key, self.source, self.line, self.names)
@@ -344,9 +352,10 @@ def _js_reads(tokens, start, end):
         if key == "*" and bound and bound[0][0] == "=" and not wrapped:
             whole[bound[0][1]] = source
         if key == "*" and bound and bound[0][0] != "=":
+            taken = [name for name, _local in bound if name != "..."]
             for name, local in bound:
                 reads.append(Read("*" if name == "..." else name, token.line, [local], source, k, stop,
-                                  wrapped=wrapped))
+                                  wrapped=wrapped, without=taken if name == "..." else ()))
                 if name == "..." and not wrapped:
                     whole[local] = source
         else:
@@ -1299,13 +1308,15 @@ def _js_write(ctx, rel, tokens, match, k, held):
         if chain[0].lower() in _DATABASES or (after + 1 < len(tokens) and jslex.is_punct(tokens[after], ".")
                                               and tokens[after + 1].value in _DRIZZLE_NEXT):
             return "a Drizzle %s" % name
-    if name in _KNEX_WRITES and ("knex" in lowered or _js_root_called(tokens, match, k - 1)):
+    if name in _KNEX_WRITES and ("knex" in lowered or (_js_root_called(tokens, match, k - 1)
+                                                       and not _js_library_reads(ctx, rel, tokens, match, k))):
         return "a Knex %s" % name
     if name in _FIRESTORE_WRITES and set(lowered) & {"collection", "doc", "document"}:
         return "a Firestore %s" % name
-    if name == "save":
+    if name == "save" and not _js_library_reads(ctx, rel, tokens, match, k):
         return "a record saved (save)"
-    if name == "create" and chain and chain[-1][:1].isupper() and chain[-1] not in _BUILTINS and len(chain) == 1:
+    if name == "create" and chain and chain[-1][:1].isupper() and chain[-1] not in _BUILTINS and len(chain) == 1 \
+            and not _js_library_reads(ctx, rel, tokens, match, k):
         return "a record created on %s" % chain[-1]
     if name in _STRIPE_WRITES and any("stripe" in part for part in lowered):
         return "a Stripe call (%s)" % ".".join(chain + [name])
@@ -1321,6 +1332,25 @@ def _js_write(ctx, rel, tokens, match, k, held):
             ctx, rel)):
         return "an email sent with SendGrid"
     return None
+
+
+def _js_library_reads(ctx, rel, tokens, match, k):
+    """True when the method call at tokens[k] is on what a known library gives (_JS_LIBRARIES: a name it exports, or
+    an object one of its calls made) and that library's method of the name only reads or computes in memory:
+    createHmac(...).update(...) of crypto, cookies().delete(...) of next/headers, a pdf-lib document's save(); or on
+    a value the runtime builds in memory (new URL(...).searchParams.delete(...), new Map(...).delete(...)), as the
+    live scan reads the runtime's own names (_JS_GLOBALS). The shapes that stand for a Knex builder, a Mongoose
+    document's save and a model's create are not writes there. A name of the project, of a package the table does
+    not know, the global object (globalThis.knex), fetch, or a name that may hold more than one thing of which one is
+    not such, keeps the shape's reading as a write."""
+    root_at = _js_root_index(tokens, match, k - 1)
+    if root_at is None:
+        return False
+    binding = _js_binding(ctx, rel, tokens[root_at].value, root_at)
+    members = binding[1] if binding[0] == "union" else (binding,)
+    return all((member[0] in ("import", "client") and _known(_JS_LIBRARIES, member[1], tokens[k].value) == READ)
+               or (member[0] == "global" and member[1] in _JS_GLOBALS and member[1] not in _JS_GLOBAL_OBJECTS
+                   and member[1] != "fetch") for member in members)
 
 
 def _sendgrid_names(ctx, rel):
@@ -1646,6 +1676,7 @@ def _py_writes(ctx, rel, nodes):
                 table = _py_chain_table(node.value)
                 if table is not None:
                     held.update((target.id, table) for target in node.targets if isinstance(target, ast.Name))
+    values = _py_local_values(nodes)
     found = []
     for root in nodes:
         for node in ast.walk(root):
@@ -1657,10 +1688,117 @@ def _py_writes(ctx, rel, nodes):
                     found.append(Write("an SQL %s" % sql.group(1).split()[0].upper(), rel, node.lineno, site=node))
                 continue
             if isinstance(node, ast.Call):
+                chain = _py_chain(node)
+                if chain[-1:] == ["save"] and _py_saved_in_memory(ctx, rel, node, values):
+                    continue
+                if len(chain) == 2 and chain[1] == "add" and isinstance(node.func, ast.Attribute) \
+                        and isinstance(node.func.value, ast.Name) and _py_container_name(ctx, rel, chain[0], values):
+                    continue        # active_sessions.add(sid): a set's add, not a session's
                 what = _py_write(ctx, rel, node, held)
                 if what:
                     found.append(Write(what, rel, node.lineno, site=node))
     return sorted(found, key=lambda item: item.line)
+
+
+# What a file-like object in memory is made with: a save() into one serialises an image, a workbook or a document into
+# memory (or into the answer), and changes no data.
+_PY_BUFFERS = frozenset((("io", "BytesIO"), ("io", "StringIO"), ("django.http", "HttpResponse")))
+
+
+def _py_local_values(nodes):
+    """{name: [the values it is given]} in the functions being read: an assignment, a with's target, a := gives its
+    value; a parameter, a loop's target, an unpacking, an augmented assignment or a global gives None (not known)."""
+    values = {}
+    for root in nodes:
+        for node in ast.walk(root):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+                for arg in _py_all_args(node):
+                    values.setdefault(arg.arg, []).append(None)
+            elif isinstance(node, ast.Assign):
+                for target in node.targets:
+                    for name in ast.walk(target):
+                        if isinstance(name, ast.Name):
+                            values.setdefault(name.id, []).append(node.value if target is name else None)
+            elif isinstance(node, (ast.AnnAssign, ast.NamedExpr)) and isinstance(node.target, ast.Name):
+                values.setdefault(node.target.id, []).append(node.value)
+            elif isinstance(node, ast.withitem) and node.optional_vars is not None:
+                for name in ast.walk(node.optional_vars):
+                    if isinstance(name, ast.Name):
+                        values.setdefault(name.id, []).append(
+                            node.context_expr if name is node.optional_vars else None)
+            elif isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension, ast.AugAssign)):
+                for name in ast.walk(node.target):
+                    if isinstance(name, ast.Name):
+                        values.setdefault(name.id, []).append(None)
+            elif isinstance(node, (ast.Global, ast.Nonlocal)):
+                for name in node.names:
+                    values.setdefault(name, []).append(None)
+            elif isinstance(node, ast.ExceptHandler) and node.name:
+                values.setdefault(node.name, []).append(None)
+    return values
+
+
+def _py_buffer(ctx, rel, node, values):
+    """True for a buffer in memory (_PY_BUFFERS, as the file imports it): io.BytesIO(), BytesIO() from io, Django's
+    HttpResponse(), or a name the function only ever gives one of them."""
+    if isinstance(node, ast.Name):
+        given = values.get(node.id)
+        return bool(given) and all(value is not None and not isinstance(value, ast.Name)
+                                   and _py_buffer(ctx, rel, value, values) for value in given)
+    if not isinstance(node, ast.Call):
+        return False
+    func = node.func
+    imported = None
+    if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
+        imported = _py_imports(ctx, rel).get(func.value.id)
+        made = (imported[0], func.attr) if imported and imported[1] is None else None
+    elif isinstance(func, ast.Name):
+        imported = _py_imports(ctx, rel).get(func.id)
+        made = (imported[0], imported[1]) if imported else None
+    else:
+        return False
+    return bool(imported) and imported[2] == 0 and made in _PY_BUFFERS
+
+
+_PY_MADE_CONTAINERS = frozenset(("set", "list", "dict", "frozenset", "defaultdict", "OrderedDict", "deque", "Counter"))
+
+
+def _py_container_name(ctx, rel, name, values):
+    """True when a name is only ever given a container built in place: a set, list or dict literal or comprehension,
+    or set(), dict(), defaultdict(...) and the like; in the function when it gives the name a value there, else at
+    the module's level. Anything else given to it (a parameter, a call's result) is not known to be one."""
+    given = values.get(name) if name in values else _py_module_assigned(ctx, rel, name)
+    if not given:
+        return False
+    for value in given:
+        if isinstance(value, (ast.Set, ast.List, ast.Dict, ast.SetComp, ast.ListComp, ast.DictComp)):
+            continue
+        if isinstance(value, ast.Call) and _py_chain(value)[-1:] and _py_chain(value)[-1] in _PY_MADE_CONTAINERS \
+                and len(_py_chain(value)) <= 2 and (len(_py_chain(value)) == 1 or _py_chain(value)[0] == "collections"):
+            continue
+        return False
+    return True
+
+
+def _py_saved_in_memory(ctx, rel, call, values):
+    """True for a save() into a buffer in memory (_py_buffer), not a record's: its first argument is one
+    (qrcode.make(data).save(buf, format="PNG"), wb.save(stream), img.save(response)), or it is called on a name the
+    function only gives a package's object made with one (p = canvas.Canvas(buffer); p.save()). A path, a name given
+    anything else, and an object of the project's own classes are not."""
+    if call.args:
+        return _py_buffer(ctx, rel, call.args[0], values)
+    if call.keywords or not isinstance(call.func, ast.Attribute) or not isinstance(call.func.value, ast.Name):
+        return False
+    given = values.get(call.func.value.id)
+    if not given:
+        return False
+    for value in given:
+        if not isinstance(value, ast.Call) or not value.args or not _py_buffer(ctx, rel, value.args[0], values):
+            return False
+        root = _py_chain(value)[:1]
+        if not root or _py_imports(ctx, rel).get(root[0]) is None or _py_imports(ctx, rel)[root[0]][2]:
+            return False        # made by a class of the project (or one this file does not import from a package)
+    return True
 
 
 def _py_sql_context(parents, node, keyword):
@@ -1949,6 +2087,9 @@ _JS_LIBRARIES = {
     "lodash": dict(_ALL_READ, **{name: None for name in ("invoke", "invokeMap", "result", "method", "methodOf",
                                                          "bindKey", "template", "mixin", "runInContext")}),
     "crypto": _ALL_READ, "node:crypto": _ALL_READ, "path": _ALL_READ, "node:path": _ALL_READ,
+    # pdf-lib builds a document in memory: it is given bytes or a base64 string, and save() gives the document's
+    # bytes back (pdf-lib.js.org/docs/api/classes/pdfdocument); writing them anywhere is the caller's own call
+    "pdf-lib": _ALL_READ,
     "url": _ALL_READ, "node:url": _ALL_READ, "querystring": _ALL_READ, "util": _ALL_READ, "node:util": _ALL_READ,
     "pino": _ALL_READ, "winston": dict(_ALL_READ, File=WRITE, DailyRotateFile=WRITE),
     # database and service clients: their reads, their writes, and the calls that run SQL text
@@ -5957,9 +6098,21 @@ def _py_make_why(ctx, rel, binding, label, depth, seen):
         return None
     if "code is not in the project" in plain:
         return plain
-    bodies = [body for method in ("__new__", "__init__", "__post_init__")
+    bodies = [body for method in ("__new__", "__init__", "__post_init__") + _PY_IMPLICIT
               for body in _py_class_methods(ctx, binding[1], binding[2], method)]
+    bodies += [(other, item) for other, node in _py_class_nodes(ctx, binding[1], binding[2]) for item in node.body
+               if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
+               and any(_name(decorator) in ("property", "cached_property") for decorator in item.decorator_list)]
     return _follow(ctx, "py", rel, label, depth, seen, bodies=bodies) if bodies else None
+
+
+# Methods Python runs on an instance without a call naming them (with, for, [], ==, f"{x}", del, await, ...): once
+# the route makes an instance, any of them may run, so they are followed with __init__, as its properties are.
+_PY_IMPLICIT = ("__enter__", "__exit__", "__aenter__", "__aexit__", "__iter__", "__next__", "__aiter__", "__anext__",
+                "__await__", "__getitem__", "__setitem__", "__delitem__", "__contains__", "__len__", "__bool__",
+                "__eq__", "__ne__", "__lt__", "__le__", "__gt__", "__ge__", "__hash__", "__str__", "__repr__",
+                "__format__", "__bytes__", "__index__", "__int__", "__float__", "__del__", "__call__",
+                "__getattr__", "__getattribute__", "__setattr__", "__delattr__", "__get__", "__set__")
 
 
 def _py_sql_why(ctx, rel, node):
@@ -6711,20 +6864,34 @@ def _py_middleware_class_why(ctx, rel, node):
 
 ON_PATH, IGNORED = "on_path", "ignored"
 _RETURNS = "returns"
+# Why a guard on the path does not count, beyond its failure being ignored: its failure stops the code on some paths
+# only (a return under a further condition, a catch that throws again only for some errors); the code stops when
+# it passes and goes on when it fails; or which of its outcomes stops the code could not be told.
+PARTIAL, INVERTED, UNCLEAR = "partial", "inverted", "unclear"
+_STOPS = ("gate", "return", "throw")
+# A name that holds a check's failure, true when it failed (error, authError, invalid); any other name holding its
+# result (ok, valid, data, user) is taken as true when it passed.
+_FAILURE_NAME = re.compile(r"err(or)?s?$|fail(ed|ure)?$|^(is_?)?(invalid|wrong|mismatch|not_?valid)", re.I)
+
+
+def _failure_name(name):
+    return bool(name) and bool(_FAILURE_NAME.search(name))
 
 
 class Guard:
     """Where a guard was found and what it counts for: verdict ON_PATH (on the handler's path before the operation,
-    its result used), IGNORED (on the path, its failure ignored: an empty catch or a result never read) or None (no
-    guard on the path); file and line of the guard; elsewhere, (file, line, how) of a guard off the path, how being
-    "unrelated" (in a function the route never reaches) or "middleware" (in middleware or a dependency the analysis
-    does not follow from the route)."""
+    its result used), IGNORED (on the path, but it does not stop the operation when it fails) or None (no guard on the
+    path); file and line of the guard; why an IGNORED guard does not count: None (its failure ignored: an empty catch
+    or a result never read), PARTIAL, INVERTED or UNCLEAR; elsewhere, (file, line, how) of a guard off the path, how
+    being "unrelated" (in a function the route never reaches) or "middleware" (in middleware or a dependency the
+    analysis does not follow from the route). For a helper that returns its guard's result (_RETURNS), failing says
+    whether the value it returns is true when the guard failed (None: not known)."""
 
-    def __init__(self, verdict=None, place=None, elsewhere=None):
-        self.verdict, self.place, self.elsewhere = verdict, place, elsewhere
+    def __init__(self, verdict=None, place=None, elsewhere=None, why=None, failing=None):
+        self.verdict, self.place, self.elsewhere, self.why, self.failing = verdict, place, elsewhere, why, failing
 
     def __repr__(self):
-        return "<guard %s at %s>" % (self.verdict, self.place)
+        return "<guard %s at %s%s>" % (self.verdict, self.place, " (%s)" % self.why if self.why else "")
 
 
 def guarded(ctx, rel, site, js_guard, py_guard, js_throws=None, py_throws=None):
@@ -6732,10 +6899,14 @@ def guarded(ctx, rel, site, js_guard, py_guard, js_throws=None, py_throws=None):
     counts only on the handler's own path and on every path to the operation (it dominates it: not in a branch the
     operation is not in, a loop, or a closure never called): in the function holding the operation, before it, in a
     function of the project called before it (the call graph writes() follows, DEPTH steps in), or, when that
-    function is a helper, in each of its callers before the call. Its failure must stop the operation: a condition
-    on its result that returns, that throws where no catch swallows it, or that holds the operation; or the guard
-    throwing by itself (js_throws, py_throws, or a try with a catch around it) where no catch swallows it. In a
-    function called first, only a throw out of it stops the caller. Logging the result is no use. js_guard(tokens,
+    function is a helper, in each of its callers before the call. Its failure must stop the operation on every path:
+    a condition on its result whose branch for a failure leaves the function on every path through it (_js_exit: a
+    return, or a throw no catch swallows; not one under a further condition), or that holds the operation where only
+    a pass reaches it; or the guard throwing by itself (js_throws, py_throws, or a try with a catch around it) where
+    no catch swallows it. Which branch a failure takes is read from the condition (_js_value, _py_value): a result
+    named for a failure (error) is true when the guard failed, any other (ok, data, the guard's own answer) when it
+    passed. In a function called first, only a throw out of it stops the caller, or a result it returns that the
+    caller stops on. Logging the result is no use. A guard that does not count says why (Guard.why). js_guard(tokens,
     index) (the name token of a call) and py_guard(call) say what a guard is."""
     js_throws = js_throws or (lambda _tokens, _k: False)
     py_throws = py_throws or (lambda _call: False)
@@ -6827,94 +6998,439 @@ def _js_in_try(tokens, match, k, span):
     return False
 
 
+def _js_paren(tokens, match, k):
+    return k < len(tokens) and jslex.is_punct(tokens[k], "(") and k in match
+
+
+def _js_brace(tokens, match, k):
+    return k < len(tokens) and jslex.is_punct(tokens[k], "{") and k in match
+
+
 def _js_escape(tokens, match, at, span):
-    """Where a throw at tokens[at] leads: "throw" when it leaves the function, "return" when a catch around it returns,
-    None when a catch swallows it (neither throws nor returns). A try with no catch lets it through."""
+    """Where a throw at tokens[at] leads: "throw" when it leaves the function; at a catch around it, how that catch
+    leaves the function on every path (_js_exit: "return", or "throw" when it throws again whatever happens), PARTIAL
+    when it leaves on some paths only (it throws again or returns under a further condition), None when it swallows
+    the throw. A try with no catch lets it through."""
     opener = events.enclosing(tokens, match, at)
     while opener is not None and opener >= span[0]:
         if jslex.is_punct(tokens[opener], "{") and _js_try_block(tokens, opener):
             after = match.get(opener, opener) + 1
             if after < len(tokens) and tokens[after].value == "catch":
                 body = after + 1
-                if body < len(tokens) and jslex.is_punct(tokens[body], "(") and body in match:
+                if _js_paren(tokens, match, body):
                     body = match[body] + 1
-                if not (body < len(tokens) and jslex.is_punct(tokens[body], "{") and body in match):
+                if not _js_brace(tokens, match, body):
                     return None
-                inside = [tokens[m].value for m in range(body + 1, match[body]) if tokens[m].kind == "name"]
-                if "throw" in inside:
-                    pass        # rethrown: it goes on out
-                elif "return" in inside:
-                    return "return"
-                else:
-                    return None
+                kind = _js_exit(tokens, match, body, span)
+                if kind:
+                    return kind
+                return PARTIAL if _js_some_exit(tokens, body, match[body]) else None
         opener = events.enclosing(tokens, match, opener)
     return "throw"
 
 
-def _js_branch_exit(tokens, match, at, span):
-    """How the statement at tokens[at] (an if's consequent), or its else, leaves the function: "return", "throw" (out
-    of the function) or None (it goes on, or a catch swallows its throw)."""
-    for _ in range(2):
-        stop = events.statement_end(tokens, match, at)
-        for m in range(at, stop):
-            if tokens[m].kind == "name" and tokens[m].value == "return":
-                return "return"
-            if tokens[m].kind == "name" and tokens[m].value == "throw":
-                return _js_escape(tokens, match, m, span)
-        if stop < len(tokens) and tokens[stop].value == "else":
-            at = stop + 1
-            continue
-        return None
+def _js_catch_returns(tokens, match, at, span):
+    """What the catch that a throw at tokens[at] reaches returns: the truth of each value it returns (_js_literal_truth),
+    [] when no catch is reached or it returns nothing."""
+    opener = events.enclosing(tokens, match, at)
+    while opener is not None and opener >= span[0]:
+        if jslex.is_punct(tokens[opener], "{") and _js_try_block(tokens, opener):
+            after = match.get(opener, opener) + 1
+            if after < len(tokens) and tokens[after].value == "catch":
+                body = after + 1
+                if _js_paren(tokens, match, body):
+                    body = match[body] + 1
+                if not _js_brace(tokens, match, body):
+                    return []
+                values = []
+                for m in range(body + 1, match[body]):
+                    if tokens[m].kind == "name" and tokens[m].value == "return":
+                        hi = _js_simple_end(tokens, match, m + 1, match[body])
+                        if hi > m + 1 and jslex.is_punct(tokens[hi - 1], ";"):
+                            hi -= 1
+                        values.append(_js_literal_truth(tokens, match, m + 1, hi))
+                return values
+        opener = events.enclosing(tokens, match, opener)
+    return []
+
+
+def _js_literal_truth(tokens, match, lo, hi):
+    """The truth of the value tokens[lo:hi] when it is plain to see: nothing, null, undefined or false (False), true,
+    an object or array literal or a new object (True); None for anything else."""
+    if lo >= hi:
+        return False
+    first = tokens[lo]
+    if hi - lo == 1 and first.kind == "name" and first.value in _JS_LITERALS:
+        return bool(_JS_LITERALS[first.value])
+    if jslex.is_punct(first, "{", "[") and match.get(lo) == hi - 1:
+        return True
+    if first.kind == "name" and first.value == "new":
+        return True
     return None
 
 
-def _js_condition_exit(tokens, match, k, span, site):
-    """How an if whose condition holds tokens[k] gates: its branch's exit ("return", "throw"), or "gate" when its
-    consequent holds the site (the operation runs only when the test passes); None when k is in no if condition."""
+# Where a statement ends, and how it leaves the function
+
+_JS_STATEMENT_WORDS = frozenset(("if", "return", "throw", "const", "let", "var", "try", "for", "while", "do", "switch",
+                                 "function", "class", "break", "continue", "await"))
+
+
+def _js_simple_end(tokens, match, at, end):
+    """Index just past the simple statement at tokens[at], before end: past its ';', at a closing bracket, or at a line
+    break that ends it (after a name or a literal; after a closing bracket, before a word that starts a statement)."""
+    k = at
+    while k < end:
+        token = tokens[k]
+        if jslex.is_punct(token, ";"):
+            return k + 1
+        if token.kind == "punct" and token.value in jslex.CLOSE:
+            return k
+        if k > at and token.line > tokens[k - 1].line:
+            before = tokens[k - 1]
+            if before.kind != "punct" or (before.value in (")", "]", "}") and token.kind == "name"
+                                          and token.value in _JS_STATEMENT_WORDS):
+                return k
+        k = match[k] + 1 if (token.kind == "punct" and token.value in jslex.OPEN and k in match) else k + 1
+    return min(k, end)
+
+
+def _js_statement_end(tokens, match, at, end):
+    """Index just past the statement at tokens[at], before end, a compound one whole: a block, an if with its else, a
+    try with its catch and finally, a loop, a switch, a function or class declaration."""
+    if at >= end:
+        return at
+    token = tokens[at]
+    if _js_brace(tokens, match, at):
+        return match[at] + 1
+    word = token.value if token.kind == "name" else None
+    if word == "if" and _js_paren(tokens, match, at + 1):
+        after = _js_statement_end(tokens, match, match[at + 1] + 1, end)
+        if after < end and tokens[after].value == "else":
+            return _js_statement_end(tokens, match, after + 1, end)
+        return after
+    if word in ("for", "while"):
+        k = at + 2 if at + 1 < end and tokens[at + 1].value == "await" else at + 1
+        if _js_paren(tokens, match, k):
+            return _js_statement_end(tokens, match, match[k] + 1, end)
+    if word == "do":
+        k = _js_statement_end(tokens, match, at + 1, end)
+        if k < end and tokens[k].value == "while" and _js_paren(tokens, match, k + 1):
+            k = match[k + 1] + 1
+            return k + 1 if k < end and jslex.is_punct(tokens[k], ";") else k
+        return k
+    if word == "try" and _js_brace(tokens, match, at + 1):
+        k = match[at + 1] + 1
+        if k < end and tokens[k].value == "catch":
+            k += 1
+            if _js_paren(tokens, match, k):
+                k = match[k] + 1
+            if _js_brace(tokens, match, k):
+                k = match[k] + 1
+        if k < end and tokens[k].value == "finally" and _js_brace(tokens, match, k + 1):
+            k = match[k + 1] + 1
+        return k
+    if word == "switch" and _js_paren(tokens, match, at + 1) and _js_brace(tokens, match, match[at + 1] + 1):
+        return match[match[at + 1] + 1] + 1
+    if word in ("function", "class") or (word == "async" and at + 1 < end and tokens[at + 1].value == "function"):
+        k = at + 1
+        while k < end and not jslex.is_punct(tokens[k], "{"):
+            k = match[k] + 1 if (tokens[k].kind == "punct" and tokens[k].value in ("(", "[") and k in match) else k + 1
+        return match[k] + 1 if k < end and k in match else k
+    return _js_simple_end(tokens, match, at, end)
+
+
+def _weakest(*kinds):
+    """How a set of paths leaves the function when every one does: "throw" when all throw out of it, "return" when all
+    leave and one returns; None when one goes on."""
+    if not kinds or any(kind not in ("return", "throw") for kind in kinds):
+        return None
+    return "return" if "return" in kinds else "throw"
+
+
+def _js_exit(tokens, match, at, span):
+    """How the statement at tokens[at] leaves the function on every path through it: "throw" (each path throws out of
+    the function), "return" (each path leaves, and one returns: a return, or a catch that turns the throw into one), or
+    None when a path goes on after it (an if without an else, an arm that does not leave, a loop, a catch that
+    swallows the throw). A return or throw under a further condition is no exit for the statement that holds it."""
+    end = span[1]
+    if at is None or at >= end:
+        return None
+    token = tokens[at]
+    if _js_brace(tokens, match, at):
+        k, close, returned = at + 1, match[at], False
+        while k < close:
+            kind = _js_exit(tokens, match, k, span)
+            if kind:
+                return "return" if returned else kind
+            after = max(_js_statement_end(tokens, match, k, close), k + 1)
+            returned = returned or any(tokens[m].kind == "name" and tokens[m].value == "return"
+                                       for m in range(k, after))
+            k = after
+        return None
+    if token.kind != "name":
+        return None
+    if token.value == "return":
+        return "return"
+    if token.value == "throw":
+        kind = _js_escape(tokens, match, at, span)
+        return kind if kind in ("return", "throw") else None
+    if token.value == "if" and _js_paren(tokens, match, at + 1):
+        then = match[at + 1] + 1
+        after = _js_statement_end(tokens, match, then, end)
+        if after < end and tokens[after].value == "else":
+            return _weakest(_js_exit(tokens, match, then, span), _js_exit(tokens, match, after + 1, span))
+        return None
+    if token.value == "try" and _js_brace(tokens, match, at + 1):
+        k, handler = match[at + 1] + 1, None
+        if k < end and tokens[k].value == "catch":
+            handler = k + 1
+            if _js_paren(tokens, match, handler):
+                handler = match[handler] + 1
+            if not _js_brace(tokens, match, handler):
+                return None
+            k = match[handler] + 1
+        if k < end and tokens[k].value == "finally" and _js_brace(tokens, match, k + 1):
+            final = _js_exit(tokens, match, k + 1, span)
+            if final:
+                return final
+        body = _js_exit(tokens, match, at + 1, span)
+        return body if handler is None else _weakest(body, _js_exit(tokens, match, handler, span))
+    return None
+
+
+def _js_some_exit(tokens, lo, hi):
+    """True when tokens[lo:hi] hold a return or a throw: a path that leaves, if not every one."""
+    return any(tokens[m].kind == "name" and tokens[m].value in ("return", "throw")
+               for m in range(lo, min(hi, len(tokens))))
+
+
+# Which way a condition goes when the guard fails
+
+_JS_LITERALS = {"null": None, "undefined": None, "true": True, "false": False}
+# Operators that join a call's value with another one.
+_JS_JOINS = ("??", "||", "&&", "?", "+", "-", "*", "/", "%", "|", "&", "^", "===", "!==", "==", "!=", "<", ">", "<=",
+             ">=")
+
+
+def _negate(value):
+    return None if value is None else not value
+
+
+def _any_true(values):
+    if any(value is True for value in values):
+        return True
+    return False if all(value is False for value in values) else None
+
+
+def _all_true(values):
+    if any(value is False for value in values):
+        return False
+    return True if all(value is True for value in values) else None
+
+
+def _js_top(tokens, match, lo, hi):
+    """The indexes of tokens[lo:hi] outside brackets (an opening bracket's own index included)."""
+    k = lo
+    while k < hi:
+        yield k
+        token = tokens[k]
+        k = match[k] + 1 if (token.kind == "punct" and token.value in jslex.OPEN and k in match) else k + 1
+
+
+def _js_split(tokens, match, lo, hi, op):
+    """The (start, end) parts of tokens[lo:hi] between the operators `op` outside brackets."""
+    parts, start = [], lo
+    for k in _js_top(tokens, match, lo, hi):
+        if jslex.is_punct(tokens[k], op):
+            parts.append((start, k))
+            start = k + 1
+    parts.append((start, hi))
+    return parts
+
+
+def _js_value(tokens, match, lo, hi, atoms):
+    """The truth of the expression tokens[lo:hi] when the guard fails: True, False, or None when it cannot be told.
+    atoms {(start, end): truth} give it for the expressions that hold the guard's result, or test the value it
+    guards; ||, &&, !, await, brackets and comparisons with null, undefined, true and false are read, and nothing
+    else."""
+    if lo >= hi:
+        return None
+    if (lo, hi) in atoms:
+        return atoms[(lo, hi)]
+    for op, combine in (("||", _any_true), ("&&", _all_true)):
+        parts = _js_split(tokens, match, lo, hi, op)
+        if len(parts) > 1:
+            return combine([_js_value(tokens, match, a, b, atoms) for a, b in parts])
+    compared = [k for k in _js_top(tokens, match, lo, hi) if jslex.is_punct(tokens[k], "===", "==", "!==", "!=")]
+    if compared:
+        if len(compared) > 1:
+            return None
+        k = compared[0]
+        for this, other in (((lo, k), (k + 1, hi)), ((k + 1, hi), (lo, k))):
+            if other[1] - other[0] == 1 and tokens[other[0]].kind == "name" \
+                    and tokens[other[0]].value in _JS_LITERALS:
+                value = _js_value(tokens, match, this[0], this[1], atoms)
+                same = tokens[k].value in ("===", "==")
+                if _JS_LITERALS[tokens[other[0]].value] is True:
+                    return value if same else _negate(value)
+                return _negate(value) if same else value
+        return None
+    first = tokens[lo]
+    if jslex.is_punct(first, "!"):
+        return _negate(_js_value(tokens, match, lo + 1, hi, atoms))
+    if first.kind == "name" and first.value == "await":
+        return _js_value(tokens, match, lo + 1, hi, atoms)
+    if jslex.is_punct(first, "(") and match.get(lo) == hi - 1:
+        return _js_value(tokens, match, lo + 1, hi - 1, atoms)
+    return None
+
+
+def _js_atom(tokens, match, k, failing):
+    """((start, end), truth when the guard fails) of the expression at tokens[k] that holds a guard's result, for
+    _js_value: a name with the properties read from it (error.message, data.user), or the guard call with its
+    receiver; None when it is called or indexed after that (error.toString()). failing: the name's or call's truth when
+    the guard fails; a property named for a failure (result.error) is true then, whatever holds it."""
+    start, end = k, k + 1
+    if _js_paren(tokens, match, end):
+        while start >= 2 and jslex.is_punct(tokens[start - 1], ".", "?.") and tokens[start - 2].kind == "name":
+            start -= 2
+        end = match[end] + 1
+    while end + 1 < len(tokens) and jslex.is_punct(tokens[end], ".", "?.") and tokens[end + 1].kind == "name":
+        if _failure_name(tokens[end + 1].value):
+            failing = True
+        end += 2
+    if end < len(tokens) and jslex.is_punct(tokens[end], "(", "["):
+        return None
+    return (start, end), failing
+
+
+def _js_condition_of(tokens, match, k, span):
+    """Index of the '(' of the if or while whose condition holds tokens[k], through the brackets of calls and groups
+    around it, or None."""
     opener = events.enclosing(tokens, match, k)
     while opener is not None and opener >= span[0] and jslex.is_punct(tokens[opener], "("):
-        if opener > 0 and tokens[opener - 1].value in ("if", "while"):
-            close = match[opener]
-            stop = events.statement_end(tokens, match, close + 1)
-            if site is not None and close < site < stop:
-                return "gate"
-            return _js_branch_exit(tokens, match, close + 1, span)
+        if opener > 0 and tokens[opener - 1].value in ("if", "while") and opener in match:
+            return opener
         opener = events.enclosing(tokens, match, opener)
     return None
 
 
-def _js_use(tokens, match, k, span, limit, site, throws):
-    """How the result of the guard call whose name is at tokens[k] stops the code after it when it fails: "return" or
-    "gate" (a condition on it returns, or holds the operation), "throw" (a condition throws, or the guard throws by
-    itself, and nothing in the function swallows it), _RETURNS (only returned) or None (ignored: never read, read
-    only to log it, or its failure swallowed)."""
-    start, end = span
+def _js_condition_exit(tokens, match, k, span, site, atoms):
+    """How an if (or while) whose condition holds tokens[k] stops the code after it when the guard fails, the
+    condition's truth then read from atoms (_js_value): "gate" when the operation sits in the branch a failure never
+    takes; how the branch a failure takes leaves the function on every path ("return", "throw"); INVERTED when instead
+    the branch a pass takes leaves, or a failure is what runs the operation; PARTIAL when the failure's branch leaves
+    on some paths only; UNCLEAR when the condition's truth on failure cannot be told; None when k is in no condition,
+    or the failure's branch goes on."""
+    opener = _js_condition_of(tokens, match, k, span)
+    if opener is None:
+        return None
+    end, close = span[1], match[opener]
+    then = close + 1
+    then_end = _js_statement_end(tokens, match, then, end)
+    other = other_end = None
+    if tokens[opener - 1].value == "if" and then_end < end and tokens[then_end].value == "else":
+        other = then_end + 1
+        other_end = _js_statement_end(tokens, match, other, end)
+    value = _js_value(tokens, match, opener + 1, close, atoms)
+    if value is None:
+        return UNCLEAR
+    if site is not None and then <= site < then_end:
+        return "gate" if value is False else INVERTED
+    if site is not None and other is not None and other <= site < other_end:
+        return "gate" if value is True else INVERTED
+    taken, taken_end, passed = (then, then_end, other) if value else (other, other_end, then)
+    kind = _js_exit(tokens, match, taken, span) if taken is not None else None
+    if kind:
+        return kind
+    if passed is not None and _js_exit(tokens, match, passed, span):
+        return INVERTED
+    if taken is not None and _js_some_exit(tokens, taken, taken_end):
+        return PARTIAL
+    return None
+
+
+def _js_return_expr(tokens, match, m, span):
+    """(lo, hi) of the value returned by the return statement that holds tokens[m] (return !error), or None."""
+    for j in range(m - 1, span[0] - 1, -1):
+        token = tokens[j]
+        if token.kind == "punct" and token.value in (";", "{", "}"):
+            return None
+        if token.kind == "name" and token.value == "return":
+            hi = _js_simple_end(tokens, match, j + 1, span[1])
+            if hi > j + 1 and jslex.is_punct(tokens[hi - 1], ";"):
+                hi -= 1
+            return j + 1, hi
+    return None
+
+
+def _why(how):
+    """Why a guard whose use is `how` does not count, for Guard.why."""
+    return how if how in (PARTIAL, INVERTED, UNCLEAR) else None
+
+
+def _agreed(values):
+    """The one truth all values share, or None."""
+    return values[0] if values and all(value == values[0] for value in values) else None
+
+
+def _js_use(tokens, match, k, span, limit, site, throws, failing=False, local=True):
+    """(how, returned): how the result of the guard call whose name is at tokens[k] stops the code after it when it
+    fails, and, when it is returned (_RETURNS), whether the value returned then is true (None: not told). How:
+    "gate", "return" or "throw" (_js_condition_exit on the call or a name it is assigned to; or the guard throwing by
+    itself, or in a try, where no catch swallows it: _js_escape); _RETURNS (the result is returned, or a catch around
+    it returns); INVERTED, PARTIAL or UNCLEAR (UNCLEAR only for a guard that does not throw, since what a throwing one
+    returns is not how it fails); or None (ignored: never read, read only to log it, or its failure swallowed). In the
+    function holding the operation (local) a stop comes first; in one called before it, a throw, then _RETURNS.
+    failing: the truth of the call's own value when the guard fails."""
+    start = span[0]
     root = k
     while root >= 2 and jslex.is_punct(tokens[root - 1], ".", "?.") and tokens[root - 2].kind == "name":
         root -= 2
     j = root - 1
     while j >= start and tokens[j].kind == "name" and tokens[j].value == "await":
         j -= 1
-    exits = []
-    found = _js_condition_exit(tokens, match, k, span, site)
-    if found:
-        exits.append(found)
-    if throws or _js_in_try(tokens, match, k, span):
-        exits.append(_js_escape(tokens, match, k, span))
+    atoms, uses = {}, [k]
+    atom = _js_atom(tokens, match, k, failing)
+    if atom:
+        atoms[atom[0]] = atom[1]
     if j >= start and jslex.is_punct(tokens[j], "="):
-        names = [local for _key, local in _assign_target(tokens, match, j)]
         close = match.get(k + 1, k + 1)
+        # a name assigned more than the call (verify() ?? JSON.parse(body)) holds a value whose truth is not told
+        whole = not (close + 1 < len(tokens) and jslex.is_punct(tokens[close + 1], *_JS_JOINS))
+        failing_of = {name: True if _failure_name(name) or _failure_name(key) else failing if whole else None
+                      for key, name in _assign_target(tokens, match, j)}
         for m in range(close + 1, min(limit, len(tokens))):
-            if tokens[m].kind == "name" and tokens[m].value in names \
+            if tokens[m].kind == "name" and tokens[m].value in failing_of \
                     and not jslex.is_punct(tokens[m - 1], ".", "?."):
-                exits.append(_js_condition_exit(tokens, match, m, span, site)
-                             or (_RETURNS if _js_returned(tokens, m, start) else None))
-    if j >= start and tokens[j].kind == "name" and tokens[j].value == "return":
-        exits.append(_RETURNS)
-    for kind in ("gate", "return", "throw", _RETURNS):
-        if kind in exits:
-            return kind
-    return None
+                uses.append(m)
+                atom = _js_atom(tokens, match, m, failing_of[tokens[m].value])
+                if atom:
+                    atoms[atom[0]] = atom[1]
+    exits, returned = [], []
+    for m in uses:
+        how = _js_condition_exit(tokens, match, m, span, site, atoms)
+        if how is None:
+            expr = _js_return_expr(tokens, match, m, span)
+            if expr is not None:
+                how = _RETURNS
+                returned.append(_js_value(tokens, match, expr[0], expr[1], atoms))
+        exits.append(how)
+    if throws or _js_in_try(tokens, match, k, span):
+        escape = _js_escape(tokens, match, k, span)
+        exits.append(escape)
+        if escape == "return":
+            caught = _js_catch_returns(tokens, match, k, span)
+            if caught:
+                exits.append(_RETURNS)
+                returned.extend(caught)
+    if throws:
+        exits = [how for how in exits if how != UNCLEAR]
+    order = (_STOPS + (_RETURNS,)) if local else (("throw", _RETURNS) + _STOPS)
+    for how in order + (INVERTED, PARTIAL, UNCLEAR):
+        if how in exits:
+            return how, _agreed(returned)
+    return None, None
 
 
 def _js_guard_in(ctx, rel, span, before, is_guard, throws, depth, seen, local):
@@ -6939,12 +7455,13 @@ def _js_guard_in(ctx, rel, span, before, is_guard, throws, depth, seen, local):
             if not _js_dominates(tokens, match, k, span, site):
                 best = _better(best, Guard(IGNORED, (rel, tokens[k].line)))
                 continue
-            use = _js_use(tokens, match, k, span, limit, site, throws(tokens, k))
+            use, returned = _js_use(tokens, match, k, span, limit, site, throws(tokens, k),
+                                    _failure_name(tokens[k].value), local)
             if use == "throw" or (local and use in ("return", "gate")):
                 return Guard(ON_PATH, (rel, tokens[k].line))
             if use == _RETURNS and not local:
-                return Guard(_RETURNS, (rel, tokens[k].line))
-            best = _better(best, Guard(IGNORED, (rel, tokens[k].line)))
+                return Guard(_RETURNS, (rel, tokens[k].line), failing=returned)
+            best = _better(best, Guard(IGNORED, (rel, tokens[k].line), why=_why(use)))
             continue
         if jslex.is_punct(tokens[k - 1], ".", "?.") or tokens[k - 1].value == "function" or depth >= DEPTH \
                 or not _js_dominates(tokens, match, k, span, site):
@@ -6957,27 +7474,17 @@ def _js_guard_in(ctx, rel, span, before, is_guard, throws, depth, seen, local):
             inner = _js_guard_in(ctx, other, tuple(body), None, is_guard, throws, depth + 1, seen, False)
             if inner.verdict == ON_PATH:
                 # the helper throws on failure: the call must not sit where a catch swallows it
-                if _js_escape(tokens, match, k, span) == "throw" or (local and _js_escape(tokens, match, k, span)):
+                escape = _js_escape(tokens, match, k, span)
+                if escape == "throw" or (local and escape == "return"):
                     return inner
-                inner = Guard(IGNORED, inner.place)
+                inner = Guard(IGNORED, inner.place, why=_why(escape))
             elif inner.verdict == _RETURNS:
-                use = _js_use(tokens, match, k, span, limit, site, False)
+                use, _returned = _js_use(tokens, match, k, span, limit, site, False, inner.failing, local)
                 if use == "throw" or (local and use in ("return", "gate")):
                     return Guard(ON_PATH, inner.place)
-                inner = Guard(IGNORED, inner.place)
+                inner = Guard(IGNORED, inner.place, why=_why(use))
             best = _better(best, inner)
     return best
-
-
-def _js_returned(tokens, m, start):
-    """True when tokens[m] sits in a return statement (return !error)."""
-    for j in range(m - 1, start - 1, -1):
-        if tokens[j].kind == "punct" and tokens[j].value in (";", "{", "}"):
-            return False
-        if tokens[j].kind == "name" and tokens[j].value == "return":
-            return True
-    return False
-
 
 # Python
 
@@ -7050,27 +7557,73 @@ def _py_dominates(function, node, site):
     return True
 
 
+_PY_PARENTS = {}
+
+
+def _py_parents(function):
+    """events.py_parents of a function, kept for the functions asked last."""
+    entry = _PY_PARENTS.get(id(function))
+    if entry is None or entry[0] is not function:
+        if len(_PY_PARENTS) > 256:
+            _PY_PARENTS.clear()
+        entry = _PY_PARENTS[id(function)] = (function, events.py_parents(function))
+    return entry[1]
+
+
+def _py_aborts(statement):
+    """True for a statement that is a call of abort(): Flask's, which raises."""
+    if not (isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call)):
+        return False
+    return _name(statement.value.func) == "abort"
+
+
 def _py_escape(function, node):
-    """Where a raise at node leads: "throw" out of the function, "return" when an except around it returns, None
-    when one swallows it."""
-    parents = events.py_parents(function)
+    """Where a raise at node leads (see _js_escape): "throw" out of the function; at the excepts around it, how they
+    leave the function when every one does on every path ("return", or "throw" when all raise again); PARTIAL when
+    one leaves on some paths only; None when one swallows it."""
+    parents = _py_parents(function)
     current = node
     while id(current) in parents and current is not function:
         parent = parents[id(current)]
         if isinstance(parent, ast.Try) and any(current is item for item in parent.body) and parent.handlers:
-            if all(_py_raises(handler.body) for handler in parent.handlers):
-                pass
-            elif all(_py_raises(handler.body) or _py_returns(handler.body) for handler in parent.handlers):
-                return "return"
-            else:
-                return None
+            kinds = [_py_exit(function, handler.body) for handler in parent.handlers]
+            if all(kinds):
+                return _weakest(*kinds)
+            return PARTIAL if any(_py_some_exit(handler.body) for handler in parent.handlers) else None
         current = parent
     return "throw"
 
 
+def _py_handler_returns(function, node):
+    """What the excepts that a raise at node reaches return: the truth of each value they return (_py_literal_truth),
+    [] when none is reached or they return nothing."""
+    parents = _py_parents(function)
+    current = node
+    while id(current) in parents and current is not function:
+        parent = parents[id(current)]
+        if isinstance(parent, ast.Try) and any(current is item for item in parent.body) and parent.handlers:
+            return [_py_literal_truth(item.value) for handler in parent.handlers for statement in handler.body
+                    for item in ast.walk(statement) if isinstance(item, ast.Return)]
+        current = parent
+    return []
+
+
+def _py_literal_truth(node):
+    """The truth of a returned value when it is plain to see (nothing, a constant, a literal collection), else None."""
+    if node is None:
+        return False
+    if isinstance(node, ast.Constant):
+        return bool(node.value)
+    if isinstance(node, ast.Dict):
+        return bool(node.keys)
+    if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+        return bool(node.elts)
+    return None
+
+
 def _py_in_try(function, node):
     """True when node sits in a try body with an except, inside the function: its author expects it to raise."""
-    parents = events.py_parents(function)
+    parents = _py_parents(function)
     current = node
     while id(current) in parents and current is not function:
         parent = parents[id(current)]
@@ -7080,36 +7633,122 @@ def _py_in_try(function, node):
     return False
 
 
-def _py_raises(statements):
-    return any(isinstance(node, ast.Raise) for statement in statements for node in ast.walk(statement))
+def _py_some_exit(statements):
+    """True when the statements hold a return, a raise or an abort(): a path that leaves, if not every one."""
+    return any(isinstance(node, (ast.Return, ast.Raise)) or (isinstance(node, ast.stmt) and _py_aborts(node))
+               for statement in statements for node in ast.walk(statement))
 
 
-def _py_returns(statements):
-    return any(isinstance(node, ast.Return) for statement in statements for node in ast.walk(statement))
-
-
-def _py_branch_exit(function, statements):
+def _py_exit(function, statements):
+    """How a list of statements leaves the function on every path through it (see _js_exit)."""
+    returned = False
     for statement in statements:
-        for node in ast.walk(statement):
-            if isinstance(node, ast.Return):
-                return "return"
-            if isinstance(node, ast.Raise):
-                return _py_escape(function, node)
+        kind = _py_statement_exit(function, statement)
+        if kind:
+            return "return" if returned else kind
+        returned = returned or any(isinstance(node, ast.Return) for node in ast.walk(statement))
     return None
 
 
-def _py_condition_exit(function, node, site):
-    """As _js_condition_exit, for an if or assert whose test holds node."""
-    parents = events.py_parents(function)
+def _py_statement_exit(function, statement):
+    if isinstance(statement, ast.Return):
+        return "return"
+    if isinstance(statement, ast.Raise) or _py_aborts(statement):
+        kind = _py_escape(function, statement)
+        return kind if kind in ("return", "throw") else None
+    if isinstance(statement, ast.If):
+        return _weakest(_py_exit(function, statement.body), _py_exit(function, statement.orelse)) \
+            if statement.orelse else None
+    if isinstance(statement, (ast.With, ast.AsyncWith)):
+        return _py_exit(function, statement.body)
+    if isinstance(statement, ast.Try):
+        final = _py_exit(function, statement.finalbody)
+        if final:
+            return final
+        body = _py_exit(function, statement.body)
+        if not statement.handlers:
+            return body
+        return _weakest(body, *[_py_exit(function, handler.body) for handler in statement.handlers])
+    return None
+
+
+def _py_value(node, atoms):
+    """The truth of an expression when the guard fails (see _js_value): atoms {id(node): truth} give it for the
+    expressions that hold the guard's result, or test the value it guards; not, and, or, await and comparisons with
+    None, True and False are read, and nothing else."""
+    if id(node) in atoms:
+        return atoms[id(node)]
+    if isinstance(node, ast.Await):
+        return _py_value(node.value, atoms)
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+        return _negate(_py_value(node.operand, atoms))
+    if isinstance(node, ast.BoolOp):
+        values = [_py_value(value, atoms) for value in node.values]
+        return _all_true(values) if isinstance(node.op, ast.And) else _any_true(values)
+    if isinstance(node, ast.Compare) and len(node.ops) == 1 \
+            and isinstance(node.ops[0], (ast.Is, ast.Eq, ast.IsNot, ast.NotEq)):
+        for this, other in ((node.left, node.comparators[0]), (node.comparators[0], node.left)):
+            if isinstance(other, ast.Constant) and (other.value is None or isinstance(other.value, bool)):
+                value = _py_value(this, atoms)
+                same = isinstance(node.ops[0], (ast.Is, ast.Eq))
+                if other.value is True:
+                    return value if same else _negate(value)
+                return _negate(value) if same else value
+    return None
+
+
+def _py_atom(parents, node, failing):
+    """(node, truth when the guard fails) of the expression holding a guard's result at node (see _js_atom): with the
+    attributes and string keys read from it; None when it is called or indexed otherwise."""
+    while True:
+        parent = parents.get(id(node))
+        if isinstance(parent, ast.Attribute) and parent.value is node:
+            name = parent.attr
+        elif isinstance(parent, ast.Subscript) and parent.value is node and isinstance(parent.slice, ast.Constant) \
+                and isinstance(parent.slice.value, str):
+            name = parent.slice.value
+        elif (isinstance(parent, ast.Call) and parent.func is node) or \
+                (isinstance(parent, ast.Subscript) and parent.value is node):
+            return None
+        else:
+            return node, failing
+        node = parent
+        if _failure_name(name):
+            failing = True
+
+
+def _py_statement_of(parents, node):
+    while node is not None and not isinstance(node, ast.stmt):
+        node = parents.get(id(node))
+    return node
+
+
+def _py_condition_exit(function, node, site, atoms):
+    """As _js_condition_exit, for an if, while or assert whose test holds node."""
+    parents = _py_parents(function)
     current = node
     while id(current) in parents and current is not function:
         parent = parents[id(current)]
         if isinstance(parent, (ast.If, ast.While)) and current is parent.test:
+            value = _py_value(parent.test, atoms)
+            if value is None:
+                return UNCLEAR
             if site is not None and any(_py_contains(item, site) for item in parent.body):
-                return "gate"
-            return _py_branch_exit(function, parent.body) or _py_branch_exit(function, parent.orelse)
+                return "gate" if value is False else INVERTED
+            if site is not None and any(_py_contains(item, site) for item in parent.orelse):
+                return "gate" if value is True else INVERTED
+            taken, passed = (parent.body, parent.orelse) if value else (parent.orelse, parent.body)
+            kind = _py_exit(function, taken)
+            if kind:
+                return kind
+            if passed and _py_exit(function, passed):
+                return INVERTED
+            return PARTIAL if _py_some_exit(taken) else None
         if isinstance(parent, ast.Assert) and current is parent.test:
-            return _py_escape(function, parent)
+            value = _py_value(parent.test, atoms)
+            if value is None:
+                return UNCLEAR
+            return INVERTED if value else _py_escape(function, parent)
         if isinstance(parent, ast.stmt):
             return None
         current = parent
@@ -7131,12 +7770,12 @@ def _py_guard_in(ctx, rel, function, before, is_guard, throws, depth, seen, loca
             if not _py_dominates(function, call, site):
                 best = _better(best, Guard(IGNORED, (rel, call.lineno)))
                 continue
-            use = _py_use(function, call, limit, site, throws(call))
+            use, returned = _py_use(function, call, limit, site, throws(call), _failure_name(_name(call.func)), local)
             if use == "throw" or (local and use in ("return", "gate")):
                 return Guard(ON_PATH, (rel, call.lineno))
             if use == _RETURNS and not local:
-                return Guard(_RETURNS, (rel, call.lineno))
-            best = _better(best, Guard(IGNORED, (rel, call.lineno)))
+                return Guard(_RETURNS, (rel, call.lineno), failing=returned)
+            best = _better(best, Guard(IGNORED, (rel, call.lineno), why=_why(use)))
             continue
         if not isinstance(call.func, ast.Name) or depth >= DEPTH or not _py_dominates(function, call, site):
             continue
@@ -7148,53 +7787,68 @@ def _py_guard_in(ctx, rel, function, before, is_guard, throws, depth, seen, loca
             inner = _py_guard_in(ctx, other, body, None, is_guard, throws, depth + 1, seen, False)
             if inner.verdict == ON_PATH:
                 escape = _py_escape(function, call)
-                if escape == "throw" or (local and escape):
+                if escape == "throw" or (local and escape == "return"):
                     return inner
-                inner = Guard(IGNORED, inner.place)
+                inner = Guard(IGNORED, inner.place, why=_why(escape))
             elif inner.verdict == _RETURNS:
-                use = _py_use(function, call, limit, site, False)
+                use, _returned = _py_use(function, call, limit, site, False, inner.failing, local)
                 if use == "throw" or (local and use in ("return", "gate")):
                     return Guard(ON_PATH, inner.place)
-                inner = Guard(IGNORED, inner.place)
+                inner = Guard(IGNORED, inner.place, why=_why(use))
             best = _better(best, inner)
     return best
 
 
-def _py_use(function, call, limit, site, throws):
-    """How a guard call's result stops the code after it when it fails, in a Python function (see _js_use); an
-    assert is a condition that raises."""
-    exits = []
-    found = _py_condition_exit(function, call, site)
-    if found:
-        exits.append(found)
-    if throws or _py_in_try(function, call):
-        exits.append(_py_escape(function, call))
-    parents = events.py_parents(function)
+def _py_use(function, call, limit, site, throws, failing=False, local=True):
+    """(how, returned) of a guard call in a Python function (see _js_use); an assert is a condition that raises."""
+    parents = _py_parents(function)
+    atoms, uses = {}, [call]
+    atom = _py_atom(parents, call, failing)
+    if atom:
+        atoms[id(atom[0])] = atom[1]
     node = call
     while id(node) in parents and node is not function:
         parent = parents[id(node)]
         if isinstance(parent, (ast.Assign, ast.AnnAssign)) and node is parent.value:
             targets = parent.targets if isinstance(parent, ast.Assign) else [parent.target]
-            names = {item.id for target in targets for item in ast.walk(target) if isinstance(item, ast.Name)}
-            returned = {id(item) for statement in ast.walk(function) if isinstance(statement, ast.Return)
-                        for item in ast.walk(statement)}
+            value = _py_value(parent.value, atoms)
+            failing_of = {item.id: True if _failure_name(item.id) else value
+                          for target in targets for item in ast.walk(target) if isinstance(item, ast.Name)}
             for item in ast.walk(function):
-                if isinstance(item, ast.Name) and item.id in names and isinstance(item.ctx, ast.Load) \
+                if isinstance(item, ast.Name) and item.id in failing_of and isinstance(item.ctx, ast.Load) \
                         and _at(item) > _at(parent) and (limit is None or _at(item) < limit):
-                    exits.append(_py_condition_exit(function, item, site)
-                                 or (_RETURNS if id(item) in returned else None))
-            break
-        if isinstance(parent, ast.Return):
-            exits.append(_RETURNS)
+                    uses.append(item)
+                    atom = _py_atom(parents, item, failing_of[item.id])
+                    if atom:
+                        atoms[id(atom[0])] = atom[1]
             break
         if isinstance(parent, ast.stmt):
             break
         node = parent
-    for kind in ("gate", "return", "throw", _RETURNS):
-        if kind in exits:
-            return kind
-    return None
-
+    exits, returned = [], []
+    for use in uses:
+        how = _py_condition_exit(function, use, site, atoms)
+        if how is None:
+            statement = _py_statement_of(parents, use)
+            if isinstance(statement, ast.Return) and statement.value is not None:
+                how = _RETURNS
+                returned.append(_py_value(statement.value, atoms))
+        exits.append(how)
+    if throws or _py_in_try(function, call):
+        escape = _py_escape(function, call)
+        exits.append(escape)
+        if escape == "return":
+            caught = _py_handler_returns(function, call)
+            if caught:
+                exits.append(_RETURNS)
+                returned.extend(caught)
+    if throws:
+        exits = [how for how in exits if how != UNCLEAR]
+    order = (_STOPS + (_RETURNS,)) if local else (("throw", _RETURNS) + _STOPS)
+    for how in order + (INVERTED, PARTIAL, UNCLEAR):
+        if how in exits:
+            return how, _agreed(returned)
+    return None, None
 
 # Guards off the path
 

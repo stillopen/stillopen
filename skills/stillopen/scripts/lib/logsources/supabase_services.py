@@ -28,7 +28,8 @@ import json
 import re
 
 from lib import redact
-from lib.logsources.base import (as_int, as_number, clean, joined, last_address, pick, split_url, unquoted)
+from lib.logsources.base import (as_int, as_number, clean, joined, last_address, pick, record_text, split_url,
+                                 unquoted)
 from lib.logsources.supabase import _Supabase, attributes, hide_signed_tokens, is_token_name, link_hash, table_of
 from lib.timeparse import parse_time
 
@@ -162,7 +163,7 @@ class Postgres(_Service):
         except (ValueError, RecursionError):
             return redact.sql_passwords(text)[0]
         value, hidden = _without_sql_secrets(value)
-        return json.dumps(value, sort_keys=True) if hidden else text
+        return record_text(value) if hidden else text
 
     def normalise(self, record):
         c = attributes(record)

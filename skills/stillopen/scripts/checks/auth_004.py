@@ -12,11 +12,14 @@ and the Python equivalents including Django's set_password), when nothing on the
 own path checks the current password first (lib.routedata.guarded): in the function that sets
 it, before the set, or in a function of the project it calls before the set, or, when that
 function is a helper, in each of its callers before the call. It must run on every path to the
-set, and its failure must stop it: a condition on its result that returns, throws where no catch
-swallows it, or holds the set, or the check throwing by itself. A check in an unrelated function
-changes nothing; a check whose failure is ignored (a catch that only logs, a result never read or
-only logged) does not count; a check in middleware or a dependency the analysis does not follow
-leaves the finding with lower confidence, saying so. Reset, recovery, invite and seed code is left out.
+set, and a failed check must stop it on every path: a condition on its result whose branch for a
+failure returns, or throws where no catch swallows it, whatever else holds, or that holds the set
+where only a pass reaches it; or the check throwing by itself. Which way a failure goes is read
+from the condition (lib.routedata._js_value). A check in an unrelated function changes nothing; a
+check whose failure is ignored (a catch that only logs, a result never read or only logged), that
+stops the route on some paths only, or the wrong way round does not count; one whose condition
+cannot be read, or in middleware or a dependency the analysis does not follow, leaves the finding
+with lower confidence, saying so. Reset, recovery, invite and seed code is left out.
 """
 import ast
 
@@ -59,6 +62,8 @@ def run(ctx, spec):
         if tree is None or _exempt(rel):
             continue
         for node in _py_admin_sets(tree):
+            if _drf_validated(ctx, rel, tree, node):
+                continue
             guard = routedata.guarded(ctx, rel, node, _js_guard, _py_guard, _js_throws)
             if guard.verdict != routedata.ON_PATH:
                 findings.append(_code_finding(ctx, spec, rel, node.lineno, guard))
@@ -78,6 +83,60 @@ def run(ctx, spec):
 
 def _exempt(rel):
     return bool(_EXEMPT & set(events.words(rel)))
+
+
+_DRF_SAVES = ("save", "create", "update")
+
+
+def _last_name(node):
+    return node.attr if isinstance(node, ast.Attribute) else node.id if isinstance(node, ast.Name) else ""
+
+
+def _drf_required(owner):
+    """The fields a serializer class declares as required: `name = serializers.CharField(...)` without
+    required=False, a default or read_only=True. DRF skips the validate_<name> of a field left out of the input
+    when it is not required."""
+    names = set()
+    for statement in owner.body:
+        if not (isinstance(statement, ast.Assign) and isinstance(statement.value, ast.Call)
+                and _last_name(statement.value.func).endswith("Field")):
+            continue
+        optional = any(keyword.arg == "default" or (
+            keyword.arg in ("required", "read_only") and isinstance(keyword.value, ast.Constant)
+            and keyword.value.value is (keyword.arg == "read_only")) for keyword in statement.value.keywords)
+        if not optional:
+            names.update(target.id for target in statement.targets if isinstance(target, ast.Name))
+    return names
+
+
+def _drf_validated(ctx, rel, tree, node):
+    """True when the password set sits in a Django REST Framework serializer (a class whose base is named
+    ...Serializer) that checks the current password in a validator raising when the check fails: the object-level
+    validate(), or validate_<field> for a field the serializer requires. The set must come after validation: in
+    save(), create() or update(), or reading validated_data. DRF runs the validators in is_valid(), which must
+    succeed before save() or validated_data can be used (its documentation, Serializers: Validation)."""
+    parents = events.py_parents(tree)
+    function = parents.get(id(node))
+    while function is not None and not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        function = parents.get(id(function))
+    owner = parents.get(id(function)) if function is not None else None
+    if not isinstance(owner, ast.ClassDef) or not any(_last_name(base).endswith("Serializer") for base in owner.bases):
+        return False
+    if function.name not in _DRF_SAVES and not any(
+            _last_name(item) == "validated_data" for item in ast.walk(function)
+            if isinstance(item, (ast.Name, ast.Attribute))):
+        return False
+    required = _drf_required(owner)
+    for method in owner.body:
+        if not isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if method.name != "validate" and not (method.name.startswith("validate_")
+                                              and method.name[len("validate_"):] in required):
+            continue
+        found = routedata._py_guard_in(ctx, rel, method, None, _py_guard, lambda _call: False, 0, set(), False)
+        if found.verdict == routedata.ON_PATH:      # in a function called first, only a raise stops what follows
+            return True
+    return False
 
 
 def _uses_supabase(ctx):
@@ -117,10 +176,22 @@ def _text(value):
 
 def guard_note(ctx, guard, what):
     """(a sentence on the guard the route lacks, the guard's location or None, whether the finding's confidence drops):
-    a check whose failure is ignored, one in code the route never reaches, or one in middleware the analysis does not
-    follow (the only case that lowers the confidence; the check never passes because of it)."""
+    a check whose failure is ignored, stops the route on some paths only, or stops it the wrong way round; one whose
+    outcomes could not be told apart; one in code the route never reaches; or one in middleware the analysis does not
+    follow. Only the last two kinds lower the confidence; the check never passes because of them."""
     if guard.verdict == routedata.IGNORED:
         rel, line = guard.place
+        if guard.why == routedata.PARTIAL:
+            return ("A %s at %s line %d is on its path, but a failed check stops the route on some paths only (a "
+                    "return or throw under a further condition), so it does not count." % (what, rel, line),
+                    ctx.location(rel, line), False)
+        if guard.why == routedata.INVERTED:
+            return ("A %s at %s line %d is on its path, but the route stops when the check passes and goes on when "
+                    "it fails, so it does not count." % (what, rel, line), ctx.location(rel, line), False)
+        if guard.why == routedata.UNCLEAR:
+            return ("A %s at %s line %d is on its path, but whether a failed check stops the route could not be "
+                    "told from the condition on its result: read it to confirm." % (what, rel, line),
+                    ctx.location(rel, line), True)
         return ("A %s at %s line %d is on its path, but its failure is ignored (an empty catch, or a result never "
                 "read), so it does not count." % (what, rel, line), ctx.location(rel, line), False)
     if guard.elsewhere:

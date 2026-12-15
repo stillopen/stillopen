@@ -8,12 +8,14 @@
     "source": "stripe-activity",
     "placeholders": {},
     "match": [
-      {"actor": {"type": "user", "user": {"email": "ops@acme.example"}}, "context": "acct_1Example", "created": "2026-12-05T10:00:00.000Z", "details": {"type": "user"}, "id": "accact_00305", "livemode": true, "object": "v2.iam.activity_log", "request": null, "type": "user_two_step_authentication_method_removed"},
-      {"actor": {"type": "user", "user": {"email": "ops@acme.example"}}, "context": "acct_1Example", "created": "2026-12-05T10:01:00.000Z", "details": {"type": "account"}, "id": "accact_00306", "livemode": true, "object": "v2.iam.activity_log", "request": null, "type": "two_step_authentication_mandate_disabled"}
+      {"actor": {"type": "user", "user": {"email": "ops@acme.example"}}, "context": "acct_1Example", "created": "2026-12-05T10:00:00.000Z", "details": {"type": "authentication"}, "id": "accact_00305", "livemode": true, "object": "v2.iam.activity_log", "request": null, "type": "user_two_step_authentication_method_removed"},
+      {"actor": {"type": "user", "user": {"email": "ops@acme.example"}}, "context": "acct_1Example", "created": "2026-12-05T10:01:00.000Z", "details": {"type": "account_security"}, "id": "accact_00306", "livemode": true, "object": "v2.iam.activity_log", "request": null, "type": "two_step_authentication_mandate_disabled"},
+      {"actor": {"type": "user", "user": {"email": "ops@acme.example"}}, "context": "acct_1Example", "created": "2026-12-05T10:02:00.000Z", "details": {"type": "authentication"}, "id": "accact_00309", "livemode": true, "object": "v2.iam.activity_log", "request": null, "type": "user_two_step_authentication_backup_code_used"},
+      {"actor": {"type": "user", "user": {"email": "admin@acme.example"}}, "context": "acct_1Example", "created": "2026-12-05T10:03:00.000Z", "details": {"type": "authentication"}, "id": "accact_00310", "livemode": true, "object": "v2.iam.activity_log", "request": null, "type": "user_two_step_authentication_reset_requested"}
     ],
     "no_match": [
-      {"actor": {"type": "user", "user": {"email": "ops@acme.example"}}, "context": "acct_1Example", "created": "2026-12-05T10:00:00.000Z", "details": {"type": "user"}, "id": "accact_00307", "livemode": true, "object": "v2.iam.activity_log", "request": null, "type": "user_two_step_authentication_method_added"},
-      {"actor": {"type": "user", "user": {"email": "ops@acme.example"}}, "context": "acct_1Example", "created": "2026-12-05T10:01:00.000Z", "details": {"type": "account"}, "id": "accact_00308", "livemode": true, "object": "v2.iam.activity_log", "request": null, "type": "two_step_authentication_mandate_enabled"}
+      {"actor": {"type": "user", "user": {"email": "ops@acme.example"}}, "context": "acct_1Example", "created": "2026-12-05T10:00:00.000Z", "details": {"type": "authentication"}, "id": "accact_00307", "livemode": true, "object": "v2.iam.activity_log", "request": null, "type": "user_two_step_authentication_method_added"},
+      {"actor": {"type": "user", "user": {"email": "ops@acme.example"}}, "context": "acct_1Example", "created": "2026-12-05T10:01:00.000Z", "details": {"type": "account_security"}, "id": "accact_00308", "livemode": true, "object": "v2.iam.activity_log", "request": null, "type": "two_step_authentication_mandate_enabled"}
     ]
   }
 }

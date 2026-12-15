@@ -149,5 +149,81 @@ class ReaderTest(unittest.TestCase):
         self.assertEqual(workflows.load("").kind, "map")
 
 
+
+def plain(node):
+    """A Node as dicts, lists and text."""
+    if node.kind == "map":
+        return {key: plain(value) for key, value, _line in node.value}
+    if node.kind == "seq":
+        return [plain(item) for item in node.value]
+    return node.value
+
+
+class AnchorTest(unittest.TestCase):
+    """GitHub Actions supports YAML anchors and aliases (GitHub Docs, reusing workflow configurations)."""
+
+    def test_aliases_give_the_anchored_node(self):
+        doc = workflows.load("jobs:\n  one:\n    steps: &greet\n      - run: echo one\n  two:\n    steps: *greet\n"
+                             "  three: &job\n    runs-on: x\n  four: *job\n")
+        found = dict(workflows.jobs(doc))
+        self.assertIs(workflows.steps(found["two"])[0], workflows.steps(found["one"])[0])
+        self.assertEqual(workflows.steps(found["two"])[0].line, 4)
+        self.assertEqual(found["four"].get("runs-on").text(), "x")
+
+    def test_every_place_an_anchor_can_go(self):
+        text = ("a: &s hello\nb: *s\nc: &block |\n  line one\n  line two\nd: *block\n"
+                "e: &same\n- x\n- y\nf: *same\n"
+                "steps:\n  - &checkout\n    uses: actions/checkout@v4\n  - *checkout\n  - &key name: x\n    run: y\n"
+                "  - *key\n  - &item one\n  - *item\n")
+        self.assertEqual(plain(workflows.load(text)), {
+            "a": "hello", "b": "hello", "c": "line one\nline two", "d": "line one\nline two",
+            "e": ["x", "y"], "f": ["x", "y"],
+            "steps": [{"uses": "actions/checkout@v4"}, {"uses": "actions/checkout@v4"}, {"name": "x", "run": "y"},
+                      "name", "one", "one"]})
+
+    def test_what_it_does_not_follow(self):
+        cases = {
+            "undefined": ("a: *nope\n", 1),
+            "merge_key": ("base: &b\n  x: 1\nother:\n  <<: *b\n", 4),
+            "alias_in_a_list": ("a: &x 1\nb: [*x, 2]\n", 2),
+            "anchor_in_a_map": ("b: { k: &x 1 }\n", 1),
+            "alias_as_key": ("a: &x k\n*x : 1\n", 2),
+            "more_after_alias": ("a: &x\n  k: 1\nb: *x\n  c: 2\n", 4),
+            "unquoted_star": ("paths:\n  - **.md\n", 2),
+            "before_its_anchor": ("a: &x\n  b: *x\n", 2),
+        }
+        for name, (text, line) in cases.items():
+            with self.subTest(name):
+                with self.assertRaises(workflows.WorkflowError) as caught:
+                    workflows.load(text)
+                self.assertEqual(caught.exception.line, line)
+        self.assertEqual(plain(workflows.load("a: ['*.md', \"&x\", \"${{ a.*.b }}\"]\nb: '*'\n")),
+                         {"a": "['*.md', \"&x\", \"${{ a.*.b }}\"]", "b": "*"})
+
+
+class AlwaysTrueTest(unittest.TestCase):
+    """An `if:` with text around its ${{ }} is read as a string, so it is always true (CodeQL,
+    actions/if-expression-always-true)."""
+
+    def test_text_around_the_expression(self):
+        cases = {
+            "if: ${{ a == 1 }}": False,
+            "if: a == 1": False,
+            "if: |\n  a == 1": False,
+            "if: |-\n  ${{ a == 1 }}": False,
+            "if: \"${{ a == 1 }}\"": False,
+            "if: |\n  ${{ a == 1 }}": True,
+            "if: >\n  ${{ a == 1 }}": True,
+            "if: |+\n  ${{ a == 1 }}": True,
+            "if: \" ${{ a == 1 }}\"": True,
+            "if: ${{ a }} == true": True,
+            "if: ${{ a }} && ${{ b }}": True,
+        }
+        for text, expected in cases.items():
+            with self.subTest(text):
+                self.assertEqual(workflows.always_true(workflows.load(text).get("if")), expected)
+        self.assertFalse(workflows.always_true(None))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -2,10 +2,15 @@
 
 It reads the block YAML workflows use: mappings, sequences (including `- key: value`
 items), plain and quoted scalars, and `|` and `>` block scalars. Flow collections
-(`[push, pull_request]`, `{ ref: main }`) are kept as their text, and anchors, aliases
-and tags are read as plain text, which is enough for the checks that use it. Anything
-it cannot follow raises WorkflowError with the line number, so a check can say it could
-not read the file instead of guessing.
+(`[push, pull_request]`, `{ ref: main }`) are kept as their text, and tags are read as
+plain text, which is enough for the checks that use it.
+
+Anchors and aliases, which GitHub Actions supports (`steps: &build` then `steps: *build`),
+are followed: an alias gives the anchored Node itself, with the anchor's line numbers.
+An alias to an anchor not yet defined, an alias used as a key, an anchor or alias inside
+a flow collection and a merge key (`<<: *base`) are not followed. Anything it cannot
+follow raises WorkflowError with the line number, so a check can say it could not read
+the file instead of guessing.
 """
 import re
 
@@ -17,7 +22,11 @@ class WorkflowError(ValueError):
 
 
 class Node:
-    """kind is "map" (value: [(key, Node, line)]), "seq" (value: [Node]) or "scalar" (value: str or None)."""
+    """kind is "map" (value: [(key, Node, line)]), "seq" (value: [Node]) or "scalar" (value: str or None).
+
+    block is the header of a `|` or `>` block scalar ("|", ">-", "|+"), else None."""
+
+    block = None
 
     def __init__(self, kind, value, line):
         self.kind, self.value, self.line = kind, value, line
@@ -43,8 +52,10 @@ class Node:
         return list(self.value) if self.kind in ("map", "seq") else []
 
 
+_ANCHOR = re.compile(r"^&([^\s,\[\]{}]+)(?:\s+(.*))?$")
+_ALIAS = re.compile(r"^\*([^\s,\[\]{}]+)$")
 _KEY = re.compile(r"""^(?:"((?:[^"\\]|\\.)*)"|'((?:[^']|'')*)'|([^\s#'"\-?][^#]*?|-[^\s][^#]*?))\s*:(?:\s+(.*?)|)\s*$""")
-_BLOCK = re.compile(r"^[|>][+-]?[0-9]?\s*(?:#.*)?$")
+_BLOCK = re.compile(r"^[|>](?:[+-]?[1-9]?|[1-9][+-])\s*(?:#.*)?$")
 
 
 def _strip_comment(text):
@@ -59,6 +70,31 @@ def _strip_comment(text):
         elif ch == "#" and (k == 0 or text[k - 1] in " \t"):
             return text[:k].rstrip()
     return text.rstrip()
+
+
+def _flow_props(text):
+    """True when a flow collection kept as text holds an anchor (&a) or an alias (*a) outside quotes and ${{ }}."""
+    quote = None
+    k = 0
+    previous = "["
+    while k < len(text):
+        ch = text[k]
+        if quote:
+            if ch == quote:
+                quote = None
+        elif text.startswith("${{", k):
+            close = text.find("}}", k)
+            k = len(text) if close < 0 else close + 2
+            previous = "}"
+            continue
+        elif ch in "\"'" and previous in "[{,:":
+            quote = ch
+        elif ch in "&*" and previous in "[{,:":
+            return True
+        if not ch.isspace():
+            previous = ch
+        k += 1
+    return False
 
 
 def _scalar(text):
@@ -86,6 +122,7 @@ class _Reader:
             if content:
                 self.lines.append([number, len(line) - len(line.lstrip()), content])
         self.i = 0
+        self.anchors = {}
 
     def _structural(self):
         """The current line, read as structure: tabs in its indentation cannot be followed.
@@ -117,19 +154,50 @@ class _Reader:
             number, _indent, content = self._structural()
             if content == "-" or content.startswith("- "):
                 break
+            anchor = _ANCHOR.match(content)
+            if anchor:
+                content = anchor.group(2) or ""
+            if content.startswith("*"):
+                raise WorkflowError("an alias used as a key is not followed", number)
             match = _KEY.match(content)
             if not match:
                 raise WorkflowError("expected a key", number)
             key = match.group(1) if match.group(1) is not None else (
                 match.group(2).replace("''", "'") if match.group(2) is not None else match.group(3).strip())
+            if key == "<<" and match.group(3) is not None:
+                raise WorkflowError("merge keys (<<) are not followed", number)
+            if anchor:
+                self.anchors[anchor.group(1)] = Node("scalar", key, number)
             rest = match.group(4) or ""
             self.i += 1
             entries.append((key, self.value(indent, number, rest), number))
         return Node("map", entries, start)
 
+    def alias(self, text, number, indent):
+        """The Node an alias (*name) stands for; nothing may follow it, on its line or below it."""
+        match = _ALIAS.match(text)
+        if not match:
+            raise WorkflowError("unreadable alias", number)
+        if match.group(1) not in self.anchors:
+            raise WorkflowError("alias *%s names no anchor defined before it" % match.group(1), number)
+        if self.i < len(self.lines) and self.lines[self.i][1] > indent:
+            raise WorkflowError("unexpected indentation after an alias", self.lines[self.i][0])
+        return self.anchors[match.group(1)]
+
     def value(self, indent, number, rest):
+        anchor = _ANCHOR.match(rest)
+        if anchor:
+            node = self.value(indent, number, anchor.group(2) or "")
+            self.anchors[anchor.group(1)] = node
+            return node
+        if rest.startswith("&"):
+            raise WorkflowError("unreadable anchor", number)
+        if rest.startswith("*"):
+            return self.alias(rest, number, indent)
+        if rest[:1] in ("[", "{") and _flow_props(rest):
+            raise WorkflowError("anchors and aliases inside a flow collection are not followed", number)
         if _BLOCK.match(rest):
-            return self.block_scalar(indent, number, rest[0])
+            return self.block_scalar(indent, number, rest)
         if rest:
             parts = [rest]
             while self.i < len(self.lines) and self.lines[self.i][1] > indent:
@@ -142,7 +210,8 @@ class _Reader:
                 return self.block(following[1])
         return Node("scalar", None, number)
 
-    def block_scalar(self, indent, number, style):
+    def block_scalar(self, indent, number, header):
+        style = header[0]
         body = []
         k = number
         while k < len(self.raw):
@@ -158,7 +227,9 @@ class _Reader:
         margin = min((len(line) - len(line.lstrip()) for line in body if line.strip()), default=0)
         lines = [line[margin:] for line in body]
         text = "\n".join(lines) if style == "|" else " ".join(line.strip() for line in lines if line.strip())
-        return Node("scalar", text, number)
+        node = Node("scalar", text, number)
+        node.block = header.split("#", 1)[0].strip()
+        return node
 
     def sequence(self, indent):
         start = self.lines[self.i][0]
@@ -170,23 +241,33 @@ class _Reader:
                 break
             rest = content[1:]
             stripped = rest.lstrip()
-            if not stripped:
+            anchor = _ANCHOR.match(stripped)
+            after = (anchor.group(2) or "") if anchor else stripped
+            if not after:
                 self.i += 1
                 if self.i < len(self.lines) and self.lines[self.i][1] > indent:
                     items.append(self.block(self.lines[self.i][1]))
                 else:
                     items.append(Node("scalar", None, number))
+            elif _KEY.match(after) and after[0] not in "{[*":
+                # `- &a key: value` anchors the key, as YAML does; mapping() reads it.
+                entry[1], entry[2] = indent + 1 + (len(rest) - len(stripped)), stripped
+                items.append(self.mapping(entry[1]))
                 continue
-            inner = indent + 1 + (len(rest) - len(stripped))
-            if _KEY.match(stripped) and stripped[0] not in "{[":
-                entry[1], entry[2] = inner, stripped
-                items.append(self.mapping(inner))
             else:
                 self.i += 1
-                if _BLOCK.match(stripped):
-                    items.append(self.block_scalar(indent, number, stripped[0]))
+                if after.startswith("*"):
+                    items.append(self.alias(after, number, indent))
+                elif after.startswith("&"):
+                    raise WorkflowError("unreadable anchor", number)
+                elif _BLOCK.match(after):
+                    items.append(self.block_scalar(indent, number, after))
+                elif after[:1] in ("[", "{") and _flow_props(after):
+                    raise WorkflowError("anchors and aliases inside a flow collection are not followed", number)
                 else:
-                    items.append(Node("scalar", _scalar(stripped), number))
+                    items.append(Node("scalar", _scalar(after), number))
+            if anchor:
+                self.anchors[anchor.group(1)] = items[-1]
         return Node("seq", items, start)
 
 
@@ -355,6 +436,23 @@ def branches(event):
         else:
             found.append(flow_items(value.text()))
     return found[0], found[1]
+
+
+_ONE_EXPRESSION = re.compile(r"\$\{\{(?:(?!\}\}).)*\}\}", re.S)
+
+
+def always_true(node):
+    """True when an `if:` value holds a ${{ }} expression with other text around it.
+
+    GitHub then reads the value as a string, which is never empty, so the condition always
+    passes (CodeQL's actions/if-expression-always-true): `${{ a }} == true`, `" ${{ a }}"`,
+    and a `|` or `>` block, whose kept final newline is such text unless it is stripped (`|-`)."""
+    text = node.text() if node is not None else ""
+    if "${{" not in text:
+        return False
+    if node.block is not None and "-" not in node.block:
+        return True
+    return not _ONE_EXPRESSION.fullmatch(text)
 
 
 def secret_names(text):

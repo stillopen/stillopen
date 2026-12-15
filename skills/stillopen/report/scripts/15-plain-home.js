@@ -121,7 +121,7 @@
       var items = box ? box.querySelectorAll(".vx-limits > li") : [];
       if (items.length !== P.not_covered.length) return false;
       for (var i = 0; i < items.length; i++) {
-        if (items[i].firstChild.nodeValue !== P.not_covered[i].text) return false;
+        if (items[i].firstChild.nodeValue !== SO.shown(P.not_covered[i].text)) return false;
         if (items[i].querySelectorAll(".vx-gap-details li").length !== (P.not_covered[i].details || []).length) return false;
       }
       return box.previousElementSibling === document.getElementById("plain-lede") &&

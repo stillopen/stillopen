@@ -180,6 +180,30 @@ class LimitsTest(unittest.TestCase):
                           "lib/rl.ts": shared})
         self.assertEqual(found, {("POST", "/api/a"): True, ("POST", "/api/b"): True, ("POST", "/api/c"): True})
 
+    def test_limits_called_on_a_limiter_further_along_the_receiver(self):
+        upstash = ('import { Ratelimit } from "@upstash/ratelimit";\n'
+                   "const limits = { free: new Ratelimit({} as any), paid: new Ratelimit({} as any) };\n"
+                   "export async function POST(req: Request) {\n  await limits.free.limit(\"k\");\n"
+                   "  return Response.json({});\n}\n")
+        indexed = upstash.replace("limits.free.limit", "limits[plan].limit")
+        query = ("export async function POST(req: Request) {\n"
+                 "  await db.select().from(rateLimits).limit(1);\n  return Response.json({});\n}\n")
+        python = (FASTAPI_HEAD + "from limits import strategies\n"
+                  "limiters = {'free': strategies.MovingWindowRateLimiter(storage)}\n\n\n"
+                  "@app.post('/a')\ndef a():\n    limiters['free'].hit(item, 'k')\n    return {}\n\n\n"
+                  "@app.post('/b')\ndef b():\n    rate_limit_rows.select().limit(1)\n    return {}\n")
+        found = coverage({"app/api/a/route.ts": upstash, "app/api/b/route.ts": indexed,
+                          "app/api/c/route.ts": query, "api/main.py": python})
+        self.assertEqual(found, {("POST", "/api/a"): True, ("POST", "/api/b"): True, ("POST", "/api/c"): False,
+                                 ("POST", "/a"): True, ("POST", "/b"): False})
+
+    def test_express_limiters_known_by_their_library(self):
+        server = ('const express = require("express");\nconst { slowDown } = require("express-slow-down");\n'
+                  "const app = express();\nconst authLimit = slowDown({ delayAfter: 1 });\n"
+                  'app.post("/a", authLimit, (req, res) => res.json({}));\n'
+                  'app.post("/b", bodyLimit, (req, res) => res.json({}));\n')
+        self.assertEqual(coverage({"server.js": server}), {("POST", "/a"): True, ("POST", "/b"): False})
+
     def test_next_middleware(self):
         middleware = ('import { NextResponse } from "next/server";\nimport { guard } from "@/lib/guard";\n'
                       "export async function middleware(req) {\n%s  return NextResponse.next();\n}\n"

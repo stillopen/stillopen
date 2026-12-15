@@ -1,9 +1,10 @@
 title: Known attack tool in the user agent
 id: 3c221750-fd61-5574-a2e5-b71ffa177887
 status: experimental
-description: Detects requests whose user agent names a common scanning or attack tool.
+description: Detects requests whose user agent names a common scanning or attack tool, including ffuf's default, which spells the name out (Fuzz Faster U Fool).
 references:
     - https://attack.mitre.org/techniques/T1595/
+    - https://github.com/ffuf/ffuf/blob/master/pkg/runner/simple.go
 author: stillopen
 date: 2026-12-04
 tags:
@@ -18,6 +19,7 @@ detection:
             - nuclei
             - nikto
             - ffuf
+            - Fuzz Faster U Fool
             - gobuster
             - dirbuster
             - feroxbuster

@@ -126,11 +126,11 @@ class Auth(_Supabase):
     name = "supabase-auth"
     label = "Supabase auth"
     logsources = ({"product": "supabase", "service": "auth"},)
-    fields = ("path", "method", "status", "client_ip", "grant_type", "redirect_to", "redirect_host", "action",
-              "actor_id", "actor_username", "session_id", "error", "login_method")
+    fields = ("path", "method", "status", "client_ip", "grant_type", "redirect_to", "redirect_host", "referer",
+              "referer_host", "action", "actor_id", "actor_username", "session_id", "error", "login_method")
     personal = ("actor_username",)
-    sparse = ("grant_type", "redirect_to", "redirect_host", "action", "actor_id", "actor_username", "error",
-              "login_method")
+    sparse = ("grant_type", "redirect_to", "redirect_host", "referer", "referer_host", "action", "actor_id",
+              "actor_username", "error", "login_method")
     tables = ("auth_logs",)
 
     def recognise(self, record):
@@ -154,6 +154,11 @@ class Auth(_Supabase):
         if isinstance(query, str):
             query = query.lstrip("?") or None
         redirect = pick(c, ("redirect_to",)) or query_param(query, "redirect_to")
+        # GoTrue logs the path without its query (r.URL.Path), so redirect_to is only read from records that kept it.
+        # Its referer is the redirect_to it accepted, else the request's Referer header, else the Site URL
+        # (utilities.GetReferrer); the log field reference lists it as log_attributes['referer'].
+        referer = pick(c, ("referer",))
+        referer = hide_signed_tokens(referer) if isinstance(referer, str) else None
         fields = {
             "path": path,
             "method": pick(c, ("method", "request.method")),
@@ -163,6 +168,8 @@ class Auth(_Supabase):
             "grant_type": pick(c, ("grant_type",)) or query_param(query, "grant_type"),
             "redirect_to": redirect,
             "redirect_host": host_of(redirect),
+            "referer": referer,
+            "referer_host": host_of(referer),
             "action": pick(c, ("auth_event.action", "action")),
             "actor_id": pick(c, ("auth_event.actor_id", "actor_id", "user_id")),
             "actor_username": pick(c, ("auth_event.actor_username", "actor_username")),

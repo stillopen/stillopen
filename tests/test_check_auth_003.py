@@ -67,6 +67,49 @@ class RuleTest(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(self.check({"route.ts": source})["outcome"], "passed")
 
+    def test_destructured_parameters(self):
+        cases = {
+            "next15": ("app/login/page.tsx", "export default async function Page({ searchParams }) {\n"
+                                             "  const { next } = await searchParams;\n"
+                                             '  if (await getUser()) redirect(next ?? "/");\n}\n', 3),
+            "express": ("server.ts", 'app.get("/done", (req, res) => {\n  const { returnTo } = req.query;\n'
+                                     '  res.redirect(returnTo || "/");\n});\n', 3),
+            "renamed": ("server.ts", 'const { redirect_to: target = "/" } = req.query;\nres.redirect(target);\n', 2),
+            "form": ("server.js", 'app.post("/login", (req, res) => {\n  res.redirect(req.body.next || "/");\n});\n', 2),
+            "alias": ("app/login/page.tsx", "export default async function Page(props) {\n"
+                                            "  const sp = await props.searchParams;\n"
+                                            '  redirect(sp.callbackUrl ?? "/");\n}\n', 3),
+        }
+        for name, (rel, source, line) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(where(self.check({rel: source})), [(rel, line)])
+        others = ('const { code, next } = await searchParams;\nawait exchange(code);\nredirect(`/welcome?c=${code}`);\n',
+                  'const { page } = req.query;\nres.redirect("/list?page=" + page);\n',
+                  'const body = await res.json();\nrouter.push(body.next);\n')
+        for source in others:
+            with self.subTest(source):
+                self.assertEqual(self.check({"route.ts": source})["outcome"], "passed")
+        optional = ("const { next } = await searchParams;\n"
+                    'if (next?.startsWith("/")) redirect(next);\n')
+        self.assertEqual(self.shape(optional)[0], [auth_003._SHAPES["slash"][0]])
+
+    def test_checks_on_the_parameter_itself(self):
+        helper = route('  const target = safeRedirect(searchParams.get("next"), "/dashboard");\n'
+                       "  return NextResponse.redirect(new URL(target, origin));\n")
+        self.assertEqual(self.check({"route.ts": helper})["outcome"], "passed")
+        table = ('const DESTINATIONS = { billing: "/settings/billing", home: "/" };\n'
+                 'const to = DESTINATIONS[searchParams.get("next") ?? ""] ?? "/";\n'
+                 "return NextResponse.redirect(new URL(to, origin));\n")
+        self.assertEqual(self.check({"route.ts": table})["outcome"], "passed")
+        raw = table + 'const back = searchParams.get("back") ?? "/";\nredirect(back);\n'
+        self.assertEqual(where(self.check({"route.ts": raw})), [("route.ts", 5)])
+        both = route("  if (!/^" + BS + "/[^" + BS + "/" + BS + BS + "]/.test(next)) return NextResponse.redirect(origin);\n"
+                     "  return NextResponse.redirect(new URL(next, origin));\n")
+        self.assertEqual(self.check({"route.ts": both})["outcome"], "passed")
+        slash_only = route("  if (!/^" + BS + "/[^" + BS + "/]/.test(next)) return NextResponse.redirect(origin);\n"
+                           "  return NextResponse.redirect(new URL(next, origin));\n")
+        self.assertEqual(self.shape(slash_only)[0], [auth_003._SHAPES["backslash"][0]])
+
     def test_other_parameters_constants_and_comments_are_ignored(self):
         cases = ('const page = searchParams.get("page");\nredirect("/list?page=" + page);\n',
                  'redirect("/login");\n',
@@ -76,7 +119,8 @@ class RuleTest(unittest.TestCase):
                 self.assertEqual(self.check({"route.ts": source})["outcome"], "passed")
 
     def test_browser_redirects(self):
-        for sink in ("window.location.href = next;", "router.push(next);"):
+        for sink in ("window.location.href = next;", "router.push(next);", "window.location = next;",
+                     "window.location.assign(next);"):
             with self.subTest(sink):
                 source = 'const next = searchParams.get("redirect");\n' + sink + "\n"
                 self.assertEqual(where(self.check({"page.tsx": source})), [("page.tsx", 2)])
@@ -94,6 +138,27 @@ class RuleTest(unittest.TestCase):
         netloc = ('def login(request):\n    nxt = request.args.get("next", "/")\n'
                   '    if urlparse(nxt).netloc:\n        nxt = "/"\n    return redirect(nxt)\n')
         self.assertEqual(self.check({"views.py": netloc})["outcome"], "passed")
+        helper = 'def login(request):\n    nxt = safe_next_url(request.args.get("next"))\n    return redirect(nxt)\n'
+        self.assertEqual(self.check({"views.py": helper})["outcome"], "passed")
+        for table in ('    nxt = DESTINATIONS.get(request.args.get("next"), "/")\n',
+                      '    nxt = DESTINATIONS[request.args["next"]]\n'):
+            with self.subTest(table):
+                source = "def login(request):\n" + table + "    return redirect(nxt)\n"
+                self.assertEqual(self.check({"views.py": source})["outcome"], "passed")
+        built = 'def login(request):\n    nxt = (request.args.get("next") or "/").strip()\n    return redirect(nxt)\n'
+        self.assertEqual(where(self.check({"views.py": built})), [("views.py", 3)])
+
+    def test_fastapi_query_parameters(self):
+        callback = ('@app.get("/auth/callback")\nasync def cb(code: str, next: str = "/"):\n'
+                    "    await exchange(code)\n    return RedirectResponse(next)\n")
+        self.assertEqual(where(self.check({"main.py": callback})), [("main.py", 4)])
+        query = ('@router.get("/done")\ndef done(return_to: str = Query("/")):\n'
+                 '    target = return_to or "/"\n    return RedirectResponse(url=target)\n')
+        self.assertEqual(where(self.check({"main.py": query})), [("main.py", 4)])
+        checked = callback.replace("    await exchange(code)\n", '    if urlparse(next).netloc:\n        next = "/"\n')
+        self.assertEqual(self.check({"main.py": checked})["outcome"], "passed")
+        helper = "def go(next):\n    return RedirectResponse(next)\n"
+        self.assertEqual(self.check({"main.py": helper})["outcome"], "passed")
 
     def test_supabase_templates_without_semicolons(self):
         callback = ("export async function GET(request: Request) {\n"
@@ -118,6 +183,27 @@ class RuleTest(unittest.TestCase):
         login = ('const callbackUrl = searchParams.get("callbackUrl") || "/"\n'
                  "async function onSubmit() {\n  await signIn()\n  router.push(callbackUrl)\n}\n")
         self.assertEqual(where(self.check({"app/login/page.tsx": login})), [("app/login/page.tsx", 4)])
+
+    def test_value_right_after_the_origin(self):
+        # `${origin}${next}` with next=@evil.example makes the origin a user name: the browser goes to evil.example.
+        unchecked = ("export async function GET(request: Request) {\n"
+                     "  const { searchParams, origin } = new URL(request.url)\n"
+                     "  const next = searchParams.get('next') ?? '/'\n"
+                     "  return NextResponse.redirect(`${origin}${next}`)\n}\n")
+        self.assertEqual(where(self.check({CALLBACK: unchecked})), [(CALLBACK, 4)])
+        for target in ("url.origin + next", "`${process.env.NEXT_PUBLIC_SITE_URL}${next}`",
+                       '`${origin}${searchParams.get("next")}`'):
+            with self.subTest(target):
+                source = 'const next = searchParams.get("next") ?? "/";\nredirect(%s);\n' % target
+                self.assertEqual(where(self.check({"route.ts": source})), [("route.ts", 2)])
+        # A leading / is enough there, and fixed text between the two only names a path.
+        guarded = unchecked.replace("  return", "  if (!next.startsWith('/')) return NextResponse.redirect(origin)\n"
+                                               "  return")
+        self.assertEqual(self.check({CALLBACK: guarded})["outcome"], "passed")
+        for target in ("`${origin}/${next}`", "`${basePath}${next}`"):
+            with self.subTest(target):
+                source = 'const next = searchParams.get("next") ?? "";\nredirect(%s);\n' % target
+                self.assertEqual(self.check({"route.ts": source})["outcome"], "passed")
 
     def test_targets_that_start_with_fixed_text_pass(self):
         cases = ("const next = searchParams.get('next')\n"

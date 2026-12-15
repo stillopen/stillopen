@@ -1,14 +1,17 @@
 """WH-001: Stripe webhook handlers that act on events without verifying the signature.
 
-A file is a handler when it reads the request body and names Stripe event types. It passes only when a
+A file is a handler when it reads the request body (a call such as await request.json(), a property such as Flask's
+request.json and request.data, or a parameter FastAPI fills from the body, such as `event: dict`) and compares against
+Stripe event types, or names them in a file that is plainly Stripe's. It passes only when a
 signature check (constructEvent, constructEventAsync, signature.verifyHeader; construct_event and
 verify_header in Python) is on the handler's own path before it acts on an event (lib.routedata.guarded):
 in the function that names the event type, before it, in a function of the project called before it,
 or, when that function is a helper, in each of its callers before the call; on every path to the event's
 handling, and where no catch swallows the error the check throws when the signature is wrong (no try
-around it, or a catch that returns or throws again). A check in an unrelated function changes nothing,
-one whose failure is swallowed does not count, and one in middleware the analysis does not follow lowers
-the finding's confidence and says so.
+around it, or a catch that returns or throws again on every path; a helper's catch that returns null
+counts when the caller stops on it). A check in an unrelated function changes nothing, one whose
+failure is swallowed or stopped on some paths only does not count, and one in middleware the analysis
+does not follow lowers the finding's confidence and says so.
 """
 import ast
 import re
@@ -31,9 +34,60 @@ _JS_PATTERNS = ["constructEvent", "verifyHeader"]
 _JS_BODY = ("json", "text", "body", "formData", "arrayBuffer")
 _PY_VERIFY = ("construct_event", "verify_header")
 _PY_SEARCHED = ["Webhook.construct_event", "WebhookSignature.verify_header"]
-_PY_BODY = {"request": ("json", "body", "get_json", "get_data", "form"),
-            "req": ("json", "body", "get_json", "get_data", "form"),
+# The body read as a call (await request.json(), request.get_json(), json.loads(...)) or as a property (Flask's
+# request.json and request.data, Django's request.body).
+_PY_BODY = {"request": ("json", "body", "get_json", "get_data", "form", "data", "values", "stream"),
+            "req": ("json", "body", "get_json", "get_data", "form", "data", "values", "stream"),
             "json": ("loads",)}
+_PY_ROUTE_VERBS = ("post", "put", "patch", "delete", "api_route", "route", "websocket")
+# Parameter types FastAPI fills from something other than the body.
+_PY_NOT_BODY = frozenset(("Request", "Response", "WebSocket", "BackgroundTasks", "HTTPConnection", "SecurityScopes",
+                          "Depends", "Security", "Header", "Query", "Path", "Cookie", "Session", "AsyncSession",
+                          "UploadFile", "File"))
+_PY_PLAIN = frozenset(("str", "int", "float", "bool", "bytes", "UUID", "Decimal", "datetime", "date", "Optional",
+                       "Union", "Annotated", "Literal", "List", "Set", "Tuple", "Sequence", "None", "EmailStr",
+                       "HttpUrl"))
+_PY_BODY_TYPES = frozenset(("dict", "Dict", "Mapping", "MutableMapping", "Any", "Json", "Body", "Form"))
+
+
+_STRIPE_PATH = re.compile(r"stripe|webhook", re.I)
+
+
+def _stripe_named(rel, words):
+    """True when a file is plainly about Stripe's messages: its path names stripe or a webhook, or its code names
+    stripe (an import, a client) or the stripe-signature header. A file that only holds a string shaped like an event
+    type ("customer.email" in a query, "invoice.not_found" as a message key) and compares none is no handler."""
+    if _STRIPE_PATH.search(rel):
+        return True
+    return any(word and (word.lower() == "stripe" or word.lower() == "stripe-signature") for word in words)
+
+
+def _py_event_literal(node):
+    """True for an event type string, or a literal list, tuple or set (or set()/frozenset() of one) holding one."""
+    if isinstance(node, ast.Constant):
+        return isinstance(node.value, str) and bool(_EVENT.match(node.value))
+    if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+        return any(_py_event_literal(item) for item in node.elts)
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ("set", "frozenset") \
+            and node.args:
+        return _py_event_literal(node.args[0])
+    return False
+
+
+def _py_compares_events(tree):
+    """True when the module compares a value with an event type: ==, !=, in or not in against one, a literal holding
+    one, or a name assigned such a literal; or a match case on one."""
+    holders = {target.id for node in ast.walk(tree) if isinstance(node, ast.Assign) and _py_event_literal(node.value)
+               for target in node.targets if isinstance(target, ast.Name)}
+    match_value = getattr(ast, "MatchValue", None)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Compare) and any(
+                _py_event_literal(side) or (isinstance(side, ast.Name) and side.id in holders)
+                for side in [node.left] + node.comparators):
+            return True
+        if match_value is not None and isinstance(node, match_value) and _py_event_literal(node.value):
+            return True
+    return False
 
 
 def run(ctx, spec):
@@ -104,6 +158,9 @@ def _js_unverified(ctx, rel, tokens):
     named = [(i, t) for i, t in enumerate(tokens) if t.kind == "str" and _EVENT.match(t.value)]
     if not named:
         return None
+    if not any(_EVENT.match(token.value) for token, _i in events.js_compared(tokens)) \
+            and not _stripe_named(rel, (t.value for t in tokens if t.kind in ("name", "str"))):
+        return None     # a string such as "customer.email" in a query, never compared, in code that is not Stripe's
     receivers = {"req", "request"} | set(routes.handler_params(tokens))
     read = None
     for i in range(len(tokens) - 2):
@@ -143,19 +200,54 @@ def _route_line(tree, read_line):
     return None
 
 
+def _py_names(node):
+    """The names and attribute names inside an annotation or a default."""
+    return {getattr(item, "id", None) or getattr(item, "attr", None) for item in ast.walk(node)
+            if isinstance(item, (ast.Name, ast.Attribute))} if node is not None else set()
+
+
+def _py_body_params(tree):
+    """The parameters of route functions (@router.post(...), @app.route(...)) that FastAPI fills from the request
+    body: a dict, Mapping or Any, a Body() or Form() default, or a model class (`event: dict`, `event: StripeEvent`)."""
+    found = []
+    for function in ast.walk(tree):
+        if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)) or not any(
+                isinstance(dec, ast.Call) and isinstance(dec.func, ast.Attribute) and dec.func.attr in _PY_ROUTE_VERBS
+                for dec in function.decorator_list):
+            continue
+        args = function.args
+        positional = args.posonlyargs + args.args if hasattr(args, "posonlyargs") else args.args
+        defaults = [None] * (len(positional) - len(args.defaults)) + list(args.defaults)
+        pairs = list(zip(positional, defaults)) + list(zip(args.kwonlyargs, args.kw_defaults))
+        for arg, default in pairs:
+            if arg.arg in ("self", "cls"):
+                continue
+            names = _py_names(arg.annotation) | _py_names(default)
+            if names & _PY_NOT_BODY:
+                continue
+            if names & _PY_BODY_TYPES or any(name and name[:1].isupper() and name not in _PY_PLAIN for name in names):
+                found.append(arg)
+    return found
+
+
 def _py_unverified(ctx, rel, tree):
     docstrings = {id(node.value) for node in ast.walk(tree)
                   if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)}
     named = []
-    reads = []
+    reads = _py_body_params(tree)
     for node in ast.walk(tree):
         if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docstrings:
             if _EVENT.match(node.value):
                 named.append(node)
-        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
-                and isinstance(node.func.value, ast.Name) and node.func.attr in _PY_BODY.get(node.func.value.id, ()):
+        elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) \
+                and node.attr in _PY_BODY.get(node.value.id, ()):
             reads.append(node)
     if not named or not reads:
+        return None
+    if not _py_compares_events(tree) and not _stripe_named(rel, (
+            getattr(node, "id", None) or getattr(node, "attr", None) or getattr(node, "name", None)
+            or (node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None)
+            for node in ast.walk(tree))):
         return None
     named.sort(key=lambda node: (node.lineno, node.col_offset))
     read = min(reads, key=lambda node: (node.lineno, node.col_offset))

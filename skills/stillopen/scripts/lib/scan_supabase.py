@@ -33,6 +33,7 @@ apikey header, is never recorded or written, and requests name it "with the site
 import base64
 import json
 import re
+from urllib.parse import quote
 
 from checks import auth_009, auth_010, db_001
 from lib import finding, migrations, probing, trace
@@ -229,7 +230,9 @@ def p03(scan):
     findings, stopped = [], None
     try:
         for name, table in listed:
-            answer = client.fetch("HEAD", "/rest/v1/%s?select=*&limit=0" % name, account=account,
+            # A table's name is one path segment, whatever the migrations call it: "rpc/purge" must never become the
+            # RPC route, which runs a database function.
+            answer = client.fetch("HEAD", "/rest/v1/%s?select=*&limit=0" % quote(name, safe=""), account=account,
                                   headers={"Prefer": "count=exact"}, check_id="DB-001")
             total = _TOTAL.search(answer.headers.get("content-range", ""))
             if 200 <= answer.status < 300 and total:

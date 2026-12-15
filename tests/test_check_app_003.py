@@ -412,6 +412,39 @@ class MoreFormsTest(unittest.TestCase):
             with self.subTest(name):
                 self.assertIsNone(self.changes(body, head))
 
+    def test_in_memory_calls_shaped_like_writes(self):
+        """Reported: a signature, a hash, a cookie removed, a PDF and a QR code made on a GET read as Knex, record
+        and model writes."""
+        for name, body, head in (
+                ("an hmac", '  const sig = createHmac("sha256", process.env.SECRET!).update(req.url).digest("hex");\n',
+                 'import { createHmac } from "crypto";\n'),
+                ("a hash", '  const h = createHash("md5").update("a@b.example").digest("hex");\n',
+                 'import { createHash } from "node:crypto";\n'),
+                ("a cookie removed", '  cookies().delete("oauth_state");\n', 'import { cookies } from "next/headers";\n'),
+                ("a pdf", "  const pdfDoc = await PDFDocument.create();\n  const bytes = await pdfDoc.save();\n",
+                 'import { PDFDocument } from "pdf-lib";\n')):
+            with self.subTest(name):
+                self.assertIsNone(self.changes(body, head))
+        app = "import io\nimport qrcode\nfrom openpyxl import Workbook\nfrom fastapi import FastAPI\n\napp = FastAPI()\n\n\n"
+        for name, body in (
+                ("a qr code", '@app.get("/qr")\ndef qr(data: str):\n    buf = io.BytesIO()\n'
+                              '    qrcode.make(data).save(buf, format="PNG")\n    return buf.getvalue()\n'),
+                ("a workbook", '@app.get("/x")\ndef x():\n    wb = Workbook()\n    stream = io.BytesIO()\n'
+                               "    wb.save(stream)\n    return stream.getvalue()\n")):
+            with self.subTest(name):
+                self.assertEqual(self.check({"requirements.txt": "fastapi\n", "app/main.py": app + body})["outcome"],
+                                 "passed")
+        # the same shapes on a database client or a record still write
+        self.assertEqual(self.changes('  await db("subs").where({ id: 1 }).update({ a: 1 });\n',
+                                      'import knex from "knex";\nconst db = knex({ client: "pg" });\n'),
+                         "a Knex update.")
+        self.assertEqual(self.changes("  const h = createHash('md5');\n  await Visit.create({ at: 1 });\n",
+                                      'import { createHash } from "crypto";\n'), "a record created on Visit.")
+        found = self.check({"requirements.txt": "fastapi\n", "app/main.py": app + (
+            '@app.get("/x")\ndef x():\n    img = qrcode.make("x")\n    img.save("/srv/qr.png")\n'
+            "    u = User(name='a')\n    u.save()\n    return {}\n")})["findings"]
+        self.assertEqual(where({"findings": found}), [("app/main.py", 12)])
+
     def test_handlers_of_every_method(self):
         pages = "export default async function handler(req, res) {\n%s  res.json({ ok: true });\n}\n"
         delete = "  await supabase.from('subs').delete().eq('email', req.query.email);\n"

@@ -103,6 +103,89 @@ class CodeTest(unittest.TestCase):
                         "grant update (display_name) on public.profiles to authenticated;\n"}
         self.assertEqual(self.outcome(files), "passed")
 
+    def test_a_restrictive_policy_lets_nobody_update(self):
+        """A reviewer's false positive: Supabase's policy that requires a second factor counted as an update one."""
+        restrictive = PROFILES + ("create policy \"Enforce MFA\" on public.profiles as restrictive to authenticated "
+                                  "using ((select auth.jwt()->>'aal') = 'aal2');\n")
+        self.assertEqual(self.outcome({INIT: restrictive}), "passed")
+        permissive = PROFILES + ("create policy \"Own row\" on public.profiles for update to authenticated "
+                                 "using ((select auth.uid()) = id);\n")
+        self.assertEqual(self.outcome({INIT: permissive}), "failed")
+
+    COLUMNS = "grant select, update (display_name) on public.profiles to authenticated;\n"
+    DEFAULTS = ("alter default privileges for role postgres in schema public revoke all on tables from anon, "
+                "authenticated;\n")
+
+    def test_default_privileges_count_as_a_revoke(self):
+        """The review's reproduction: UPDATE left out by default privileges was read as still granted."""
+        self.assertEqual(self.outcome({INIT: self.DEFAULTS + PROFILES + self.COLUMNS + OWN_ROW}), "passed")
+        explicit = PROFILES + "revoke update on public.profiles from anon, authenticated;\n" + self.COLUMNS + OWN_ROW
+        self.assertEqual(self.outcome({INIT: explicit}), "passed", "the control")
+        still_open = {
+            "made_before": PROFILES + self.DEFAULTS + self.COLUMNS + OWN_ROW,
+            "globally": self.DEFAULTS.replace(" in schema public", "") + PROFILES + self.COLUMNS + OWN_ROW,
+            "other_role": self.DEFAULTS.replace("postgres", "supabase_admin") + PROFILES + self.COLUMNS + OWN_ROW,
+            "granted_to_public": self.DEFAULTS + PROFILES + self.COLUMNS
+            + "grant update on public.profiles to public;\n" + OWN_ROW,
+            "column_granted": self.DEFAULTS + PROFILES + "grant update (plan) on public.profiles to authenticated;\n"
+            + OWN_ROW,
+            "grant_option_only": PROFILES + "revoke grant option for update on public.profiles from authenticated;\n"
+            + OWN_ROW,
+        }
+        for name, sql in still_open.items():
+            with self.subTest(name):
+                self.assertEqual(self.outcome({INIT: sql}), "failed")
+
+    def test_column_grants_follow_revokes_renames_and_drops(self):
+        revoked = PROFILES + ("revoke update on public.profiles from authenticated;\n"
+                              "grant update (display_name, plan) on public.profiles to authenticated;\n")
+        cases = {
+            "column_revoked": revoked + "revoke update (plan) on public.profiles from authenticated;\n",
+            # a revoke on the table takes the privilege off each column too (PostgreSQL, REVOKE)
+            "table_revoked_after": revoked + "revoke update on public.profiles from authenticated;\n",
+            "column_dropped": PROFILES + "alter table public.profiles drop column if exists plan cascade;\n",
+        }
+        for name, sql in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.outcome({INIT: sql + OWN_ROW}), "passed")
+        renamed = PROFILES.replace("plan text", "tier_label text") + \
+            "alter table public.profiles rename column tier_label to plan;\n"
+        self.assertEqual(self.outcome({INIT: renamed + OWN_ROW}), "failed")
+        other_column = revoked + "revoke update (display_name) on public.profiles from authenticated;\n"
+        self.assertEqual(self.outcome({INIT: other_column + OWN_ROW}), "failed")
+
+    GUARD = ("create function public.keep_plan() returns trigger language plpgsql\n"
+             "as $$ begin new.plan := old.plan; return new; end $$;\n"
+             "create trigger keep_plan before update on public.profiles\n"
+             "  for each row execute function public.keep_plan();\n")
+
+    def test_triggers_that_no_longer_run(self):
+        self.assertEqual(self.outcome({INIT: PROFILES + self.GUARD + OWN_ROW}), "passed", "the control")
+        gone = {
+            "dropped": "drop trigger if exists keep_plan on public.profiles;\n",
+            "disabled": "alter table public.profiles disable trigger keep_plan;\n",
+            "all_disabled": "alter table only public.profiles disable trigger all;\n",
+            # a replica trigger fires only while replicating, never for an API request
+            "replica": "alter table public.profiles enable replica trigger keep_plan;\n",
+            "replaced_by_an_after_trigger": "create or replace trigger keep_plan after update on public.profiles\n"
+                                            "  for each row execute function public.keep_plan();\n",
+            "table_made_again": "drop table public.profiles;\n" + PROFILES,
+        }
+        for name, sql in gone.items():
+            with self.subTest(name):
+                self.assertEqual(self.outcome({INIT: PROFILES + self.GUARD, LATER: sql + OWN_ROW}), "failed")
+        still_runs = {
+            "enabled_again": gone["disabled"] + "alter table public.profiles enable always trigger keep_plan;\n",
+            "other_trigger_dropped": "drop trigger if exists stamp on public.profiles;\n",
+            "table_renamed": "alter table public.profiles rename to accounts;\nalter table public.accounts rename to "
+                             "profiles;\n",
+            "function_renamed": "alter function public.keep_plan() rename to keep_plan_fixed;\n",
+            "in_a_comment": "-- drop trigger keep_plan on public.profiles;\n",
+        }
+        for name, sql in still_runs.items():
+            with self.subTest(name):
+                self.assertEqual(self.outcome({INIT: PROFILES + self.GUARD, LATER: sql + OWN_ROW}), "passed")
+
 
 class LiveTest(unittest.TestCase):
     def check(self, database, files=None):

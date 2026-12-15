@@ -163,6 +163,15 @@ class RuleTest(unittest.TestCase):
         kept = 'console.log("headers", JSON.stringify(req.headers));\n'
         self.assertEqual(where(self.check({"a.ts": kept})), [("a.ts", 1)])
 
+    def test_python_response_headers_are_not_the_requests(self):
+        source = ("import logging\nlogger = logging.getLogger(__name__)\n\n\ndef call(request, session, client):\n"
+                  "    resp = client.get('https://api.example/x')\n"
+                  "    logger.debug('upstream answered %s', resp.headers)\n"
+                  "    logger.debug('upstream answered %s', response.headers)\n"
+                  "    logger.info('incoming %s', request.headers)\n"
+                  "    logger.info('outgoing %s', session.headers)\n")
+        self.assertEqual(where(self.check({"api/x.py": source})), [("api/x.py", 9), ("api/x.py", 10)])
+
     def test_secret_names(self):
         self.assertEqual([n for n in ("accessToken", "password", "STRIPE_SECRET_KEY", "SERVICE_KEY", "apiKey",
                                       "tokenCount", "cacheKey", "passwordLength") if sec_004.secret_name(n)],

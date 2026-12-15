@@ -33,7 +33,9 @@ class DemoPairTest(unittest.TestCase):
                                            "exists: whoever creates it serves status.acme-insights.example.")
         self.assertEqual(made["files"][0]["snippet"].split("\n"), [
             "status.acme-insights.example CNAME acme-insights-status.azurewebsites.net",
-            "acme-insights-status.azurewebsites.net: NXDOMAIN, the name does not exist"])
+            "acme-insights-status.azurewebsites.net: NXDOMAIN, the name does not exist",
+        "asuid.status.acme-insights.example TXT: none, so nothing stops another subscription from taking "
+        "status.acme-insights.example"])
         self.assertEqual((made["severity"], made["kind"], made["confirmed_live"]), ("high", "config", False))
         self.assertIn("preview.acme-insights.example points at Vercel, which answers every name", result["reason"])
 
@@ -70,10 +72,10 @@ class FindingTest(unittest.TestCase):
         result = check(pointing("docs.lapsed-host.example", extra={"example": SOA}))
         made = result["findings"][0]
         self.assertEqual(made["actually"], "status.acme.example points at docs.lapsed-host.example, whose domain "
-                                           "lapsed-host.example is not registered: whoever registers it serves "
-                                           "status.acme.example.")
+                                           "lapsed-host.example is not in DNS, so it is not registered or is on hold: "
+                                           "whoever registers it serves status.acme.example.")
         self.assertEqual(made["files"][0]["snippet"].split("\n")[-1],
-                         "lapsed-host.example SOA: NXDOMAIN, the domain is not registered")
+                         "lapsed-host.example SOA: NXDOMAIN, the domain is not in DNS: not registered, or on hold")
 
     def test_a_chain(self):
         records = pointing("edge.cdn-host.example", extra={
@@ -82,13 +84,15 @@ class FindingTest(unittest.TestCase):
         made = check(records)["findings"][0]
         self.assertEqual(made["files"][0]["snippet"].split("\n"), [
             "status.acme.example CNAME edge.cdn-host.example", "edge.cdn-host.example CNAME acme-old.azurewebsites.net",
-            "acme-old.azurewebsites.net: NXDOMAIN, the name does not exist"])
+            "acme-old.azurewebsites.net: NXDOMAIN, the name does not exist",
+            "asuid.status.acme.example TXT: none, so nothing stops another subscription from taking "
+            "status.acme.example"])
 
     def test_a_public_suffix_the_list_did_not_hold(self):
         """co.at, once missing from the list, made www.acme.co.at and shop.lapsed-vendor.co.at one domain."""
         records = {"www.acme.co.at": {"CNAME": "shop.lapsed-vendor.co.at"}, "at": SOA}
         made = check(records, hosts=["www.acme.co.at"])["findings"][0]
-        self.assertIn("whose domain lapsed-vendor.co.at is not registered", made["actually"])
+        self.assertIn("whose domain lapsed-vendor.co.at is not in DNS", made["actually"])
 
     def test_both_resolvers(self):
         records = pointing("acme-status.azurewebsites.net", extra={"azurewebsites.net": SOA})
@@ -183,6 +187,76 @@ class FineTest(unittest.TestCase):
         for platform in mail_002.PLATFORMS:
             self.assertTrue(platform.source, platform.name)
             self.assertEqual(platform.kind == "page", bool(platform.text), platform.name)
+
+
+
+class UnclaimableTest(unittest.TestCase):
+    """Names that no longer exist but that no one else can create (a reviewer's run of the check)."""
+
+    AZURE = {"azurewebsites.net": SOA, "azure.com": SOA}
+
+    @staticmethod
+    def with_rows(records, rows):
+        readings = mock_dns.reading(records, [HOST], [], "cloudflare") + rows
+        with TempProject({"package.json": "{}"}) as root, mock_dns.Snapshots({}, rows=readings) as snaps:
+            return run_check(mail_002, root, snaps)
+
+    def test_names_tied_to_their_owner(self):
+        """Microsoft: App Service unique default hostnames and scoped public IP labels carry a hash of the owner."""
+        for target in ("acme-status-a6gqaeashthkhkeu.eastus-01.azurewebsites.net",
+                       "acme-status-a6gqaeashthkhkeu.scm.eastus-01.azurewebsites.net",
+                       "acme.fjdng2acavhkevd8.westus.cloudapp.azure.com"):
+            with self.subTest(target):
+                self.assertEqual(check(pointing(target, extra=self.AZURE))["outcome"], "passed")
+        for target in ("acme-status.eastus-01.azurewebsites.net", "acme.westus.cloudapp.azure.com"):
+            with self.subTest(target):
+                self.assertEqual(check(pointing(target, extra=self.AZURE))["outcome"], "failed")
+
+    def test_an_app_service_domain_verification_id(self):
+        """Microsoft: with asuid.<host> holding a verification ID, no other subscription can validate the host."""
+        def asuid(status, data=()):
+            name = "asuid." + HOST
+            return {"name": name, "type": "TXT", "status": status,
+                    "answer": [{"name": name, "type": "TXT", "data": item} for item in data]}
+
+        records = pointing("acme-status.azurewebsites.net", extra=self.AZURE)
+        self.assertEqual(self.with_rows(records, [asuid(0, ["3A1F0C"])])["outcome"], "passed")
+        made = self.with_rows(records, [asuid(3)])["findings"][0]
+        self.assertEqual(made["files"][0]["snippet"].split("\n")[-1],
+                         "asuid.status.acme.example TXT: none, so nothing stops another subscription from taking "
+                         "status.acme.example")
+        self.assertEqual(check(records)["outcome"], "failed", "not asked: the finding stands")
+        other = pointing("acme.trafficmanager.net", extra={"trafficmanager.net": SOA})
+        self.assertEqual(self.with_rows(other, [asuid(0, ["3A1F0C"])])["outcome"], "failed",
+                         "the ID protects App Service only")
+
+    def test_elastic_beanstalk_names_without_a_region(self):
+        """AWS: environments made before early 2016 have no region in the name; new ones always do."""
+        result = check(pointing("acme.elasticbeanstalk.com", extra={"elasticbeanstalk.com": SOA}))
+        self.assertEqual((result["outcome"], result["findings"]), ("could_not_check", []))
+        self.assertIn("an Elastic Beanstalk name without a region", result["reason"])
+        self.assertEqual(check(pointing("acme.us-gov-west-1.elasticbeanstalk.com",
+                                        extra={"elasticbeanstalk.com": SOA}))["outcome"], "failed")
+
+
+class ChainShapesTest(unittest.TestCase):
+    def test_a_chain_through_the_hosts_own_domain_then_out(self):
+        records = pointing("edge.acme.example", extra={"edge.acme.example": {"CNAME": "gone.azurewebsites.net"},
+                                                       "azurewebsites.net": SOA})
+        made = check(records)["findings"][0]
+        self.assertIn("gone.azurewebsites.net, a name on Azure that no longer exists", made["actually"])
+
+    def test_a_loop_and_a_name_with_no_address(self):
+        loop = pointing("a.loop-host.example", extra={"a.loop-host.example": {"CNAME": "b.loop-host.example"},
+                                                      "b.loop-host.example": {"CNAME": "a.loop-host.example"}})
+        self.assertEqual(check(loop)["outcome"], "could_not_check")
+        ipv6 = pointing("v6.cdn-host.example", extra={"v6.cdn-host.example": {"AAAA": ["2001:db8::1"]},
+                                                      "cdn-host.example": SOA, "example": SOA})
+        self.assertEqual(check(ipv6)["outcome"], "could_not_check")
+
+    def test_names_in_any_case(self):
+        records = pointing("ACME-Status.AzureWebsites.NET.", extra={"azurewebsites.net": SOA})
+        self.assertEqual(where(check(records)), [("dns: status.acme.example", 1)])
 
 
 if __name__ == "__main__":

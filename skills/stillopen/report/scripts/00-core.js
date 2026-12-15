@@ -16,17 +16,30 @@
   SO.sev = function (value) { return SO.SEVERITIES.indexOf(value) >= 0 ? value : "info"; };
   SO.plural = function (n, one, many) { return n + " " + (n === 1 ? one : (many || one + "s")); };
 
+  /* Characters that draw nothing or reorder the text around them (control characters but tab and newline, line and
+     paragraph separators, bidirectional controls, zero-width characters, tag characters) are written out as
+     [U+202E], so a path, a code line or a log value from the audited project cannot show different text from what
+     it holds, and what a button copies (a fix for Claude, a curl command) carries nothing hidden, no escape sequence
+     a terminal would act on when it is pasted. The report's own words have none of them. */
+  var HIDDEN = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u061C\u180E\u200B\u200E\u200F\u2028-\u202E\u2060-\u2064\u2066-\u206F\uFEFF\uFFF9-\uFFFB]|\uDB40[\uDC00-\uDC7F\uDD00-\uDDEF]/g;
+  SO.shown = function (text) {
+    return String(text).replace(HIDDEN, function (ch) {
+      var hex = ch.codePointAt(0).toString(16).toUpperCase();
+      return "[U+" + (hex.length < 4 ? "0000".slice(hex.length) : "") + hex + "]";
+    });
+  };
+
   SO.el = function (tag, cls, text) {
     var node = document.createElement(tag);
     if (cls) node.className = cls;
-    if (text !== undefined && text !== null) node.textContent = String(text);
+    if (text !== undefined && text !== null) node.textContent = SO.shown(text);
     return node;
   };
   SO.add = function (parent) {
     for (var i = 1; i < arguments.length; i++) {
       var child = arguments[i];
       if (child === null || child === undefined || child === false) continue;
-      parent.appendChild(typeof child === "string" ? document.createTextNode(child) : child);
+      parent.appendChild(typeof child === "string" ? document.createTextNode(SO.shown(child)) : child);
     }
     return parent;
   };
@@ -49,9 +62,10 @@
 
   /* Problems are numbered 1..N in display order (severity, then check, then place). */
   SO.problems = R.findings.map(function (f, i) { return {n: i + 1, f: f}; });
-  SO.events = {};
+  /* Maps keyed by ids from the data or the address have no prototype, so a name such as constructor finds nothing. */
+  SO.events = Object.create(null);
   (R.run.activity || []).forEach(function (event) { SO.events[event.id] = event; });
-  SO.checkRun = {};
+  SO.checkRun = Object.create(null);
   (R.run.activity || []).forEach(function (event) {
     if (event.action === "check.run" && event.check_id) SO.checkRun[event.check_id] = event;
   });
@@ -75,6 +89,7 @@
   };
   SO.highlight = function (text, lang) {
     var span = SO.el("span", "x");
+    text = SO.shown(text);
     if (lang === "plain" || !COMMENT[lang]) { span.textContent = text; return span; }
     var marker = COMMENT[lang], at = -1, quote = null;
     for (var i = 0; i < text.length; i++) {
@@ -141,6 +156,7 @@
 
   /* Copy to the clipboard, with a fallback for pages opened from disk. */
   SO.copy = function (text, button) {
+    text = SO.shown(text);
     var label = button.dataset.label || button.textContent;
     button.dataset.label = label;
     function done(word) {

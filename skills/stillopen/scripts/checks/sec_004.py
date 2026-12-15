@@ -16,7 +16,8 @@
   send a client secret. A one-time `token=` in a link (email verification, password reset)
   is how those links work and only counts when it carries an env secret;
 - log: a log call (console, logger, logging, print) given a secret: an env value with a
-  secret name, an Authorization or Cookie header, all request headers, the whole
+  secret name, an Authorization or Cookie header, all request headers (not a response's:
+  resp.headers), the whole
   environment, or a variable whose name ends in token, password, secret or api key. Its
   length or other properties do not count.
 """
@@ -36,6 +37,7 @@ _KEY_FIRST = frozenset(("api", "secret", "private", "access", "service", "master
 _SENSITIVE_HEADERS = frozenset(("authorization", "cookie", "x-api-key", "proxy-authorization"))
 _PUBLIC_ENV = re.compile(r"^(?:NEXT_PUBLIC_|VITE_|REACT_APP_|EXPO_PUBLIC_|NUXT_PUBLIC_|PUBLIC_|GATSBY_)")
 _KEEPS_VALUE = frozenset(("stringify", "String", "inspect", "format", "toString", "JSON"))
+_RESPONSES = frozenset(("response", "resp", "res"))     # a response's headers are what a server sent back
 _PLAIN = {
     "url": dict(
         headline="A secret key is sent in a web address",
@@ -323,7 +325,7 @@ def _py_logged(node):
             if secret:
                 return secret
             chain = _py_chain(child)
-            if chain[-1:] == ["headers"]:
+            if chain[-1:] == ["headers"] and not (len(chain) > 1 and set(events.words(chain[-2])) & _RESPONSES):
                 return "every request header"
             if chain[-2:] == ["os", "environ"]:
                 return "the whole environment"

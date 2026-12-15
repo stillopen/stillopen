@@ -8,7 +8,8 @@
     "source": "webserver",
     "placeholders": {},
     "match": [
-      "203.0.113.50 - - [02/Dec/2026:10:09:00 +0000] \"GET / HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0 (compatible; Nuclei - Open-source project)\""
+      "203.0.113.50 - - [02/Dec/2026:10:09:00 +0000] \"GET / HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0 (compatible; Nuclei - Open-source project)\"",
+      "203.0.113.51 - - [02/Dec/2026:10:10:00 +0000] \"GET /FUZZ-admin HTTP/1.1\" 404 512 \"-\" \"Fuzz Faster U Fool v2.1.0\""
     ],
     "no_match": [
       "198.51.100.7 - - [02/Dec/2026:10:09:00 +0000] \"GET / HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0 (Macintosh)\""

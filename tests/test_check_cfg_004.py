@@ -124,6 +124,51 @@ class JavaScriptTest(unittest.TestCase):
         middleware = "app.use((req, res, next) => {\n  res.status(500).json({ error: job.message });\n});\n"
         self.assertEqual(self.outcome(middleware, "server.js"), "passed")
 
+    def test_stack_sent_only_outside_production(self):
+        """Reported: a stack trace kept out of production by a condition on the environment."""
+        handler = "app.use((err, req, res, next) => {\n%s\n});\n"
+        passing = {
+            "ternary": '  res.status(500).json({ error: "Internal error", stack: process.env.NODE_ENV === "production" '
+                       "? undefined : err.stack });",
+            "spread": '  res.status(500).json({ error: "Internal error", ...(process.env.NODE_ENV === "development" '
+                      "&& { stack: err.stack }) });",
+            "if": '  if (process.env.NODE_ENV !== "production") return res.status(500).json({ stack: err.stack });\n'
+                  '  res.status(500).json({ error: "Internal" });',
+            "a flag in a block": '  if (isDev) {\n    res.status(500).json({ stack: err.stack });\n    return;\n  }\n'
+                                 '  res.status(500).json({ error: "Internal" });',
+            "else": '  if (process.env.NODE_ENV === "production") {\n    res.status(500).json({ error: "Internal" });\n'
+                    "  } else {\n    res.status(500).json({ stack: err.stack });\n  }",
+            "a guard": '  if (process.env.NODE_ENV === "production") return res.status(500).json({ error: "Internal" });'
+                       "\n  res.status(500).json({ stack: err.stack });",
+            "negated": "  res.status(500).json({ stack: !isProd ? err.stack : undefined });",
+            "both conditions": "  if (isDev && req.query.trace) return res.json({ stack: err.stack });\n"
+                               "  res.status(500).end();",
+        }
+        for name, body in passing.items():
+            with self.subTest(name):
+                self.assertEqual(self.outcome(handler % body, "server.js"), "passed")
+        caught = js_catch('return Response.json({ error: "Failed", stack: process.env.NODE_ENV !== "production" ? '
+                          "(err as Error).stack : undefined }, { status: 500 });")
+        self.assertEqual(self.outcome(caught), "passed")
+        failing = {
+            "the production arm": "  res.status(500).json({ stack: process.env.NODE_ENV === \"production\" ? err.stack "
+                                  ": undefined });",
+            "the arm that is not development": "  res.status(500).json({ stack: process.env.NODE_ENV === "
+                                               "\"development\" ? undefined : err.stack });",
+            "an if for production": "  if (process.env.NODE_ENV === \"production\") return res.status(500).json({ "
+                                    "stack: err.stack });",
+            "a request's flag": "  res.status(500).json({ stack: req.query.debug ? err.stack : undefined });",
+            "another condition": "  res.status(500).json({ ...(verbose && { stack: err.stack }) });",
+            "a guard that goes on": "  if (process.env.NODE_ENV === \"production\") console.log(\"x\");\n"
+                                    "  res.status(500).json({ stack: err.stack });",
+            "or": "  if (isDev || req.query.trace) return res.json({ stack: err.stack });",
+            "the message beside it": "  res.status(500).json({ error: err.message, stack: process.env.NODE_ENV === "
+                                     "\"production\" ? undefined : err.stack });",
+        }
+        for name, body in failing.items():
+            with self.subTest(name):
+                self.assertEqual(self.outcome(handler % body, "server.js"), "failed")
+
     def test_client_files_are_left_out(self):
         self.assertEqual(self.outcome("\"use client\";\n" + js_catch("res.json({ e: err.stack });")), "passed")
         self.assertEqual(self.outcome(js_catch("res.json({ e: err.stack });"), "components/Form.tsx"), "passed")
@@ -196,6 +241,56 @@ class PythonTest(unittest.TestCase):
                 self.assertEqual(self.outcome(py_route(body)), "passed")
         server = "raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc))"
         self.assertEqual(self.outcome(py_route(server)), "failed")
+
+    def test_trace_sent_only_outside_production(self):
+        """Reported: traceback.format_exc() returned only when settings.DEBUG is on."""
+        head = "        return JSONResponse({'error': 'failed'}, status_code=500)"
+        passing = {
+            "if": "if settings.DEBUG:\n            return JSONResponse({'trace': traceback.format_exc()}, 500)\n" + head,
+            "conditional": "return JSONResponse({'trace': traceback.format_exc() if settings.DEBUG else None}, 500)",
+            "and": "return JSONResponse({'trace': settings.DEBUG and traceback.format_exc()}, 500)",
+            "environment": "if os.environ.get('ENV') != 'production':\n            return JSONResponse({'trace': "
+                           "traceback.format_exc()}, 500)\n" + head,
+            "guard": "if not settings.DEBUG:\n            return JSONResponse({'error': 'failed'}, 500)\n"
+                     "        return JSONResponse({'trace': traceback.format_exc()}, 500)",
+            "else": "if settings.ENVIRONMENT == 'production':\n            return JSONResponse({'error': 'failed'}, 500)\n"
+                    "        else:\n            return JSONResponse({'trace': traceback.format_exc()}, 500)",
+        }
+        for name, body in passing.items():
+            with self.subTest(name):
+                self.assertEqual(self.outcome(py_route(body)), "passed")
+        failing = {
+            "production": "if settings.ENVIRONMENT == 'production':\n            return JSONResponse({'trace': "
+                          "traceback.format_exc()}, 500)\n" + head,
+            "a request's flag": "if request.query_params.get('debug'):\n            return JSONResponse({'trace': "
+                                "traceback.format_exc()}, 500)\n" + head,
+            "a guard that goes on": "if not settings.DEBUG:\n            log()\n"
+                                    "        return JSONResponse({'trace': traceback.format_exc()}, 500)",
+            "or": "if settings.DEBUG or verbose:\n            return JSONResponse({'trace': traceback.format_exc()}, "
+                  "500)\n" + head,
+            "the text beside it": "return JSONResponse({'error': str(exc), 'trace': traceback.format_exc() if "
+                                  "settings.DEBUG else None}, 500)",
+        }
+        for name, body in failing.items():
+            with self.subTest(name):
+                self.assertEqual(self.outcome(py_route(body)), "failed")
+
+    def test_debug_turned_off_for_production_in_the_same_module(self):
+        """Reported: DEBUG = True, then set to False under an if for production."""
+        cases = {
+            "if production": ("import os\nDEBUG = True\nif os.environ.get('DJANGO_ENV') == 'production':\n"
+                              "    DEBUG = False\n", "passed"),
+            "else of development": ("import os\nDEBUG = True\nif os.environ.get('DJANGO_ENV') == 'development':\n"
+                                    "    pass\nelse:\n    DEBUG = False\n", "passed"),
+            "an if for tests": ("import sys\nDEBUG = True\nif 'test' in sys.argv:\n    DEBUG = False\n", "failed"),
+            "an if for development": ("import os\nDEBUG = True\nif os.environ.get('DJANGO_ENV') == 'development':\n"
+                                      "    DEBUG = False\n", "failed"),
+            "True again for production": ("import os\nDEBUG = True\nif os.environ.get('DJANGO_ENV') == 'production':"
+                                          "\n    DEBUG = True\n", "failed"),
+        }
+        for name, (text, expected) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.outcome(text, "site/settings.py"), expected)
 
     def test_base_settings_overridden_elsewhere(self):
         files = {"site/settings/base.py": "DEBUG = True\n", "site/settings/production.py":

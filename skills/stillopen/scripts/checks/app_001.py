@@ -6,6 +6,7 @@ of the same file changes and decides on, directly or in a function of the file i
 - a once-only check: a membership test (`if event_id in processed`, `seen.has(id)`);
 - a quota: a comparison with a number (`if usage[user] >= LIMIT`, `count.get(k) > 3`).
 A memo cache that returns what it stored is left alone, and so are, read narrowly, a
+list read from it cut to a length (if len(items) > limit: items = items[:limit]), a
 timed cache (time compared, the branch only returns a value read from the state), a
 warning kept from repeating, and in Python a once-only test whose only later write the
 database ignores when repeated. Anything more stays a decision. It is reported when a setting for
@@ -137,13 +138,13 @@ def _uses(node, names):
 
 
 def _aliases(body, name):
-    """The state's name and the locals read from it: used = _usage[user_id]."""
+    """The state's name and the locals read from it: used = _usage[user_id], tries = _attempts.setdefault(ip, [])."""
     names = {name}
     for node in ast.walk(body):
         if isinstance(node, ast.Assign) and _uses(node.value, {name}) and not isinstance(node.value, ast.Call):
             names.update(t.id for t in node.targets if isinstance(t, ast.Name))
         if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Attribute) \
-                and _is_name(node.value.func.value, name) and node.value.func.attr == "get":
+                and _is_name(node.value.func.value, name) and node.value.func.attr in ("get", "setdefault"):
             names.update(t.id for t in node.targets if isinstance(t, ast.Name))
     return names
 
@@ -153,6 +154,7 @@ def _py_decides(body, name):
 
     Not decisions, each read narrowly so a real limit is never mistaken for one:
     - a cache: the branch reads or fills the same state, or a size cap clears it;
+    - a list read from the state cut to a length: the branch only slices locals taken from it;
     - a timed cache: time is compared, and the branch is only `return` of a value read from the state;
     - a warning kept from repeating: the branch only marks the state and logs, with no else;
     - a once-only test after which the only write is one the database ignores when repeated."""
@@ -175,7 +177,7 @@ def _py_decides(body, name):
                 return "once", node.lineno
             if any(isinstance(op, (ast.Gt, ast.GtE, ast.Lt, ast.LtE)) for op in compare.ops) \
                     and any(_uses(side, names) for side in sides):
-                if isinstance(node, ast.If) and _evicts(node, name):
+                if isinstance(node, ast.If) and (_evicts(node, name) or _trims(node, compare, names - {name})):
                     continue
                 if _fresh(node, compare, names, body):
                     continue
@@ -410,6 +412,30 @@ def _caches(node, name):
                     and n.func.attr in ("get", "setdefault"):
                 return True
     return False
+
+
+def _trims(node, compare, local):
+    """True for a list read from the state cut to a length, with no else: if len(items) > limit: items =
+    items[:limit]. The comparison is the length of a local taken from the state, and the branch only slices locals
+    (an assignment of a slice of one, or del of a slice of one): nothing is refused or counted."""
+    if node.orelse or not node.body or not any(
+            isinstance(side, ast.Call) and getattr(side.func, "id", "") == "len" and len(side.args) == 1
+            and isinstance(side.args[0], ast.Name) and side.args[0].id in local
+            for side in [compare.left] + compare.comparators):
+        return False
+
+    def sliced(expr):
+        return isinstance(expr, ast.Subscript) and isinstance(expr.slice, ast.Slice) \
+            and isinstance(expr.value, ast.Name) and expr.value.id in local
+
+    for statement in node.body:
+        if isinstance(statement, ast.Assign) and all(isinstance(t, ast.Name) and t.id in local
+                                                     for t in statement.targets) and sliced(statement.value):
+            continue
+        if isinstance(statement, ast.Delete) and all(sliced(t) for t in statement.targets):
+            continue
+        return False
+    return True
 
 
 def _evicts(node, name):

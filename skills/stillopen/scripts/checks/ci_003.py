@@ -15,8 +15,10 @@
 - deploy: a production deploy command (vercel --prod, netlify deploy --prod, firebase
   deploy, fly deploy, wrangler deploy, supabase db push, supabase functions deploy,
   railway up) in a workflow that any branch can start (push without a branch filter, or
-  a pull-request trigger), with no `github.ref` check in the job's or step's `if:` and no
-  environment;
+  a pull-request trigger), with no `github.ref` test in the job's or step's `if:` and no
+  environment. The `if:` is read as GitHub does: every `||` branch must keep other
+  branches out and one `&&` term is enough; `github.ref != ...` keeps nothing out; and an
+  `if:` with text around its ${{ }} is always true (workflows.always_true);
 - persisted: actions/checkout before v6 without `persist-credentials: false`, followed by
   actions/upload-artifact with `include-hidden-files: true` and a path that covers the
   workspace, which uploads the token checkout saved in .git/config.
@@ -31,7 +33,7 @@ LOCKFILE = ".github/workflows/actions.lock"
 MAX_DEPTH = 64      # a lockfile nests a few levels; deeper text is refused before it is parsed
 FIRST_PARTY = frozenset(("actions", "github"))
 _ACTION = re.compile(r"^\.github/actions/(?:.+/)?action\.ya?ml$")
-_REF_GUARD = re.compile(r"github\.ref(?:_name)?\b")
+_REF_GUARD = re.compile(r"github\.ref(?:_name)?\b(?!\s*!=)")
 _ANY_BRANCH = ("pull_request", "pull_request_target")
 _LAUNCHERS = frozenset(("npx", "bunx", "pnpx"))
 _WORKSPACE = re.compile(r"^(?:\.|\./|\*|\*\*|\$\{\{\s*github\.workspace\s*\}\}/?)$")
@@ -291,12 +293,18 @@ _TARGET_FLAGS = frozenset(("--env", "-e", "--environment", "--project", "-P", "-
 _NON_PRODUCTION = re.compile(r"(?i)stag|preview|dev|test|qa|sandbox|review|^pr-")
 _EVENT_IS = re.compile(r"github\.event_name\s*==\s*['\"](\w+)['\"]")
 _EVENT_IS_NOT = re.compile(r"github\.event_name\s*!=\s*['\"](\w+)['\"]")
+_CHECK_ONLY = frozenset(("--dry-run", "--dryrun", "--dry_run", "--build-only"))
+# github.event.pull_request.merged as the condition, or == true: the job runs only once the pull request is merged
+_MERGED = re.compile(r"github\.event\.pull_request\.merged\s*(?:==\s*true\b|$|&&|\))", re.I)
 
 
 def _non_production(rest):
-    """True when a deploy names a target that is not production (--env staging, -P preview, --app x-dev)."""
+    """True when a deploy names a target that is not production (--env staging, -P preview, --app x-dev), or only
+    checks what it would deploy (--dry-run, --build-only)."""
     for k, word in enumerate(rest):
         name, _sep, value = word.partition("=")
+        if name in _CHECK_ONLY and value.lower() not in ("false", "0"):
+            return True
         if name in _TARGET_FLAGS:
             value = value or (rest[k + 1] if k + 1 < len(rest) else "")
             if _NON_PRODUCTION.search(value):
@@ -374,18 +382,89 @@ def _any_branch(doc):
     return found
 
 
-def _guarded(condition, open_events):
+def _guarded(condition, open_events, merged_only=frozenset()):
     """True when an if: keeps branches that any branch can start from deploying.
 
-    A github.ref check counts. A github.event_name check counts when it leaves out every
-    event that any branch can start (push filtered to main plus `event_name == 'push'`)."""
-    if _REF_GUARD.search(condition):
+    Every branch of an `||` must keep them out, and one term of an `&&` is enough. A
+    github.ref test counts, unless it is negated (`!=`, `!startsWith(...)`). A github.event_name
+    check counts when it leaves out every event that any branch can start (push filtered to
+    main plus `event_name == 'push'`). A check that the pull request was merged counts when
+    every pull-request trigger that is open is in merged_only (filtered to base branches, so
+    only code merged into them, and reviewed there, runs)."""
+    text = _unwrap(condition or "")
+    if not text:
+        return False
+    branches = _split(text, "||")
+    if len(branches) > 1:
+        return all(_guarded(branch, open_events, merged_only) for branch in branches)
+    terms = _split(text, "&&")
+    if len(terms) > 1:
+        return any(_guarded(term, open_events, merged_only) for term in terms)
+    negated = text.startswith("!") and not text.startswith("!=")
+    if _REF_GUARD.search(text) and not negated:
         return True
-    only = set(_EVENT_IS.findall(condition))
+    if _MERGED.search(text) and not negated \
+            and all(event in merged_only for event in open_events if event in _ANY_BRANCH):
+        return True
+    only = set(_EVENT_IS.findall(text))
     if only and not only & open_events:
         return True
-    excluded = set(_EVENT_IS_NOT.findall(condition))
+    excluded = set(_EVENT_IS_NOT.findall(text))
     return bool(excluded) and not open_events - excluded
+
+
+def _split(text, operator):
+    """text cut at each operator outside quoted strings and parentheses."""
+    parts, depth, quoted, start, k = [], 0, False, 0, 0
+    while k < len(text):
+        char = text[k]
+        if quoted:
+            if char == "'":
+                if text[k + 1:k + 2] == "'":
+                    k += 2
+                    continue
+                quoted = False
+        elif char == "'":
+            quoted = True
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+        elif depth == 0 and text.startswith(operator, k):
+            parts.append(text[start:k].strip())
+            k += len(operator)
+            start = k
+            continue
+        k += 1
+    parts.append(text[start:].strip())
+    return parts
+
+
+def _unwrap(text):
+    """An `if:` without its ${{ }} and the parentheses around all of it."""
+    text = text.strip()
+    if text.startswith("${{") and text.endswith("}}"):
+        text = text[3:-2].strip()
+    while text.startswith("(") and _closes(text):
+        text = text[1:-1].strip()
+    return text
+
+
+def _closes(text):
+    """True when the '(' that starts text is closed by its last character."""
+    depth, quoted = 0, False
+    for k, char in enumerate(text):
+        if quoted:
+            quoted = char != "'"
+        elif char == "'":
+            quoted = True
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                return k == len(text) - 1
+    return False
 
 
 def _deploys(ctx, spec, rel, doc, groups):
@@ -394,12 +473,18 @@ def _deploys(ctx, spec, rel, doc, groups):
         return []
     trigger = " and ".join(sorted(open_events))
     raw = ctx.read(rel)
+    triggers = workflows.triggers(doc)
+    merged_only = set()
+    for event in _ANY_BRANCH:
+        branches = workflows.branches(triggers[event])[0] if event in triggers else None
+        if branches and not any(pattern.strip() in ("*", "**") for pattern in branches):
+            merged_only.add(event)
     found = []
     for job_id, job in groups:
-        if job.get("environment") is not None or _guarded(_condition(job), open_events):
+        if job.get("environment") is not None or _guarded(_condition(job), open_events, merged_only):
             continue
         for step in workflows.steps(job):
-            if _guarded(_condition(step), open_events):
+            if _guarded(_condition(step), open_events, merged_only):
                 continue
             script = step.get("run")
             deploys = []
@@ -427,8 +512,9 @@ def _deploys(ctx, spec, rel, doc, groups):
 
 
 def _condition(node):
+    """The `if:` of a job or step, or "" when it has none or one that is always true."""
     value = node.get("if")
-    return value.text() if value is not None else ""
+    return value.text() if value is not None and not workflows.always_true(value) else ""
 
 
 def _line_in(raw, start, needle):

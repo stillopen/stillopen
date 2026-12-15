@@ -4,13 +4,14 @@ Reads Cloud Firestore and Cloud Storage rules (firestore.rules, storage.rules an
 files firebase.json names) and Realtime Database rules (database.rules.json and the file
 firebase.json names). Reported:
 
-- open: a rule that allows writes to everyone (`if true`, no condition, or the test-mode
-  `request.time < timestamp.date(...)` while that date is still ahead), anywhere; and one
-  that allows reads to everyone on the whole database (a recursive wildcard at the root,
-  or the Realtime Database root);
+- open: a rule that allows writes to everyone (`if true`, no condition, or a time-limited
+  rule while its date is still ahead: `request.time < timestamp.date(...)`, or the Realtime
+  Database's `now < <milliseconds>`), anywhere; and one that allows reads to everyone on the
+  whole database (a path of wildcards alone at the root, recursive or one per level, or the
+  Realtime Database root or $wildcards alone under it);
 - signed-in: a rule whose only condition is that the caller is signed in
-  (`request.auth != null`, `"auth != null"`) for updates, deletes or writes anywhere, or for
-  any access to the whole database. Any account, including one an attacker makes, passes
+  (`request.auth != null`, `"auth != null"`, or such tests joined by &&) for updates,
+  deletes or writes anywhere, or for any access to the whole database. Any account, including one an attacker makes, passes
   it. Letting any signed-in user create a document in one collection is left alone.
 
 Reads of one collection or path that are open on purpose (public posts) are left alone.
@@ -58,7 +59,7 @@ def run(ctx, spec, today=None):
     unread = []
     for rel, kind in files:
         try:
-            found = _database(ctx.read(rel)) if kind == "database" else _security_rules(ctx.read(rel), today)
+            found = _database(ctx.read(rel), today) if kind == "database" else _security_rules(ctx.read(rel), today)
         except ValueError as exc:
             unread.append("%s (%s)" % (rel, exc))
             continue
@@ -157,6 +158,27 @@ def _condition(raw, functions):
     return text
 
 
+def _split_and(condition):
+    """A normalized condition's parts joined by && at its top level."""
+    parts, depth, start = [], 0, 0
+    for k, ch in enumerate(condition):
+        depth += (ch == "(") - (ch == ")")
+        if depth == 0 and condition.startswith("&&", k) and k >= start:
+            parts.append(condition[start:k])
+            start = k + 2
+    parts.append(condition[start:])
+    return parts
+
+
+def signed_in(condition, functions=None, depth=0):
+    """True when a normalized condition only checks that the caller is signed in: one such test, or several joined by
+    && (`request.auth != null && request.auth.uid != null`), a one-line helper followed."""
+    parts = _split_and(condition)
+    if len(parts) == 1 or depth > 3:
+        return condition in _SIGNED_IN
+    return all(signed_in(_condition(part, functions or {}), functions, depth + 1) for part in parts)
+
+
 def _balanced(text):
     depth = 0
     for ch in text:
@@ -215,7 +237,8 @@ def _security_rules(text, today):
                 condition = _condition(statement.group(2), functions) if statement.group(2) is not None else "true"
                 path = "".join(part for part in stack if part)
                 line = code.count("\n", 0, i) + 1
-                found.extend(_judge(line, methods, condition, path, _whole(path), today))
+                found.extend(_judge(line, methods, condition, path, _whole(path), today,
+                                    signed_in(condition, functions)))
             i = carry_on
             continue
         if code[i] == "{":
@@ -230,15 +253,18 @@ def _security_rules(text, today):
     return found
 
 
-_WHOLE = re.compile(r"^(?:/databases/\{\w+\}/documents|/b/\{\w+\}/o)?/\{\w+=\*\*\}$")
+_ROOT = re.compile(r"^(?:/databases/\{\w+\}/documents|/b/(?:\{\w+\}|[^/{}]+)/o)?")
+_WILDCARD = re.compile(r"^\{\w+(?:=\*\*)?\}$")
 
 
 def _whole(path):
-    """True when a match path is a recursive wildcard directly under the database or bucket root."""
-    return bool(_WHOLE.match(path))
+    """True when a match path holds only wildcards under the database or bucket root: a recursive one (/{doc=**}), or
+    one for each level (/{collection}/{doc}, every top-level document)."""
+    segments = [part for part in path[_ROOT.match(path).end():].split("/") if part]
+    return bool(segments) and all(_WILDCARD.match(part) for part in segments)
 
 
-def _judge(line, methods, condition, path, whole, today):
+def _judge(line, methods, condition, path, whole, today, signed=False):
     writes = sorted(methods & _WRITES)
     reads = sorted(methods & _READS)
     shown = path or "/"
@@ -254,7 +280,7 @@ def _judge(line, methods, condition, path, whole, today):
         elif reads and whole:
             found.append((line, "open_read", "allow %s on %s, the whole database, is open to everyone%s"
                           % (", ".join(reads), shown, until)))
-    elif condition in _SIGNED_IN:
+    elif signed or condition in _SIGNED_IN:
         changes = writes if whole else [method for method in writes if method != "create"]
         if changes:
             found.append((line, "signed_in", "allow %s on %s only checks that the caller is signed in"
@@ -303,7 +329,24 @@ def _strip_json_comments(text):
     return "".join(out)
 
 
-def _database(text):
+_NOW = re.compile(r"^(?:now<(\d+)|(\d+)>now)$")
+
+
+def _now_limit(condition):
+    """The date a time-limited Realtime Database rule (`now < 1798761600000`; now is milliseconds since the epoch)
+    stops letting everyone through, or None for any other condition."""
+    match = _NOW.match(condition)
+    if not match:
+        return None
+    try:
+        return datetime.datetime.fromtimestamp(int(match.group(1) or match.group(2)) / 1000.0,
+                                               datetime.timezone.utc).date()
+    except (OverflowError, ValueError, OSError):
+        return datetime.date.max
+
+
+def _database(text, today=None):
+    today = today or datetime.date.today()
     try:
         data = json.loads(_strip_json_comments(text), object_pairs_hook=_Object)
     except ValueError as exc:
@@ -325,13 +368,20 @@ def _database(text):
         for key, value in node:
             if key in (".read", ".write"):
                 condition = "true" if value is True else (_condition(value, {}) if isinstance(value, str) else "")
-                whole = path == "/"
+                # the root, or only $wildcards under it, reaches every path
+                whole = all(part.startswith("$") for part in path.split("/") if part)
                 verb = "write" if key == ".write" else "read"
-                if condition == "true" and (verb == "write" or whole):
+                until = _now_limit(condition)
+                if until is not None and until > today and (verb == "write" or whole):
+                    found.append((line_of(key, path), "open" if verb == "write" else "open_read",
+                                  "%s at %s lets everyone %s it%s until %s" % (
+                                      key, path, verb, " and everything under it" if whole else "",
+                                      until.isoformat())))
+                elif condition == "true" and (verb == "write" or whole):
                     found.append((line_of(key, path), "open" if verb == "write" else "open_read",
                                   "%s is true at %s, so everyone can %s it%s" % (
                                       key, path, verb, " and everything under it" if whole else "")))
-                elif condition in _SIGNED_IN and (verb == "write" or whole):
+                elif signed_in(condition) and (verb == "write" or whole):
                     found.append((line_of(key, path), "signed_in" if verb == "write" else "signed_in_read",
                                   "%s at %s only checks that the caller is signed in" % (key, path)))
             elif isinstance(key, str) and not key.startswith(".") and isinstance(value, _Object):

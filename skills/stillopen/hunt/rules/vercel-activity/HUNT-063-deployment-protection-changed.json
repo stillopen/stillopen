@@ -9,7 +9,8 @@
     "placeholders": {},
     "match": [
       {"createdAt": 1796464800000, "id": "uev_00018", "principal": {"email": "intruder.example@acme.example", "type": "user", "username": "intruder_example"}, "principalId": "usr_int001", "text": "intruder_example disabled password protection for acme-web", "tokenId": "tkn_int001", "type": "password-protection-disabled", "userId": "usr_int001", "viaIds": []},
-      {"createdAt": 1796464860000, "id": "uev_00019", "principal": {"email": "intruder.example@acme.example", "type": "user", "username": "intruder_example"}, "principalId": "usr_int001", "text": "intruder_example created a protection bypass for automation", "tokenId": "tkn_int001", "type": "project-automation-bypass", "userId": "usr_int001", "viaIds": []}
+      {"createdAt": 1796464860000, "id": "uev_00019", "principal": {"email": "intruder.example@acme.example", "type": "user", "username": "intruder_example"}, "principalId": "usr_int001", "text": "intruder_example created a protection bypass for automation", "tokenId": "tkn_int001", "type": "project-automation-bypass", "userId": "usr_int001", "viaIds": []},
+      {"createdAt": 1796465040000, "id": "uev_00905", "principal": {"email": "intruder.example@acme.example", "type": "user", "username": "intruder_example"}, "principalId": "usr_int001", "text": "intruder_example changed the team's default Vercel Authentication", "tokenId": "tkn_int001", "type": "default-sso-protection", "userId": "usr_int001", "viaIds": []}
     ],
     "no_match": [
       {"createdAt": 1796464800000, "id": "uev_00020", "principal": {"email": "owner.example@acme.example", "type": "user", "username": "owner_example"}, "principalId": "usr_own001", "text": "owner_example deployed acme-web", "tokenId": "tkn_own001", "type": "deployment", "userId": "usr_own001", "viaIds": []},

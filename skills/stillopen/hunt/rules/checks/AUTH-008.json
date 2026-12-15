@@ -1,11 +1,15 @@
 {
   "match": [
-    "203.0.113.90 - - [02/Dec/2026:15:01:00 +0000] \"POST /api/admin/refunds HTTP/1.1\" 200 120 \"-\" \"Mozilla/5.0\""
+    "203.0.113.90 - - [02/Dec/2026:15:01:00 +0000] \"POST /api/admin/refunds HTTP/1.1\" 200 120 \"-\" \"Mozilla/5.0\"",
+    "203.0.113.90 - - [02/Dec/2026:15:05:00 +0000] \"GET /internal HTTP/1.1\" 200 120 \"-\" \"Mozilla/5.0\""
   ],
   "no_match": [
     "198.51.100.7 - - [02/Dec/2026:15:02:00 +0000] \"POST /api/admin/refunds HTTP/1.1\" 200 120 \"-\" \"Mozilla/5.0\"",
     "203.0.113.90 - - [02/Dec/2026:15:03:00 +0000] \"POST /api/admin/refunds HTTP/1.1\" 403 120 \"-\" \"Mozilla/5.0\"",
-    "203.0.113.90 - - [02/Dec/2026:15:04:00 +0000] \"GET /api/reports HTTP/1.1\" 200 120 \"-\" \"Mozilla/5.0\""
+    "203.0.113.90 - - [02/Dec/2026:15:04:00 +0000] \"GET /api/reports HTTP/1.1\" 200 120 \"-\" \"Mozilla/5.0\"",
+    "203.0.113.90 - - [02/Dec/2026:15:06:00 +0000] \"GET /admin HTTP/1.1\" 307 120 \"-\" \"Mozilla/5.0\"",
+    "203.0.113.90 - - [02/Dec/2026:15:07:00 +0000] \"GET /blog/administration-tips HTTP/1.1\" 200 120 \"-\" \"Mozilla/5.0\"",
+    "203.0.113.90 - - [02/Dec/2026:15:08:00 +0000] \"GET /_next/static/chunks/app/admin/page.js HTTP/1.1\" 200 120 \"-\" \"Mozilla/5.0\""
   ],
   "placeholders": {
     "admin_ips": [

@@ -8,9 +8,6 @@
   key, admin, master, database URL) in workflow-level or job-level env, so every step
   gets it, when one of those steps runs a third-party action.
 """
-import base64
-import binascii
-import json
 import re
 
 from checks import sec_001
@@ -26,7 +23,6 @@ _TEXT_EXTS = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".json", ".ym
               ".sql", ".xml", ".properties", ".txt")
 _LOCKFILES = frozenset(("package-lock.json", "yarn.lock", "pnpm-lock.yaml", "poetry.lock", "Pipfile.lock"))
 _PRIVILEGED_WORDS = frozenset(("service", "secret", "private", "admin", "master", "root"))
-_PLACEHOLDER = re.compile(r"(?i)x{6,}|0{8,}|your|example|dummy|fake|placeholder|redacted|changeme|replace")
 _FIRST_PARTY = frozenset(("actions", "github"))
 _PLAIN = {
     "ci": dict(
@@ -75,23 +71,7 @@ def run(ctx, spec):
     return finding.from_findings(CHECK_ID, findings, spec["passed_note"])
 
 
-def _jwt_claims(value):
-    parts = value.split(".")
-    if len(parts) != 3:
-        return {}
-    try:
-        claims = json.loads(base64.urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4)))
-    except (ValueError, binascii.Error):
-        return {}
-    return claims if isinstance(claims, dict) else {}
-
-
-def placeholder(value):
-    """True for keys that are not real: sk_live_XXXX..., sk_live_0000..., or Supabase's published local-dev key."""
-    if value.startswith("eyJ"):
-        return _jwt_claims(value).get("iss") == "supabase-demo"
-    tail = value.split("_", 2)[-1]
-    return len(set(tail)) <= 3 or bool(_PLACEHOLDER.search(tail))
+placeholder = sec_001.placeholder     # kept here too: earlier code reads it from SEC-002
 
 
 def _literal(ctx, spec, rel):

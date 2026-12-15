@@ -34,9 +34,10 @@ Next.js route handlers (`app/**/route.ts` methods and `pages/api` handlers, thro
 
 - privileged: a path segment such as admin, internal, ops, staff, backoffice, cron, superuser or maintenance;
 - changes data: a POST, PUT, PATCH or DELETE (or a pages-router handler) that calls something that writes: insert, update, upsert, delete, create, remove, save, refund, cancel, transfer, charge and similar, or a longer name starting with set, send or add. Calls about clients, dates, headers, timers and file paths (createClient, addDays, setHeader, setDataPath) are not writes, and neither are dict, list and set methods on a local container (`out.update(...)`) or creating a Stripe checkout or payment session for a guest;
-- establishes who is calling: a call in the handler, or one step into the functions it calls, such as getUser, getSession, getServerSession, auth, currentUser, requireAdmin, isAdmin, verifyIdToken, or any name with a verb (get, require, ensure, check, verify, is, has, with) and an identity word (user, session, auth, admin, token, role, access), or an API-key verifier (verifyApiKey). A lookup of another user (`getUserById(params.id)`, `get_user(user_id)`) does not count. Also: a secret compared with an environment value or a Bearer string (in Python, with `os.environ`, `os.getenv` or settings), or through safeEqual, timingSafeEqual or compare_digest; a FastAPI `Depends` or `Security` on such a function, in a default, in an `Annotated[...]` annotation or through an alias such as `CurrentUser`, on the route, its router or `include_router` (whose prefix is added to the path); or middleware (`middleware.ts`, or `proxy.ts`) that checks sign-in and whose matcher covers the path. Middleware that re-exports NextAuth's (`next-auth/middleware`, `export { auth as middleware }`) checks sign-in; Clerk's `clerkMiddleware()` only does when it calls `protect`. Matchers are read as Next.js reads them: path-to-regexp parameters (`/:path*`) and regex groups, anchored at the start; a matcher that cannot be read counts as covering.
+- establishes who is calling: a call in the handler, or one step into the functions it calls, such as getUser, getSession, getServerSession, auth, currentUser, requireAdmin, isAdmin, verifyIdToken, or any name with a verb (get, require, ensure, check, verify, is, has, with) and an identity word (user, session, auth, admin, token, role, access), or an API-key verifier (verifyApiKey). A token library's check counts too: jsonwebtoken's `jwt.verify(token, secret)` (or `verify` imported from it and given a token), and in Python PyJWT's or python-jose's `jwt.decode(token, key, ...)`, which check the signature; jsonwebtoken's `jwt.decode` and a Python decode with `verify_signature` turned off do not. A lookup of another user (`getUserById(params.id)`, `get_user(user_id)`) does not count. Also: a secret compared with an environment value or a Bearer string (in Python, with `os.environ`, `os.getenv` or settings), or through safeEqual, timingSafeEqual or compare_digest; a FastAPI `Depends` or `Security` on such a function, in a default, in an `Annotated[...]` annotation or through an alias such as `CurrentUser`, on the route, its router or `include_router` (whose prefix is added to the path); a `Depends` on a class of the project whose `__call__` (for an instance, `Depends(JWTBearer())`) or `__init__` (for the class) checks the caller, while FastAPI's own `HTTPBearer` and `OAuth2PasswordBearer` only read the header and do not count; Starlette's `@requires(...)` decorator on the route, or a read of `request.user.is_authenticated`; or middleware (`middleware.ts`, or `proxy.ts`) that refuses signed-out requests on the path.
+- middleware refuses signed-out requests when it, or a helper it calls one step in (such as Supabase's `updateSession`), calls Clerk's `auth.protect()` or `redirectToSignIn()`, or redirects, rewrites or answers 401 or 403 under a condition that holds for a signed-out caller (`!user`, `error`, `session === null`, `role !== "admin"`, the else branch of `if (user)`, or after an early return when signed in), or redirects to a sign-in page. A redirect only for signed-in callers (`if (user) redirect("/dashboard")`) refuses nobody. Calling getUser only to refresh the session refuses nobody, and neither does Clerk's bare `clerkMiddleware()` (Clerk's docs: it does not protect any routes by default). The paths a refusal is limited to are read from its conditions and the early returns before it: `pathname.startsWith("/x")`, `pathname === "/x"`, a list of paths (`PROTECTED.some(...)`, `PUBLIC.includes(pathname)`), a Clerk `createRouteMatcher([...])`, a regular expression, a boolean named for one (`const isProtected = ...`), or a function of the project that names paths; `if (isProtectedRoute(req)) await auth.protect()` covers only those routes, and `!isPublicRoute(req)` every other one. When the condition tests the path in a way that is not read, the route is still reported, at low confidence. Middleware that re-exports NextAuth v4's (`next-auth/middleware`) checks sign-in; Auth.js v5's `export { auth as middleware }` only does when the project defines the `authorized` callback, which is what refuses requests there. The middleware's matcher must cover the path too. Matchers are read as Next.js reads them: path-to-regexp parameters (`/:path*`) and regex groups, anchored at the start; a matcher that cannot be read counts as covering.
 
-Webhook routes (signature checks, Stripe event types, paths with webhook, hook, callback or OAuth in them) are WH-001's. Paths with a `demo` segment, and paths whose last fixed segment is about sign-in, sign-up, health, contact and newsletter forms, analytics or verification, are public and left out, so `/api/auth/delete-account` is still checked. When middleware checks sign-in but its matcher skips a reported route, the finding says so. Comments and test files never count.
+Webhook routes (signature checks, Stripe event types, paths with webhook, hook, callback or OAuth in them) are WH-001's. Paths with a `demo` segment, and paths whose last fixed segment is about sign-in, sign-up, health, contact and newsletter forms, analytics or verification, are public and left out, so `/api/auth/delete-account` is still checked. When middleware checks sign-in but its matcher skips a reported route, or it refuses signed-out requests only on other paths, the finding says so. Comments and test files never count.
 
 ## Evidence required
 
@@ -75,13 +76,14 @@ logsource:
     category: webserver
 detection:
     selection:
-        cs-uri-stem|contains:
-            - /admin
-            - /internal
-        sc-status|lt: 400
+        cs-uri-stem|re|i: '(?:^|/)(?:admin|internal)(?:/|$)'
+        sc-status|gte: 200
+        sc-status|lt: 300
+    next_assets:
+        cs-uri-stem|startswith: /_next/
     filter_team:
         c-ip|expand: '%admin_ips%'
-    condition: selection and not filter_team
+    condition: selection and not next_assets and not filter_team
 falsepositives:
     - Staff working from a new network that is not in admin_ips yet
 level: high
@@ -91,6 +93,11 @@ level: high
 
 - Next.js, proxy (middleware) matcher: https://nextjs.org/docs/app/api-reference/file-conventions/proxy
 - FastAPI, dependencies: https://fastapi.tiangolo.com/tutorial/dependencies/
+- FastAPI, advanced dependencies (callable instances): https://fastapi.tiangolo.com/advanced/advanced-dependencies/
+- jsonwebtoken, verify and decode: https://github.com/auth0/node-jsonwebtoken
+- PyJWT, usage: https://pyjwt.readthedocs.io/en/stable/usage.html
+- Clerk, Core 2 middleware (no route protected by default): https://clerk.com/docs/upgrade-guides/core-2/nextjs
+- Auth.js, Next.js reference (the authorized callback): https://authjs.dev/reference/nextjs
 - OWASP Top 10, Broken Access Control: https://top10.owasp.org/2021/A01_2021-Broken_Access_Control/index.html
 - OWASP ASVS 5.0, V8.2 General Authorization Design: https://github.com/OWASP/ASVS/blob/v5.0.0_release/5.0/en/0x17-V8-Authorization.md
 - CWE-862, Missing Authorization: https://cwe.mitre.org/data/definitions/862.html

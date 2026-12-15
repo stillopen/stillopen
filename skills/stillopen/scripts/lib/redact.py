@@ -68,11 +68,28 @@ _KNOWN = (
                r"(?P<val>[0-9A-Za-z_/\-]{10,})"),
     re.compile(r"(?i)(?<![\w.\-])(?P<pre>https://(?:canary\.|ptb\.)?discord(?:app)?\.com/api/webhooks/)"
                r"(?P<val>[0-9A-Za-z_/\-]{10,})"),
-    # The password in a URL's user information: scheme://user:password@host.
-    re.compile(r"(?i)(?<![a-z0-9+.\-])(?P<pre>[a-z](?=(?P<s>[a-z0-9+.\-]*))(?P=s)://(?=(?P<u>[^\s/:@'\"<>]*))(?P=u):)"
-               r"(?P<val>(?=(?P<p>[^\s/@'\"<>]{3,}))(?P=p))(?=@)"),
+    # Other services' keys, known by their prefixes: Anthropic, OpenAI, Slack, GitLab, npm, SendGrid and Resend.
+    re.compile(r"(?<![\w\-])(?P<pre>sk-ant-[a-z]{3,8}[0-9]{2}-)(?P<val>[0-9A-Za-z_\-]{20,})"),
+    re.compile(r"(?<![\w\-])(?P<pre>sk-(?:proj|svcacct|admin)-)(?P<val>[0-9A-Za-z_\-]{20,})"),
+    re.compile(r"(?<![\w\-])(?P<pre>sk-)(?P<val>[0-9A-Za-z]{32,})(?![\w\-])"),
+    re.compile(r"(?<![\w\-])(?P<pre>xox[abposr]-)(?P<val>[0-9A-Za-z\-]{10,})"),
+    re.compile(r"(?<![\w\-])(?P<pre>glpat-)(?P<val>[0-9A-Za-z_\-]{20,})"),
+    re.compile(r"(?<![\w\-])(?P<pre>npm_)(?P<val>[0-9A-Za-z]{36})(?![0-9A-Za-z])"),
+    re.compile(r"(?<![\w\-.])(?P<pre>SG\.)(?P<val>[0-9A-Za-z_\-]{22}\.[0-9A-Za-z_\-]{43})"),
+    re.compile(r"(?<![\w\-])(?P<pre>re_)(?P<val>[0-9A-Za-z]{8}_[0-9A-Za-z]{16,})"),
 )
-_PEM = re.compile(r"-----BEGIN ([A-Z ]*)PRIVATE KEY-----.*?(?:-----END \1PRIVATE KEY-----|$)", re.S)
+# The start of a URL, the user information and host after it read ahead (never taken, so a URL inside it is read too):
+# scheme://user:password@host, or scheme:\/\/ as JSON can escape it. The password runs from the user's first colon
+# to the authority's last @, as a URL parser reads it (a user named by an email address, a password holding @).
+_USERINFO = re.compile(r"(?i)(?<![a-z0-9+.\-])[a-z](?=(?P<s>[a-z0-9+.\-]*))(?P=s):(?:\\?/){2}"
+                       r"(?=(?P<auth>[^\s/\\'\"<>]*))")
+_PEM = re.compile(r"-----BEGIN ([A-Z ]*)PRIVATE KEY( BLOCK|)-----.*?(?:-----END \1PRIVATE KEY\2-----|$)", re.S)
+# A JWT a line break cut (wrapped by a terminal or a log viewer): its pieces, each at the end of its line, joined.
+_JWT_PIECE = re.compile(r"(?<![0-9A-Za-z_\-.])eyJ(?=(?P<a>[0-9A-Za-z_\-.]*))(?P=a)(?=\r?\n)")
+_JWT_NEXT = re.compile(r"\r?\n[ \t]*(?=(?P<r>[0-9A-Za-z_\-.]+))(?P=r)")
+_JWT_WHOLE = re.compile(r"(?<![0-9A-Za-z_\-])eyJ(?=(?P<a>[0-9A-Za-z_\-]{6,}))(?P=a)\.eyJ"
+                        r"(?=(?P<b>[0-9A-Za-z_\-]{6,}))(?P=b)\.[0-9A-Za-z_\-]{6,}")
+_PUBLISHABLE = re.compile(r"(?:pk_(?:live|test)_|sb_publishable_)[0-9A-Za-z_\-]{10,}")
 _B64_LINE = re.compile(r"^[A-Za-z0-9+/]{48,}={0,2}$", re.M)
 _GENERIC = re.compile(
     r"(?i)(?P<head>\b(?=[A-Za-z0-9_]*?(?:secret|token|passw(?:or)?d|api_?key|private_?key|service_?role"
@@ -112,7 +129,7 @@ _MYSQL_FLAG = re.compile(r"(?<![\w\-])(?i:mysql|mysqldump|mysqladmin|mariadb|mar
 _SETTER = re.compile(r"\.(?:set|append|setHeader|header|setRequestHeader)\([ \t]*(?P<q>[\"'`])"
                      r"(?P<name>[A-Za-z][\w\-]{0,63})(?P=q)[ \t]*,[ \t]*")
 _BEARER = re.compile(r"(?i)(?<![\w\-])bearer[ \t]+(?P<cred>[A-Za-z0-9\-._~+/]{1,4096}=*)")
-_MAYBE = re.compile(r"(?i)pass|pwd|pw\b|secret|token|key|auth|cred|dsn|pin|bearer|conn|role|phrase|cookie|sig|-u\b|--user|mysql|mariadb")
+_MAYBE = re.compile(r"(?i)pass|pwd|pw\b|secret|token|key|auth|cred|dsn|pin|bearer|conn|role|phrase|cookie|sig|sess|\.sid|-u\b|--user|mysql|mariadb")
 _PARTS = re.compile(r"[_\-.\s:$]+|(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 _STRING_PREFIX = re.compile(r"[rRbBuUfF]{0,2}(?=\\?[\"'`])")
 _QUOTE_BODY = {quote: re.compile(r"(?:[^%s\\\n]|\\.){0,%d}" % (quote, MAX_VALUE)) for quote in ("\"", "'", "`")}
@@ -151,7 +168,8 @@ _STAND_IN = re.compile(r"\A(?:<[^<>]*>|__[A-Z][A-Z0-9_]*__|%[sd]|%\(\w+\)[sd]|\{
                        r"|\$\([^\n]*\)|:\w+|\[redacted\])\Z")
 _MARKS = re.compile(r"\A[xX*.\-_ ]+\Z")
 _SHAPED = re.compile(r"\A(?:[A-Za-z0-9_\-+/=.:@]{0,64}\u2026[A-Za-z0-9_\-+/=]{0,4}"
-                     r"|-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----\u2026-----END [A-Z ]{0,40}PRIVATE KEY-----)\Z")
+                     r"|-----BEGIN [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----\u2026-----END [A-Z ]{0,40}PRIVATE KEY"
+                     r"(?: BLOCK)?-----)\Z")
 
 _WHOLE = frozenset(("pass", "pwd", "pw", "auth", "dsn", "passcode", "creds", "cred"))
 _JOINED = ("password", "passwd", "passphrase", "secret", "token", "credential", "apikey", "accesskey", "privatekey",
@@ -169,7 +187,7 @@ _DESCRIBES = frozenset((
     "description", "help", "tooltip", "class", "classname", "icon", "strength", "rules", "required", "enabled",
     "reset", "changed", "updated", "visible", "requirements", "algorithm", "algorithms", "hasher", "hashers",
     "strategy", "source", "age", "cache", "refresh", "reuse", "rotation", "level", "permissions", "verification",
-    "verifications", "cookie",
+    "verifications", "cookie", "attempt", "attempts", "tries", "retries", "failures", "digits", "score",
     "id", "by"))   # a name ending in id names an identifier (api_key_id), one ending in by names who (managed_by)
 # A role's name (service_role, authenticated): a short identifier. A name ending in role (apikey_role) names one only
 # when its value looks like this, without the mix of capitals, small letters and digits a key has.
@@ -215,7 +233,7 @@ def redact_value(value, prefix=""):
 
 def _generic(match):
     value = match.group("value")
-    if not (re.search(r"[0-9]", value) and re.search(r"[A-Za-z]", value)):
+    if not (re.search(r"[0-9]", value) and re.search(r"[A-Za-z]", value)) or _PUBLISHABLE.match(value):
         return match.group(0)
     return match.group("head") + redact_value(value)
 
@@ -229,7 +247,57 @@ _ENCODED_RUN = re.compile(r"(?:[A-Za-z0-9_.~+/=-]|%[0-9A-Fa-f]{2}){12,4096}")
 def _known_shapes(text):
     for pattern in _KNOWN:
         text = pattern.sub(lambda m: redact_value(m.group("pre") + m.group("val"), m.group("pre")), text)
-    return text
+    return _url_passwords(text)
+
+
+def _url_passwords(text):
+    """The password in each URL's user information, as a URL parser reads it: from the first colon of what comes
+    before the authority's last @. One of fewer than three characters is left (https://a:b@host)."""
+    if "@" not in text:
+        return text
+    out, last = [], 0
+    for match in _USERINFO.finditer(text):
+        auth = match.group("auth")
+        at = auth.rfind("@")
+        colon = auth.find(":", 0, at) if at > 0 else -1
+        if colon < 0 or at - colon - 1 < 3:
+            continue
+        start, end = match.end() + colon + 1, match.end() + at
+        if start < last:
+            continue
+        out += [text[last:start], redact_value(text[start:end])]
+        last = end
+    return "".join(out) + text[last:] if out else text
+
+
+def _split_jwts(text):
+    """A JWT a line break cut into pieces, each piece at the end of its line: the pieces are joined while they do not
+    yet make a whole JWT, and when they do, the first keeps eyJ, the last its last four characters, and the rest go."""
+    if "eyJ" not in text or "\n" not in text:
+        return text
+    spans, last = [], 0
+    for match in _JWT_PIECE.finditer(text):
+        if match.start() < last or _JWT_WHOLE.fullmatch(match.group(0)):
+            continue
+        pieces, joined, at = [match.span()], match.group(0), match.end()
+        while not _JWT_WHOLE.match(joined) and len(pieces) < 16:
+            following = _JWT_NEXT.match(text, at)
+            if following is None:
+                break
+            pieces.append(following.span("r"))
+            joined, at = joined + following.group("r"), following.end()
+        if len(pieces) > 1 and _JWT_WHOLE.match(joined):
+            spans.append((pieces, joined))
+            last = at
+    if not spans:
+        return text
+    out, last = [], 0
+    for pieces, joined in spans:
+        for index, (start, end) in enumerate(pieces):
+            shown = ELLIPSIS + joined[-4:] if index == len(pieces) - 1 else ("eyJ" if index == 0 else "") + ELLIPSIS
+            out += [text[last:start], shown]
+            last = end
+    return "".join(out) + text[last:]
 
 
 def _encoded_shape(match):
@@ -245,11 +313,11 @@ def _by_shape(text):
     if "%" in text:
         text = _ENCODED_RUN.sub(_encoded_shape, text)
     text = _PEM.sub(
-        lambda m: "-----BEGIN %sPRIVATE KEY-----%s-----END %sPRIVATE KEY-----"
-        % (m.group(1), ELLIPSIS, m.group(1)),
+        lambda m: "-----BEGIN %sPRIVATE KEY%s-----%s-----END %sPRIVATE KEY%s-----"
+        % (m.group(1), m.group(2), ELLIPSIS, m.group(1), m.group(2)),
         text,
     )
-    text = _known_shapes(text)
+    text = _known_shapes(_split_jwts(text))
     text = _GENERIC.sub(_generic, text)
     return _B64_LINE.sub(ELLIPSIS, text)
 
@@ -498,9 +566,17 @@ def _secret_words(parts):
     return words + [a + " " + b for a, b in zip(parts, parts[1:]) if (a, b) in _PAIRS]
 
 
+# Session cookies whose value signs its holder in, by the names frameworks give them (Express, PHP, Java servlets,
+# Django, ASP.NET). A plain session_id is left alone: Supabase's logs use it for a session's row, not a credential.
+_SESSION_COOKIES = frozenset(("connect.sid", "phpsessid", "jsessionid", "sessionid", "asp.net_sessionid",
+                              "aspsessionid"))
+
+
 @functools.lru_cache(maxsize=4096)
 def secret_name(name):
     """True when a name (a variable, a key, an environment variable, a header, a flag) holds a secret."""
+    if isinstance(name, str) and name.strip().lower() in _SESSION_COOKIES:
+        return True
     parts = _parts(name)
     words = _secret_words(parts)
     if not words:
@@ -529,7 +605,7 @@ def literal(value, formatted=False):
     """True for a value that could be a secret: not empty, not redacted whole already, not a template placeholder,
     an environment lookup or a stand-in, and not a word such as true, include or bcrypt."""
     value = value.strip()
-    if not value or value.lower() in _PLAIN_WORDS or _SHAPED.match(value):
+    if not value or value.lower() in _PLAIN_WORDS or _SHAPED.match(value) or _PUBLISHABLE.fullmatch(value):
         return False
     if "${" in value or "{{" in value or "#{" in value or (formatted and "{" in value):
         return False
@@ -986,7 +1062,31 @@ def _keyed(text):
 def _by_context(text):
     if not _MAYBE.search(text):
         return text
+    return _context_passes(_encoded_context(text))
+
+
+def _context_passes(text):
     return _keyed(_bearer(_command_lines(_setters(_labelled_text(_headers(text))))))
+
+
+# What sits behind an escaped = or : (%3D, %3A, encoded twice too), as a link carried inside another link's parameter
+# writes it (?next=%2Freset%3Ftoken%3D...): such a run is read decoded and, when a secret sits in it, given decoded
+# with the secret hidden, so the encoding hides nothing.
+_ENCODED_JOIN = re.compile(r"%(?:25)?3[DdAa]")
+
+
+def _encoded_context(text):
+    if "%" not in text:
+        return text
+
+    def one(match):
+        run = match.group(0)
+        if not _ENCODED_JOIN.search(run):
+            return run
+        plain = unquote(unquote(run))
+        found = _context_passes(plain)
+        return found if found != plain else run
+    return _ENCODED_RUN.sub(one, text)
 
 
 def redact_text(text):
@@ -1037,21 +1137,24 @@ def redact_deep(value, key=None):
         label = value.get("name", value.get("key"))
         out = {}
         for name, item in value.items():
+            # A key is data too ({"sk_live_...": ...}): one with a secret's shape keeps its prefix and last four
+            # characters, as a value would.
+            shown = _known_shapes(_split_jwts(name)) if isinstance(name, str) else name
             if name == "value" and isinstance(label, str) and isinstance(item, str):
                 made = _labelled(label, item)
                 if made is not None:
-                    out[name] = made
+                    out[shown] = made
                     continue
-            out[name] = redact_deep(item, name)
+            out[shown] = redact_deep(item, name)
         return out
-    if isinstance(value, int) and not isinstance(value, bool) and isinstance(key, str) and secret_name(key) \
-            and len(str(abs(value))) >= 4:
-        return REDACTED
+    if isinstance(value, int) and not isinstance(value, bool) and isinstance(key, str) and secret_name(key):
+        return REDACTED     # a short PIN or code is most of its secret: none of it is shown
     return value
 
 
 # Every pattern this module runs, for the test that each one stays linear on hostile input.
-PATTERNS = _KNOWN + (_PEM, _B64_LINE, _GENERIC, _KEYED, _HEADER, _LABELLED, _FLAT, _SETTER, _USER_FLAG, _MYSQL_FLAG, _BEARER, _MAYBE, _PARTS, _STRING_PREFIX,
+PATTERNS = _KNOWN + (_USERINFO, _JWT_PIECE, _JWT_NEXT, _JWT_WHOLE, _PUBLISHABLE, _ENCODED_RUN, _ENCODED_JOIN,
+                     _PEM, _B64_LINE, _GENERIC, _KEYED, _HEADER, _LABELLED, _FLAT, _SETTER, _USER_FLAG, _MYSQL_FLAG, _BEARER, _MAYBE, _PARTS, _STRING_PREFIX,
                      _NUMBER, _LINE_REST, _FLOW_VALUE, _HEADER_VALUE, _SHELL_WORD, _QUERY_VALUE, _PAIR_VALUE,
                      _LOGFMT_VALUE, _PLUS, _KEY_AFTER, _WRAP, _LINE_END, _COOKIE_PAIR, _SCHEME, _ANNOTATION, _CALL, _MEMBER,
                      _IDENTIFIER, _CAMEL, _ENV_NAME, _INI_SECTION, _BLOCK_SCALAR, _VERSION, _DIRECTORY, _TYPE,

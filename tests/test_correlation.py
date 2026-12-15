@@ -105,6 +105,28 @@ class ValueCountTest(unittest.TestCase):
         self.assertEqual(hits[0]["distinct"], 12)
 
 
+class NestedFieldTest(unittest.TestCase):
+    """A correlation reads its group-by and value_count fields as a detection reads a field: a flat key, else a dotted
+    path into nested objects (app logs keep them nested), so a rule can group by user.id."""
+
+    def test_group_by_a_dotted_path(self):
+        found = [dict(item, fields={"user": {"id": "u1"}}) for item in items("fail", range(0, 50, 10))]
+        hits = correlation.evaluate(spec(group_by=("user.id",), condition={"gte": 5}), found)
+        self.assertEqual([hit["group"] for hit in hits], [{"user.id": "u1"}])
+        flat = [dict(item, fields={"user.id": "u1"}) for item in items("fail", range(0, 50, 10))]
+        self.assertEqual(len(correlation.evaluate(spec(group_by=("user.id",), condition={"gte": 5}), flat)), 1)
+        nothing = [dict(item, fields={"user": {"id": None}}) for item in items("fail", range(0, 50, 10))]
+        self.assertEqual(correlation.evaluate(spec(group_by=("user.id",), condition={"gte": 5}), nothing), [],
+                         "a null group value is no group")
+
+    def test_value_count_of_a_dotted_path(self):
+        found = [dict(item, fields={"ip": "198.51.100.7", "req": {"table": "t%d" % n}})
+                 for n, item in enumerate(items("read", range(0, 100, 10)))]
+        hits = correlation.evaluate(spec("value_count", rules=("read",), condition={"gte": 10, "field": "req.table"}),
+                                    found)
+        self.assertEqual([hit["distinct"] for hit in hits], [10])
+
+
 class TemporalTest(unittest.TestCase):
     def test_unordered(self):
         both = items("a", [0], ip="x") + items("b", [60], ip="x") + items("a", [0], ip="y")

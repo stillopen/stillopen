@@ -1,9 +1,10 @@
 title: Service-role key used from a browser, then many tables read
 id: 2160fa1d-a10e-5988-9ce1-7b27d5c7a610
 status: experimental
-description: Detects the Supabase service-role key used with a browser user agent, followed within an hour by 10 or more different tables read with the service-role key through the REST API from the same address within 5 minutes. The service-role key bypasses row-level security, so this is someone with a leaked key copying the database. SEC-001, SEC-002 and HUNT-008 report the parts on their own.
+description: Detects the Supabase service-role key used with a browser user agent, as the Authorization token or as the apikey header (a browser app built with the key sends it as apikey and a signed-in user's token in Authorization, as HUNT-056 reads), followed within an hour by 10 or more different tables read with the service-role key through the REST API from the same address within 5 minutes. The service-role key bypasses row-level security, so this is someone with a leaked key copying the database. SEC-001, SEC-002 and HUNT-008 report the parts on their own.
 references:
     - https://supabase.com/docs/guides/api/api-keys
+    - https://github.com/supabase/supabase-js/blob/master/packages/core/supabase-js/src/lib/fetch.ts
     - https://attack.mitre.org/techniques/T1552/001/
     - https://attack.mitre.org/techniques/T1213/
 author: stillopen
@@ -29,17 +30,20 @@ title: Service-role key used from a browser
 id: c3fbb796-19f3-52ca-8404-70499e49af9d
 name: stillopen_chain_service_role_in_browser
 status: experimental
-description: 'Helper for the rule above: a request made with the service-role key whose user agent is a browser''s.'
+description: 'Helper for the rule above: a request made with the service-role key, as the Authorization token (jwt_role) or the apikey header (apikey_role), whose user agent is a browser''s.'
 author: stillopen
 date: 2026-12-07
 logsource:
     product: supabase
     service: api_gateway
 detection:
-    selection:
+    key_token:
         jwt_role: service_role
+    key_header:
+        apikey_role: service_role
+    browser:
         user_agent|startswith: Mozilla/
-    condition: selection
+    condition: 1 of key_* and browser
 level: informational
 ---
 title: Many tables read with the service-role key from one address

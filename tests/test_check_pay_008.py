@@ -156,5 +156,67 @@ class ReviewTest(unittest.TestCase):
         self.assertEqual(self.check({"app/grant.py": python})["outcome"], "passed")
 
 
+class NamingColumnTest(unittest.TestCase):
+    """The review of plan_id: a column that names a plan grants one only on the user's own account row."""
+
+    def check(self, files):
+        with TempProject(files) as root:
+            return run_check(pay_008, root)
+
+    def test_a_planner_is_left_alone(self):
+        cases = {
+            "meal_plan_items": "  const { planId, recipeId } = await req.json();\n"
+                               '  await supabaseAdmin.from("meal_plan_items").insert({ plan_id: planId, recipe_id: '
+                               "recipeId, user_id: user.id });\n",
+            "prisma_exercise": "  const { planId, name } = await req.json();\n"
+                               "  await prisma.exercise.create({ data: { planId, name, userId: user.id } });\n",
+            "plan_name": "  const { planName } = await req.json();\n"
+                         '  await supabaseAdmin.from("workout_plans").update({ plan_name: planName }).eq("id", 1);\n',
+        }
+        for name, body in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.check(route(body, "app/api/meals/route.ts"))["outcome"], "passed")
+        python = ("from fastapi import APIRouter, Depends\nrouter = APIRouter()\n\n\n@router.post('/items')\n"
+                  "def add(plan_id: str, user=Depends(current_user)):\n"
+                  "    _client.table('meal_plan_items').insert({'plan_id': plan_id, 'user_id': user.id}).execute()\n"
+                  "    item.plan_id = plan_id\n")
+        self.assertEqual(self.check({"app/items.py": python})["outcome"], "passed")
+
+    def test_on_the_account_row_it_is_still_a_grant(self):
+        cases = {
+            "profiles": "  const { planId } = await req.json();\n"
+                        '  await supabaseAdmin.from("profiles").update({ plan_id: planId }).eq("id", user.id);\n',
+            "prisma_user": "  const { planId } = await req.json();\n"
+                           "  await prisma.user.update({ where: { id: user.id }, data: { planId } });\n",
+            "user_plans": "  const { planId } = await req.json();\n"
+                          '  await supabaseAdmin.from("user_plans").upsert({ user_id: user.id, plan_id: planId });\n',
+            "plan_itself": "  const { plan } = await req.json();\n"
+                           '  await supabaseAdmin.from("meal_plan_items").insert({ plan, user_id: user.id });\n',
+        }
+        for name, body in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.check(route(body))["outcome"], "failed")
+        python = ("from fastapi import APIRouter, Depends\nrouter = APIRouter()\n\n\n@router.post('/upgrade')\n"
+                  "def upgrade(plan_id: str, user=Depends(current_user)):\n    current_user.plan_id = plan_id\n")
+        self.assertEqual(self.check({"app/up.py": python})["outcome"], "failed")
+        table = python.replace("    current_user.plan_id = plan_id\n",
+                               "    _client.table('profiles').update({'plan_id': plan_id}).eq('id', user.id).execute()\n")
+        self.assertEqual(self.check({"app/up.py": table})["outcome"], "failed")
+
+
+class PrismaUpsertTest(unittest.TestCase):
+    def check(self, files):
+        with TempProject(files) as root:
+            return run_check(pay_008, root)
+
+    def test_what_an_upsert_writes_is_in_update_and_create(self):
+        body = ("  const { plan } = await req.json();\n  await prisma.user.upsert({ where: { id: user.id }, "
+                "update: { plan }, create: { id: user.id, plan } });\n")
+        self.assertEqual(where(self.check(route(body))), [(ROUTE, 6)])
+        free = body.replace("update: { plan }, create: { id: user.id, plan }",
+                            'update: { plan: "free" }, create: { id: user.id, plan: "free" }')
+        self.assertEqual(self.check(route(free))["outcome"], "passed")
+
+
 if __name__ == "__main__":
     unittest.main()

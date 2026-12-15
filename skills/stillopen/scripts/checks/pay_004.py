@@ -2,7 +2,11 @@
 
 A file is a store purchase handler when it compares a value with a RevenueCat event type
 or an App Store notification type and either reads a request or uses a RevenueCat or App
-Store field. It passes when its code reads the environment (a name with the word sandbox,
+Store field. SUBSCRIBED, RENEWAL and PRODUCT_CHANGE are also plain statuses elsewhere (a
+newsletter's subscriber.status === "SUBSCRIBED", a domain renewal), so a file that compares
+only those needs a field only the stores use (app_user_id, notificationType, signedPayload,
+original_transaction_id, appAccountToken, entitlement_ids) or names RevenueCat or the App
+Store; reading a request is not enough. It passes when its code reads the environment (a name with the word sandbox,
 environment or production, such as is_sandbox or isProductionEvent, or the values
 SANDBOX and PRODUCTION) or the app identity (app_id, bundleId).
 """
@@ -21,6 +25,14 @@ STORE_FIELDS = frozenset((
     "signed_payload", "product_id", "productId", "transaction_id", "transactionId", "original_transaction_id",
     "originalTransactionId", "entitlement_ids", "entitlementIds", "appAccountToken", "subtype",
 ))
+# Purchase types that are plain words in other code, and the fields and names only the stores use.
+GENERIC_TYPES = frozenset(("SUBSCRIBED", "RENEWAL", "PRODUCT_CHANGE"))
+_STORE_ONLY = frozenset((
+    "app_user_id", "appUserId", "original_app_user_id", "originalAppUserId", "notificationType", "notification_type",
+    "signedPayload", "signed_payload", "original_transaction_id", "originalTransactionId", "entitlement_ids",
+    "entitlementIds", "appAccountToken", "app_account_token",
+))
+_STORE_NAMES = ("revenuecat", "app-store-server", "appstoreserver", "app_store_server", "storekit")
 _GUARD_WORDS = frozenset(("sandbox", "environment", "production"))
 _GUARD_VALUES = frozenset(("SANDBOX", "Sandbox", "PRODUCTION", "Production"))
 _APP_NAMES = frozenset(("app_id", "appId", "bundleId", "bundle_id", "bundleIdentifier", "bundle_identifier"))
@@ -37,7 +49,10 @@ def run(ctx, spec):
             continue
         names = {token.value for token in tokens if token.kind == "name"}
         strings = {token.value for token in tokens if token.kind == "str"}
-        handler = events.js_reads_request(tokens) or (names | strings) & STORE_FIELDS
+        if {token.value for token in compared} <= GENERIC_TYPES:
+            handler = _store_only(names, strings)
+        else:
+            handler = events.js_reads_request(tokens) or (names | strings) & STORE_FIELDS
         if handler and not _guarded(names, strings):
             findings.append(_finding(ctx, spec, rel, compared[0].line, compared[0].value, trace.js_code_text))
     for rel in events.py_files(ctx):
@@ -48,7 +63,10 @@ def run(ctx, spec):
         if not compared:
             continue
         names, strings = _py_names_and_strings(tree)
-        handler = events.py_reads_request(tree) or (names | strings) & STORE_FIELDS
+        if {node.value for node in compared} <= GENERIC_TYPES:
+            handler = _store_only(names, strings)
+        else:
+            handler = events.py_reads_request(tree) or (names | strings) & STORE_FIELDS
         if handler and not _guarded(names, strings):
             findings.append(_finding(ctx, spec, rel, compared[0].lineno, compared[0].value, trace.python_code_text))
     if not findings:
@@ -56,6 +74,13 @@ def run(ctx, spec):
         if missed:
             return events.not_parsed(CHECK_ID, missed)
     return finding.from_findings(CHECK_ID, findings, spec["passed_note"])
+
+
+def _store_only(names, strings):
+    """True when the code uses a field only RevenueCat or the App Store sends, or names either (an import, a URL)."""
+    if (names | strings) & _STORE_ONLY:
+        return True
+    return any(store in value.lower().replace(" ", "") for value in names | strings for store in _STORE_NAMES)
 
 
 def _guarded(names, strings):

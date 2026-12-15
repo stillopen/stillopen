@@ -17,11 +17,15 @@ limited(ctx, handler) says whether a rate limit covers it:
   the FastAPI app: slowapi `@limiter.limit`, fastapi-limiter `RateLimiter`, or a
   dependency whose name says limiter or throttle;
 - Express middleware on the route, or `.use()` of a limiter on the app (in the same
-  folder) or router that serves it, with a prefix that covers its path;
+  folder) or router that serves it, with a prefix that covers its path; a limiter is a
+  name that says so, or one built from a limiter library, express-rate-limit and
+  express-slow-down included, whatever its name (`const authLimit = rateLimit({...})`);
 - a limiter call in the route or one step into the functions it calls: a call whose name
   says rate limit, or `.limit()`, `.consume()`, `.protect()` and the like on a limiter (a
   name that says limiter, or one built from @upstash/ratelimit, @unkey/ratelimit, arcjet
-  or rate-limiter-flexible);
+  or rate-limiter-flexible, or an object literal holding such limiters) anywhere along its
+  receiver's names and indexes (`ratelimit.free.limit(id)`, `ratelimit[plan].limit(id)`),
+  up to a call (`db.select().limit(1)` is no limiter);
 - a slowapi Limiter with default limits behind SlowAPIMiddleware, for the routes in that
   app's folder;
 - Next.js middleware (or proxy.ts) that calls a limiter, directly or one step in, whose
@@ -39,7 +43,8 @@ _EXPRESS_VERBS = frozenset(("get", "post", "put", "patch", "delete", "all"))
 _PY_VERBS = frozenset(("get", "post", "put", "patch", "delete", "api_route", "head", "options"))
 _LIMIT_WORDS = re.compile(r"(?i)rate_?limit|ratelimit|limiter|throttl|slow_?down")
 _LIMIT_METHODS = frozenset(("limit", "consume", "hit", "blockEffect", "penalty", "protect"))
-_LIMITER_MODULES = ("@upstash/ratelimit", "@unkey/ratelimit", "arcjet", "rate-limiter-flexible")
+_LIMITER_MODULES = ("@upstash/ratelimit", "@unkey/ratelimit", "arcjet", "rate-limiter-flexible", "express-rate-limit",
+                    "express-slow-down")
 _MIDDLEWARE = re.compile(r"^(?:src/)?(?:middleware|proxy)\.[cm]?[jt]s$")
 _JS_EXTS = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")
 _CACHE = weakref.WeakKeyDictionary()
@@ -478,11 +483,34 @@ def _limiter_names(ctx):
             if tokens[i].value in ("const", "let", "var") and tokens[i + 1].kind == "name" \
                     and jslex.is_punct(tokens[i + 2], "="):
                 k = i + 3
+                if jslex.is_punct(tokens[k], "{") and _holds_limiters(tokens, k, local):
+                    names.add(tokens[i + 1].value)
+                    continue
                 while k < len(tokens) and tokens[k].value in ("new", "await"):
                     k += 1
                 if k < len(tokens) and tokens[k].value in local:
                     names.add(tokens[i + 1].value)
     return names
+
+
+def _holds_limiters(tokens, opener, local):
+    """True for an object literal at tokens[opener] whose properties hold limiters built from a limiter library, as
+    Upstash's multiple limits: `{ free: new Ratelimit({...}), paid: new Ratelimit({...}) }`."""
+    depth = 0
+    for k in range(opener, min(len(tokens) - 1, opener + 4096)):
+        if tokens[k].value in jslex.OPEN and tokens[k].kind == "punct":
+            depth += 1
+        elif tokens[k].value in jslex.CLOSE and tokens[k].kind == "punct":
+            depth -= 1
+            if depth == 0:
+                return False
+        elif depth == 1 and jslex.is_punct(tokens[k], ":"):
+            j = k + 1
+            while j < len(tokens) and tokens[j].value in ("new", "await"):
+                j += 1
+            if j + 1 < len(tokens) and tokens[j].value in local and jslex.is_punct(tokens[j + 1], "("):
+                return True
+    return False
 
 
 def _py_assigned_limiters(tree):
@@ -506,14 +534,34 @@ def _py_limit_calls(nodes, assigned=frozenset()):
             if _LIMIT_WORDS.search(name):
                 return True
             if isinstance(func, ast.Attribute) and name in _LIMIT_METHODS:
-                owner = _name(func.value)
-                if _LIMIT_WORDS.search(owner) or owner in assigned:
+                if any(_LIMIT_WORDS.search(owner) or owner in assigned for owner in _py_receiver(func.value)):
                     return True
             if name in ("Depends", "Security") and node.args:
                 target = _name(node.args[0]) if isinstance(node.args[0], (ast.Name, ast.Attribute)) else ""
                 if target and (_LIMIT_WORDS.search(target) or target in assigned):
                     return True
     return False
+
+
+def _py_receiver(node):
+    """The names along a receiver made of names, attributes and indexes, up to a call, whose function's name ends it:
+    limiters["free"] -> [limiters], get_limiter().hit -> [get_limiter], table.select().limit -> [select]."""
+    found = []
+    while len(found) < 16:
+        if isinstance(node, ast.Attribute):
+            found.append(node.attr)
+            node = node.value
+        elif isinstance(node, ast.Subscript):
+            node = node.value
+        elif isinstance(node, ast.Call):
+            found.append(_name(node.func))
+            break
+        elif isinstance(node, ast.Name):
+            found.append(node.id)
+            break
+        else:
+            break
+    return found
 
 
 def _py_limited(node, assigned=frozenset()):
@@ -533,7 +581,8 @@ def _py_limited(node, assigned=frozenset()):
 
 
 def _js_limit_index(tokens, start, end, names):
-    """Index of the first limiter call in tokens[start:end], else None."""
+    """Index of the first limiter call in tokens[start:end], else None. A limit method counts on a limiter anywhere
+    along its receiver's names: limiter.limit(id), ratelimit.free.limit(id), ratelimit[plan].limit(id)."""
     for k in range(start, min(end, len(tokens) - 1)):
         token = tokens[k]
         if token.kind != "name" or not jslex.is_punct(tokens[k + 1], "("):
@@ -541,9 +590,40 @@ def _js_limit_index(tokens, start, end, names):
         if _LIMIT_WORDS.search(token.value):
             return k
         if token.value in _LIMIT_METHODS and k > 1 and jslex.is_punct(tokens[k - 1], ".", "?.") \
-                and (_LIMIT_WORDS.search(tokens[k - 2].value) or tokens[k - 2].value in names):
+                and any(_LIMIT_WORDS.search(name) or name in names for name in _receiver(tokens, k - 1)):
             return k
     return None
+
+
+def _receiver(tokens, dot):
+    """The names along the member chain before tokens[dot] (a . or ?.), nearest first: [free, ratelimit] for
+    ratelimit.free.limit(, [ratelimit] for ratelimit[plan].limit(. It stops at a call or anything but a name, a dot
+    or an index."""
+    found, k = [], dot - 1
+    while k >= 0 and len(found) < 16:
+        if jslex.is_punct(tokens[k], "]"):
+            depth, j = 0, k
+            while j >= 0 and k - j < 64:
+                if jslex.is_punct(tokens[j], "]"):
+                    depth += 1
+                elif jslex.is_punct(tokens[j], "["):
+                    depth -= 1
+                    if not depth:
+                        break
+                j -= 1
+            if j < 0 or depth:
+                break
+            k = j - 1
+            if k >= 0 and jslex.is_punct(tokens[k], "?."):
+                k -= 1
+            continue
+        if tokens[k].kind != "name":
+            break
+        found.append(tokens[k].value)
+        if k < 2 or not jslex.is_punct(tokens[k - 1], ".", "?."):
+            break
+        k -= 2
+    return found
 
 
 def _calls(ctx, handler):

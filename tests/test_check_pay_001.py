@@ -310,5 +310,217 @@ class WordingTest(unittest.TestCase):
                       self.made({"app/api/checkout/route.ts": metadata})["actually"])
 
 
+class GuardOutcomeTest(unittest.TestCase):
+    """The external review of ae177a4: a price test counts only when a price not allowed is stopped on every path,
+    and only for the value the checkout uses."""
+
+    def check(self, files):
+        with TempProject(files) as root:
+            return run_check(pay_001, root)
+
+    def js(self, guard, after=""):
+        return {"app/api/checkout/route.ts": route(
+            "  const body = await request.json();\n  let priceId = body.priceId;\n" + guard + after +
+            "  return stripe.checkout.sessions.create({ line_items: [{ price: priceId, quantity: 1 }] });")}
+
+    def py(self, guard, after=""):
+        return {"app.py": "ALLOWED = {'price_standard'}\n\n\n@app.post('/checkout')\nasync def checkout(request: Request):\n"
+                          "    body = await request.json()\n    price_id = body['priceId']\n" + guard + after +
+                          "    return stripe.checkout.Session.create(line_items=[{'price': price_id, 'quantity': 1}])\n"}
+
+    def test_a_return_under_a_further_condition_does_not_count(self):
+        checked = "  if (!['price_standard'].includes(priceId)) return denied;\n"
+        self.assertEqual(self.check(self.js(checked))["outcome"], "passed")
+        nested = "  if (!['price_standard'].includes(priceId)) {\n    if (body.strict) return denied;\n  }\n"
+        self.assertEqual(self.check(self.js(nested))["outcome"], "failed")
+        self.assertEqual(self.check(self.js("  if (!['price_standard'].includes(priceId) && body.strict) return d;\n"))[
+            "outcome"], "failed")
+        self.assertEqual(self.check(self.js("  if (priceId !== 'price_a' && priceId !== 'price_b') return d;\n"))[
+            "outcome"], "passed", "two tests of the value, both failing it")
+        self.assertEqual(self.check(self.py("    if price_id not in ALLOWED:\n        raise HTTPException(400)\n"))[
+            "outcome"], "passed")
+        self.assertEqual(self.check(self.py("    if price_id not in ALLOWED:\n        if body.get('strict'):\n"
+                                            "            raise HTTPException(400)\n"))["outcome"], "failed")
+        self.assertEqual(self.check(self.py("    if price_id not in ALLOWED:\n        abort(400)\n"))["outcome"],
+                         "passed")
+
+    def test_an_assignment_after_the_test_undoes_it(self):
+        checked = "  if (!['price_standard'].includes(priceId)) return denied;\n"
+        for after in ("  priceId = body.otherPrice;\n", "  priceId += body.suffix;\n", "  ({ priceId } = body);\n"):
+            with self.subTest(after):
+                self.assertEqual(self.check(self.js(checked, after))["outcome"], "failed")
+        self.assertEqual(self.check(self.js("  priceId = body.otherPrice;\n" + checked))["outcome"], "passed",
+                         "assigned before the test")
+        self.assertEqual(self.check(self.js(checked, "  if (priceId === 'price_standard') log(priceId);\n"))[
+            "outcome"], "passed", "a comparison is no assignment")
+        member = route("  const body = await request.json();\n"
+                       "  if (!['price_standard'].includes(body.priceId)) return denied;\n"
+                       "  body.priceId = body.otherPrice;\n"
+                       "  return stripe.checkout.sessions.create({ line_items: [{ price: body.priceId }] });")
+        self.assertEqual(self.check({"app/api/checkout/route.ts": member})["outcome"], "failed")
+        raised = "    if price_id not in ALLOWED:\n        raise HTTPException(400)\n"
+        self.assertEqual(self.check(self.py(raised, "    price_id = body['otherPrice']\n"))["outcome"], "failed")
+        key = ("ALLOWED = {'price_standard'}\n\n\n@app.post('/checkout')\nasync def checkout(request: Request):\n"
+               "    body = await request.json()\n    if body['priceId'] not in ALLOWED:\n        raise HTTPException(400)\n"
+               "    body['priceId'] = body['otherPrice']\n"
+               "    return stripe.checkout.Session.create(line_items=[{'price': body['priceId'], 'quantity': 1}])\n")
+        self.assertEqual(self.check({"app.py": key})["outcome"], "failed")
+        self.assertEqual(self.check({"app.py": key.replace("    body['priceId'] = body['otherPrice']\n",
+                                                           "    body['other'] = 1\n")})["outcome"], "passed")
+
+
+class ServerReadTest(unittest.TestCase):
+    """The review of the request taint: a row the server reads by a request key is the server's, not the buyer's."""
+
+    AMOUNT = ('  return stripe.checkout.sessions.create({ mode: "payment", line_items: [{ price_data: { currency: "usd", '
+              "unit_amount: %s }, quantity: 1 }] });")
+    PRICE = "  return stripe.checkout.sessions.create({ line_items: [{ price: %s, quantity: 1 }] });"
+    MODULE = 'const PLANS = [{ id: "pro", price: "price_a" }];\nconst PRICE_MAP = new Map([["pro", "price_a"]]);\n'
+
+    def outcome(self, body, head=""):
+        with TempProject({"app/api/checkout/route.ts": head + route(body)}) as root:
+            return run_check(pay_001, root)["outcome"]
+
+    def py(self, body):
+        head = ("PRICES = {'pro': 'price_a'}\nPLANS = [{'id': 'pro', 'price': 'price_a'}]\n\n\n@app.post('/checkout')\n"
+                "async def checkout(payload: CheckoutIn, request: Request, db: AsyncSession = Depends(get_db)):\n")
+        with TempProject({"app.py": head + body}) as root:
+            return run_check(pay_001, root)["outcome"]
+
+    def test_the_reported_prisma_route_passes(self):
+        review = ("  const { productId } = await request.json();\n"
+                  "  const product = await prisma.product.findUnique({ where: { id: productId } });\n"
+                  "  const session = await stripe.checkout.sessions.create({\n    mode: \"payment\",\n"
+                  "    line_items: [{ price_data: { currency: \"usd\", product_data: { name: product!.name }, "
+                  "unit_amount: product!.priceCents }, quantity: 1 }],\n"
+                  "    success_url: \"https://shop.example/ok\",\n  });\n  return Response.json({ url: session.url });")
+        self.assertEqual(self.outcome(review), "passed")
+        self.assertEqual(self.outcome(review.replace("product!.priceCents", "body.amount").replace(
+            "const { productId }", "const body = await request.json();\n  const { productId }")), "failed")
+
+    def test_database_reads_pass(self):
+        reads = {
+            "supabase": ('  const { data: course } = await supabase.from("courses").select("price_cents")'
+                         '.eq("id", body.courseId).single();\n', "course.price_cents"),
+            "drizzle": ("  const [p] = await db.select().from(products).where(eq(products.id, body.id));\n", "p.price"),
+            "mongoose": ("  const p = await Product.findById(body.id);\n", "p.price"),
+            "firestore": ('  const snap = await db.collection("products").doc(body.id).get();\n', "snap.data().price"),
+            "sql": ('  const { rows } = await pool.query("SELECT price_cents FROM courses WHERE id = $1", [body.id]);\n',
+                    "rows[0].price_cents"),
+            "inline": ("", "(await prisma.product.findUnique({ where: { id: body.id } }))!.priceCents"),
+        }
+        for name, (read, value) in reads.items():
+            with self.subTest(name):
+                self.assertEqual(self.outcome("  const body = await request.json();\n" + read + self.AMOUNT % value),
+                                 "passed")
+
+    def test_reads_that_still_carry_the_request(self):
+        cases = {
+            "number": ("  const amount = Number(body.amount);\n", "amount"),
+            "round": ("  const amount = Math.round(body.amount * 100);\n", "amount"),
+            "parse_int": ("  const amount = parseInt(body.amount, 10);\n", "amount"),
+            "fallback": ("  const p = await prisma.product.findUnique({ where: { id: body.id } }) ?? body.product;\n",
+                         "p.priceCents"),
+            "fallback_at_checkout": ("  const p = await prisma.product.findUnique({ where: { id: body.id } });\n",
+                                     "p?.priceCents ?? body.amount"),
+            "table_from_request": ('  const { data } = await supabase.from(body.table).select("price").single();\n',
+                                   "data.price"),
+            "sql_write": ('  const { rows } = await pool.query("UPDATE c SET p = $1 RETURNING p", [body.amount]);\n',
+                          "rows[0].p"),
+            "request_list": ("  const p = body.items.find((i) => i.id === body.id);\n", "p.price"),
+        }
+        for name, (read, value) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.outcome("  const body = await request.json();\n" + read + self.AMOUNT % value),
+                                 "failed")
+
+    def test_a_stripe_read_is_the_buyers_choice(self):
+        for read in ("  const price = await stripe.prices.retrieve(body.priceId);\n",
+                     "  const prices = await stripe.prices.list();\n"
+                     "  const price = prices.data.find((p) => p.id === body.priceId);\n"):
+            with self.subTest(read):
+                self.assertEqual(self.outcome("  const body = await request.json();\n" + read + self.PRICE % "price.id"),
+                                 "failed")
+
+    def test_a_literal_list_of_the_module(self):
+        found = "  const { plan } = await request.json();\n  const chosen = PLANS.find((p) => p.id === plan);\n"
+        self.assertEqual(self.outcome(found + self.PRICE % "chosen.price", self.MODULE), "passed")
+        self.assertEqual(self.outcome("  const { plan } = await request.json();\n  const price = PRICE_MAP.get(plan);\n"
+                                      + self.PRICE % "price", self.MODULE), "passed")
+        self.assertEqual(self.outcome(found.replace("{ plan }", "{ plan, PLANS }") + self.PRICE % "chosen.price",
+                                      self.MODULE), "failed", "a list the request sends, named like the module's")
+        self.assertEqual(self.outcome(found + self.PRICE % "chosen.price"), "failed", "a list the module does not hold")
+        self.assertEqual(self.outcome(found + self.PRICE % "chosen.price", 'import { PLANS } from "@/lib/plans";\n'),
+                         "passed", "a list imported from the project")
+        self.assertEqual(self.outcome(found + self.PRICE % "chosen.price", 'import { PLANS } from "plans-sdk";\n'),
+                         "failed", "a package's export is not the project's data")
+
+    def test_python_reads(self):
+        amount = ("    return stripe.checkout.Session.create(line_items=[{'price_data': {'currency': 'usd', "
+                  "'unit_amount': %s}, 'quantity': 1}])\n")
+        price = "    return stripe.checkout.Session.create(line_items=[{'price': %s, 'quantity': 1}])\n"
+        passing = {
+            "session_get": "    course = await db.get(Course, payload.course_id)\n" + amount % "course.price_cents",
+            "query": "    course = db.query(Course).filter(Course.id == payload.course_id).first()\n"
+                     + amount % "course.price_cents",
+            "execute": "    course = (await db.execute(select(Course).where(Course.id == payload.course_id)))"
+                       ".scalar_one()\n" + amount % "course.price_cents",
+            "django": "    course = Course.objects.get(id=payload.course_id)\n" + amount % "course.price_cents",
+            "supabase": "    res = supabase.table('courses').select('price_cents').eq('id', payload.course_id)"
+                        ".single().execute()\n" + amount % "res.data['price_cents']",
+            "map_get": "    price = PRICES.get(payload.plan)\n    if price is None:\n        raise HTTPException(400)\n"
+                       + price % "price",
+            "next": "    plan = next(p for p in PLANS if p['id'] == payload.plan)\n" + price % "plan['price']",
+        }
+        for name, body in passing.items():
+            with self.subTest(name):
+                self.assertEqual(self.py(body), "passed")
+        failing = {
+            "int": "    amount = int(payload.amount)\n" + amount % "amount",
+            "retrieve": "    p = stripe.Price.retrieve(payload.price_id)\n" + price % "p.id",
+            "map_default": "    p = PRICES.get(payload.plan, payload.price_id)\n" + price % "p",
+            "or_fallback": "    p = PRICES.get(payload.plan) or payload.price_id\n" + price % "p",
+            "body_get": "    data = await request.json()\n    p = data.get('price')\n" + price % "p",
+            "query_params": "    p = request.query_params.get('price')\n" + price % "p",
+            "table_from_request": "    res = supabase.table(payload.table).select('p').execute()\n"
+                                  + amount % "res.data['p']",
+            "next_default": "    plan = next((p for p in PLANS if p['id'] == payload.plan), payload.fallback)\n"
+                            + price % "plan['price']",
+            "next_request_list": "    plan = next(p for p in payload.plans if p['id'] == payload.plan)\n"
+                                 + price % "plan['price']",
+        }
+        for name, body in failing.items():
+            with self.subTest(name):
+                self.assertEqual(self.py(body), "failed")
+
+    def test_a_read_in_a_comment_or_string_is_no_read(self):
+        source = ("  const body = await request.json();\n"
+                  "  // const amount = await prisma.product.findUnique({ where: { id: body.id } });\n"
+                  "  const amount = body.amount;\n" + self.AMOUNT % "amount")
+        self.assertEqual(self.outcome(source), "failed")
+
+
+class CompletedInCommentTest(unittest.TestCase):
+    """checkout.session.completed named only in a comment is no handler of it, so it links no plan."""
+
+    def test_a_comment_links_nothing(self):
+        price = route("  const { priceId } = await request.json();\n"
+                      "  await stripe.checkout.sessions.create({ line_items: [{ price: priceId }] });")
+        noted = ("// TODO: handle checkout.session.completed\nexport async function POST(req: Request) {\n"
+                 "  await db.from('profiles').update({ plan: 'pro' }).eq('id', await userId(req));\n}\n")
+        with TempProject({"app/api/checkout/route.ts": price, "app/api/plan/route.ts": noted}) as root:
+            found = run_check(pay_001, root)["findings"][0]
+        self.assertIn("depends on how it grants plans after payment", found["exploit_path"][-1])
+        python = ("# handles checkout.session.completed one day\ndef grant(user):\n    user.plan = 'pro'\n")
+        with TempProject({"app/api/checkout/route.ts": price, "grant.py": python}) as root:
+            found = run_check(pay_001, root)["findings"][0]
+        self.assertIn("depends on how it grants plans after payment", found["exploit_path"][-1])
+        handled = python.replace("# handles checkout.session.completed one day\n", "") + (
+            "\n\ndef on_event(event):\n    if event['type'] == 'checkout.session.completed':\n        grant(event)\n")
+        with TempProject({"app/api/checkout/route.ts": price, "grant.py": handled}) as root:
+            found = run_check(pay_001, root)["findings"][0]
+        self.assertIn("grant.py line 6 grants the plan", found["actually"])
+
+
 if __name__ == "__main__":
     unittest.main()

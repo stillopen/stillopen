@@ -2,7 +2,8 @@
 
 A key anyone can fake:
 - a slowapi key_func or fastapi-limiter identifier that reads X-Forwarded-For and keeps
-  the first entry or the whole value (keeping the last entry, which the proxy adds, is fine);
+  the first entry or the whole value (keeping the last entry, which the proxy adds, is fine;
+  a docstring or other lone string that names the header is no read of it);
 - slowapi's get_ipaddr, which returns a header spelled X_FORWARDED_FOR that no standard
   proxy sets, so the client wrote it;
 - fastapi-limiter's RateLimiter with no identifier here or in FastAPILimiter.init, whose
@@ -221,8 +222,9 @@ def _py_spoof(ctx, defs, rel, key):
     bodies = [(rel, key)] if isinstance(key, ast.Lambda) else [
         (other, body) for other, language, body in defs.get(name or "", ()) if language == "py"]
     for other, body in bodies:
+        prose = {id(n.value) for n in ast.walk(body) if isinstance(n, ast.Expr)}     # a docstring or a lone string
         reads = [n for n in ast.walk(body) if isinstance(n, ast.Constant) and isinstance(n.value, str)
-                 and _FORWARDED.search(n.value)]
+                 and _FORWARDED.search(n.value) and id(n) not in prose]
         if reads and not _py_takes_last(body):
             first = any(isinstance(n, ast.Subscript) and isinstance(n.slice, ast.Constant) and n.slice.value == 0
                         for n in ast.walk(body))

@@ -5,11 +5,21 @@ the resolver follows the chain and gives the last name's status (lib.doh.Table.c
 - A finding: the chain ends in NXDOMAIN on a name of a platform that hands out names (Azure, Elastic Beanstalk,
   Discourse), whose name anyone can then create (the platform of the name the chain ends at: one on a middle hop
   proves nothing about the end); or the registrable domain the chain ends in has no SOA (NXDOMAIN) under a
-  top-level domain that exists: the domain is not registered, and whoever registers it controls the host.
+  top-level domain that exists: the domain is not in DNS, which means it is not registered, unless it is
+  registered with no name servers or on hold (ICANN, EPP status codes: inactive, clientHold, serverHold), and
+  whoever registers it controls the host.
 - Not told from DNS: a chain that ends on a platform that answers every name (S3, GitHub Pages, Heroku, Netlify,
   Vercel), where only the host's own page shows whether the name is still claimed (the live scan's P-08 reads it,
-  lib.scan_dns); NXDOMAIN on a platform this check does not know; and NOERROR with no address, which zones signed
-  online also give for names that do not exist (RFC 9824), so it never proves a name is free.
+  lib.scan_dns); NXDOMAIN on a platform this check does not know; NXDOMAIN on an Elastic Beanstalk name without a
+  region, which only environments made before 2016 had and new ones cannot take (AWS, AliasTarget); and NOERROR
+  with no address, which zones signed online also give for names that do not exist (RFC 9824), so it never proves
+  a name is free.
+- Not claimable, so fine: an App Service secure unique default hostname (<app>-<16-character hash>.<region>
+  .azurewebsites.net) or a public IP name with a domain name label scope (<label>.<hash>.<region>.cloudapp.azure
+  .com), which no one outside its owner's organisation can create, and an App Service name whose
+  host has a domain verification ID (TXT at asuid.<host>), which stops other subscriptions from taking the host
+  (Microsoft, Prevent subdomain takeovers). lib.doh.gather asks asuid.<host> for every host whose chain ends at
+  azurewebsites.net (an older snapshot may not hold it); when there is none, the finding names that.
 - Fine: no CNAME, a chain that stays in the host's own domain (when that domain may itself be a public suffix the
   list does not hold, lib.doh.maybe_suffix, the chain is judged as one that leaves it), one that resolves to an
   address elsewhere, and one that ends under a top-level domain no one can register in: a local or reserved one
@@ -37,7 +47,8 @@ PLATFORMS = (
     Platform("Azure", _suffixes("azurewebsites.net", "cloudapp.net", "cloudapp.azure.com", "blob.core.windows.net",
                                 "azure-api.net", "azureedge.net", "azurecontainer.io", "trafficmanager.net"),
              "names", None, "Microsoft, Prevent dangling DNS entries; " + _TAKEOVER_LIST),
-    Platform("AWS Elastic Beanstalk", _suffixes("elasticbeanstalk.com"), "names", None, _TAKEOVER_LIST),
+    Platform("AWS Elastic Beanstalk", re.compile(r"(?:^|\.)[a-z]{2}(?:-[a-z]+)+-\d+\.elasticbeanstalk\.com$"), "names",
+             None, "AWS, Your Elastic Beanstalk environment's domain name; " + _TAKEOVER_LIST),
     Platform("Discourse", _suffixes("trydiscourse.com"), "names", None, _TAKEOVER_LIST),
     Platform("Amazon S3", re.compile(r"(?:^|\.)s3(?:[.-][a-z0-9-]+)*\.amazonaws\.com$"), "page", "NoSuchBucket",
              _TAKEOVER_LIST),
@@ -48,6 +59,19 @@ PLATFORMS = (
              _TAKEOVER_LIST),
 )
 Verdict = collections.namedtuple("Verdict", "kind why lines platform")
+# Names with a hash that ties them to their owner's organisation, which no one outside it can create again:
+# App Service's secure unique default hostname <app>-<hash>.<region>.azurewebsites.net and its SCM site
+# <app>-<hash>.scm.<region>.azurewebsites.net (Microsoft, Prevent subdomain takeovers, Azure App Service), and a
+# public IP's label with a domain name label scope, <label>.<hash>.<region>.cloudapp.azure.com (Microsoft, Public
+# IP addresses in Azure).
+_UNIQUE = (
+    (re.compile(r"(?:^|\.)[a-z0-9-]+-[a-z0-9]{16}(?:\.scm)?\.[a-z0-9]+-\d+\.azurewebsites\.net$"),
+     "an App Service unique default hostname"),
+    (re.compile(r"(?:^|\.)[a-z0-9-]+\.[a-z0-9]{16}\.[a-z0-9]+\.cloudapp\.azure\.com$"),
+     "a public IP name with a domain name label scope"),
+)
+_APP_SERVICE = _suffixes("azurewebsites.net")
+_BEANSTALK = _suffixes("elasticbeanstalk.com")
 
 
 def platform_of(names):
@@ -100,26 +124,44 @@ def judge(table, host):
     base = doh.registrable(end)
     soa = table.get(base, "SOA")
     if soa is not None and soa["status"] == 3 and (doh.maybe_suffix(own) or not doh.under(end, own)):
-        lines.append("%s SOA: NXDOMAIN, the domain is not registered" % base)
+        lines.append("%s SOA: NXDOMAIN, the domain is not in DNS: not registered, or on hold" % base)
         top = table.get(doh.tld(base), "SOA")
         if top is not None and top["status"] == 3:
             lines.append(".%s SOA: NXDOMAIN, the top-level domain does not exist, so no one can register %s"
                          % (doh.tld(base), base))
             return Verdict("fine", "", lines, None)
         if top is None or top["status"] != 0:
-            return Verdict("unknown", "%s points at %s, whose domain %s is not registered, but whether the top-level "
+            return Verdict("unknown", "%s points at %s, whose domain %s is not in DNS, but whether the top-level "
                                       "domain .%s exists was not read" % (host, end, base, doh.tld(base)),
                            lines, platform)
-        return Verdict("finding", "%s points at %s, whose domain %s is not registered: whoever registers it serves "
-                                  "%s" % (host, end, base, host), lines, platform)
+        return Verdict("finding", "%s points at %s, whose domain %s is not in DNS, so it is not registered or is on "
+                                  "hold: whoever registers it serves %s" % (host, end, base, host), lines, platform)
     if page is not None:
         return Verdict("page", "%s points at %s, which answers every name: only the page at %s tells whether the name "
                                "is still claimed (the live scan's P-08 reads it)" % (host, page.name, host),
                        lines, page)
     if chain.status == 3:
+        unique = next((what for pattern, what in _UNIQUE if pattern.search(end)), None)
+        if hands_out is not None and unique is not None:
+            lines.append("%s: %s, which no one outside its owner's organisation can create" % (end, unique))
+            return Verdict("fine", "", lines, None)
+        if hands_out is not None and _APP_SERVICE.search(end):
+            verification = table.get("asuid." + host, "TXT")
+            if verification is not None and verification["status"] == 0 and doh.records(verification, "TXT"):
+                lines.append("asuid.%s TXT: a domain verification ID, which stops another subscription from "
+                             "taking %s" % (host, host))
+                return Verdict("fine", "", lines, None)
+            if verification is not None and verification["status"] in (0, 3):
+                lines.append("asuid.%s TXT: none, so nothing stops another subscription from taking %s"
+                             % (host, host))
         if hands_out is not None:
             return Verdict("finding", "%s points at %s, a name on %s that no longer exists: whoever creates it "
                                       "serves %s" % (host, end, hands_out.name, host), lines, hands_out)
+        if _BEANSTALK.search(end):
+            return Verdict("unknown", "%s points at %s, which does not exist: an Elastic Beanstalk name without a "
+                                      "region, which only environments made before 2016 had: a new environment "
+                                      "cannot take it, and whether anything else can is not known" % (host, end),
+                           lines, None)
         return Verdict("unknown", "%s points at %s, which does not exist, on a platform this check does not know"
                        % (host, end), lines, None)
     if not chain.addresses:

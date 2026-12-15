@@ -179,5 +179,54 @@ class ReviewTest(unittest.TestCase):
         self.assertEqual(self.check({"api/main.py": derived})["outcome"], "failed")
 
 
+class ServerPlanTest(unittest.TestCase):
+    """The review of PW-005: a requested tier checked against the plan the server holds decides nothing alone."""
+
+    JS = ('import { getUser } from "@/lib/auth";\nexport async function GET(req: Request) {\n'
+          "  const user = await getUser(req);\n  const tier = new URL(req.url).searchParams.get(\"tier\");\n%s\n"
+          "  return Response.json(await loadReport(tier));\n}\n")
+    PY = ("from fastapi import APIRouter, Depends, HTTPException\nrouter = APIRouter()\n\n\n@router.get('/reports')\n"
+          "def report(tier: str, user=Depends(current_user)):\n%s\n    return load_report(tier)\n")
+
+    def outcome(self, files):
+        with TempProject(files) as root:
+            return run_check(pw_005, root)["outcome"]
+
+    def js(self, body):
+        return self.outcome({"app/api/reports/route.ts": self.JS % body})
+
+    def py(self, body):
+        return self.outcome({"app/reports.py": self.PY % body})
+
+    def test_checked_against_the_server_plan(self):
+        for body in ('  if (tier === "pro" && user.plan !== "pro") return new Response("no", { status: 403 });',
+                     '  if (tier === "pro" && !user.isPro) return new Response("no", { status: 403 });',
+                     '  if (tier === "pro" && session.user.plan !== "pro") return new Response(null, { status: 403 });',
+                     '  if (tier === "pro" && user.subscription?.status !== "active") return new Response(null);',
+                     '  const denied = tier === "pro" && user.plan !== "pro";\n  if (denied) return new Response(null);',
+                     '  const data = tier === "pro" && user.isPro ? await loadPro() : await loadFree();'):
+            with self.subTest(body):
+                self.assertEqual(self.js(body), "passed")
+        for body in ('    if tier == "pro" and user.plan != "pro":\n        raise HTTPException(403)',
+                     '    denied = tier == "pro" and not user.is_pro\n    if denied:\n        raise HTTPException(403)',
+                     '    data = load_pro() if tier == "pro" and user.plan == "pro" else load_free()'):
+            with self.subTest(body):
+                self.assertEqual(self.py(body), "passed")
+
+    def test_still_decided_by_the_request(self):
+        for body in ('  if (tier !== "pro") return new Response("no", { status: 403 });',
+                     '  if (tier === "pro" || user.plan === "pro") return Response.json(await loadPro());',
+                     '  if (tier === "pro" && (user.plan ?? tier) !== "pro") return new Response(null);',
+                     '  const selected = PLANS[tier];\n  if (tier === "pro" && selected.paid) return Response.json({});',
+                     '  const body = await req.json();\n  if (tier === "pro" && body.user.plan !== "pro") return null;',
+                     '  // if (tier === "pro" && user.plan !== "pro") return null;\n  if (tier === "pro") return null;'):
+            with self.subTest(body):
+                self.assertEqual(self.js(body), "failed")
+        for body in ('    if tier != "pro":\n        raise HTTPException(403)',
+                     '    if tier == "pro" or user.plan == "pro":\n        return load_pro()'):
+            with self.subTest(body):
+                self.assertEqual(self.py(body), "failed")
+
+
 if __name__ == "__main__":
     unittest.main()

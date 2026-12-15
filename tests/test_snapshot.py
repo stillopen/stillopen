@@ -16,7 +16,7 @@ import mock_dns
 import run_checks
 import snapshot
 from fixtures import demo_app, demo_snapshots
-from lib import jsonio, paths, redact
+from lib import context, jsonio, paths, redact
 
 # Assembled at run time so this file holds no secret-shaped value.
 LIVE_KEY = "sk_" + "live_" + "4eC39HqLyjWDarjtT1zdp7dc"
@@ -481,6 +481,52 @@ class QueryFilesTest(unittest.TestCase):
             operation = snapshot.OPERATIONS[("supabase", name[:-4])]
             keys = set(re.findall(r"(?m)^\s*'(\w+)', ", read(os.path.join(QUERIES, name)))) - {"rows", "complete"}
             self.assertEqual(keys, set(operation.fields) | set(operation.expect), name)
+
+
+class LinkTest(Base):
+    """Files whose real path is outside the project are never opened, and no output is read through a link."""
+    TABLES = [{"result": [{"schema": "public", "name": "notes", "rls_enabled": True}]}]
+
+    def test_a_snapshot_that_is_a_link_is_never_read(self):
+        os.makedirs(self.out)
+        path = os.path.join(self.out, "supabase.json")
+        with open(path, "w", encoding="utf-8") as handle:      # stands for a link: link_at says it is one
+            handle.write('{"provider": "what-the-link-leads-to"}')
+        real = snapshot.outfile.link_at
+        with mock.patch.object(snapshot.outfile, "link_at", lambda name: os.path.abspath(name) == path or real(name)), \
+                mock.patch.object(snapshot.jsonio, "load", wraps=jsonio.load) as load:
+            code, out, err = self.run_main("supabase", "tables", self.TABLES)
+        self.assertEqual(code, 2)
+        self.assertIn("is a link", err)
+        self.assertNotIn("what-the-link-leads-to", out + err)
+        load.assert_not_called()
+
+    def test_an_input_named_inside_the_project_that_leads_outside_is_never_opened(self):
+        project = os.path.join(self.work, "project")
+        elsewhere = os.path.join(self.work, "elsewhere")
+        os.makedirs(project)
+        os.makedirs(elsewhere)
+        source = os.path.join(project, "raw.json")
+        for path in (source, os.path.join(elsewhere, "raw.json")):
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump(self.TABLES, handle)
+        real = os.path.realpath
+
+        def linked(path):
+            return os.path.join(elsewhere, "raw.json") if os.path.abspath(path) == source else real(path)
+        old = os.getcwd()
+        try:
+            os.chdir(project)
+            err = io.StringIO()
+            with mock.patch.object(context, "real_path", linked), contextlib.redirect_stderr(err), \
+                    mock.patch.object(snapshot, "read_input", wraps=snapshot.read_input) as read:
+                code = snapshot.main(["--out", self.out, "supabase", "tables", "--input", "raw.json", "--date", DATE])
+        finally:
+            os.chdir(old)
+        self.assertEqual(code, 2)
+        self.assertIn("its real path is outside the project", err.getvalue())
+        self.assertFalse(any(call.args and call.args[0] for call in read.call_args_list), "the input was opened")
+        self.assertFalse(os.path.exists(self.out))
 
 
 if __name__ == "__main__":

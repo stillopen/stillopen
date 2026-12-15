@@ -11,7 +11,8 @@
       {"created": 1796205600, "data": {"object": {"charge": "ch_1", "id": "issfr_1"}}, "id": "evt_radar_early_fraud_warning_created_1", "livemode": true, "object": "event", "type": "radar.early_fraud_warning.created"}
     ],
     "no_match": [
-      {"created": 1796205600, "data": {"object": {"amount": 4900, "currency": "usd", "id": "ch_1"}}, "id": "evt_charge_succeeded_1", "livemode": true, "object": "event", "type": "charge.succeeded"}
+      {"created": 1796205600, "data": {"object": {"amount": 4900, "currency": "usd", "id": "ch_1"}}, "id": "evt_charge_succeeded_1", "livemode": true, "object": "event", "type": "charge.succeeded"},
+      {"created": 1796205700, "data": {"object": {"charge": "ch_test_2", "id": "issfr_test_2"}}, "id": "evt_radar_early_fraud_warning_created_2", "livemode": false, "object": "event", "type": "radar.early_fraud_warning.created"}
     ]
   }
 }

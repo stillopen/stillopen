@@ -1,10 +1,13 @@
 """lib.doh: resolver answers read the same whichever resolver gave them, and the questions gather() asks."""
 import threading
+import time
 import unittest
+from unittest import mock
 
 import _path  # noqa: F401
 from lib import doh
 import mock_dns
+from test_scan import RawServer
 
 ZONE = {
     "acme.example": {"A": ["203.0.113.10"], "TXT": ["v=spf1 include:_spf.mailer.example ~all", "site-check=1"]},
@@ -229,7 +232,8 @@ class GatherTest(unittest.TestCase):
             ("_spf.mailer.example", "TXT"), ("_spf2.mailer.example", "TXT"),
             ("acme.example", "CNAME"), ("acme.example", "A"),
             ("www.acme.example", "CNAME"), ("www.acme.example", "A"),
-            ("status.acme.example", "CNAME"), ("status.acme.example", "A"), ("azurewebsites.net", "SOA"),
+            ("status.acme.example", "CNAME"), ("status.acme.example", "A"), ("asuid.status.acme.example", "TXT"),
+            ("azurewebsites.net", "SOA"),
             ("docs.acme.example", "CNAME"), ("docs.acme.example", "A"), ("lapsed-host.example", "SOA"),
             ("example", "SOA"),
             ("acme.example", "CAA"), ("www.acme.example", "CAA"), ("status.acme.example", "CAA"),
@@ -260,6 +264,15 @@ class GatherTest(unittest.TestCase):
         self.assertTrue(doh.maybe_suffix("co.zw") and doh.maybe_suffix("com.xx"))
         for name in ("acme.example", "acme.de", "co.example", "a.co.zw"):
             self.assertFalse(doh.maybe_suffix(name), name)
+
+    def test_an_app_service_host_asks_its_verification_id(self):
+        """MAIL-002 tells an App Service host another subscription cannot take by its TXT at asuid.<host>."""
+        zone = {"shop.acme.example": {"CNAME": "acme-shop.azurewebsites.net"},
+                "www.acme.example": {"CNAME": "acme.vercel-dns.example"}}
+        ask, asked = asker(zone)
+        doh.gather(["shop.acme.example", "www.acme.example"], [], ask)
+        self.assertIn(("asuid.shop.acme.example", "TXT"), asked)
+        self.assertNotIn(("asuid.www.acme.example", "TXT"), asked)
 
     def test_spf_targets_until_ten_lookups(self):
         zone = {"acme.example": {"TXT": ["v=spf1 include:s1.example -all"]}}
@@ -352,6 +365,24 @@ class ResolverTest(unittest.TestCase):
             doh.Resolver("http://127.0.0.1:9/dns-query", timeout=2).fetch("acme.example", "TXT")
         with self.assertRaises(ValueError):
             doh.Resolver("ftp://dns.example/")
+
+
+    def test_one_deadline_bounds_a_question(self):
+        """A resolver, or something in its place, that answers a byte at a time cannot hold the lookup."""
+        stop = threading.Event()
+        self.addCleanup(stop.set)
+
+        def drip(conn):
+            conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n")
+            for _ in range(20):
+                if stop.wait(0.3):
+                    return
+                conn.sendall(b"x")
+        with RawServer(drip) as server, mock.patch.object(doh, "DEADLINE", 1.0):
+            started = time.monotonic()
+            with self.assertRaisesRegex(doh.Stop, "took more than 1 seconds"):
+                doh.Resolver(server.base_url + "/dns-query", timeout=2).fetch("acme.example", "TXT")
+        self.assertLess(time.monotonic() - started, 4)
 
     def test_the_resolvers(self):
         self.assertEqual(doh.RESOLVERS, {"cloudflare": "https://cloudflare-dns.com/dns-query",

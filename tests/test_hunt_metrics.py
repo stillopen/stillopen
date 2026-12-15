@@ -9,6 +9,7 @@ import unittest
 import _path  # noqa: F401
 from _path import DEMO
 import hunt
+from hunt_helpers import user_rules
 from lib import hunt_commands, jsonio
 
 
@@ -158,6 +159,20 @@ class MetricsTest(unittest.TestCase):
         self.assertIsNone(hunt_commands.sign_in({"_source": "supabase-auth", "path": "/token",
                                                  "grant_type": "refresh_token", "action": "login", "status": 200}))
         self.assertEqual(hunt_commands.sign_in({"_source": "supabase-auth", "action": "login"}), ("worked", "audit"))
+
+
+class FieldsReadTest(unittest.TestCase):
+    def test_a_correlation_reads_its_group_by_and_count_fields(self):
+        """metrics names the fields the rules read: a correlation's group-by and value_count field too, which no
+        detection may test, so logs that never had them say so."""
+        rules = "\n".join([
+            "title: failed", "name: failed", "logsource:", "    product: webapp", "detection:", "    selection:",
+            "        event: login_failed", "    condition: selection", "---",
+            "title: many accounts", "correlation:", "    type: value_count", "    rules: failed",
+            "    group-by: tenant", "    timespan: 10m", "    condition:", "        field: account", "        gte: 3", ""])
+        ruleset = user_rules({"r.yml": rules})
+        self.assertEqual([rule.status for rule in ruleset.rules], ["ready", "ready"])
+        self.assertEqual(hunt_commands._fields_read(ruleset)["app"], {"event", "tenant", "account"})
 
 
 def ev(time, path=None, status=None, ip=None, action=None, actor=None, grant=None):

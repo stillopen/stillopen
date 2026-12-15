@@ -63,6 +63,101 @@ class RuleTest(unittest.TestCase):
         py = "SECRET = os.environ.get('STRIPE_WEBHOOK_SECRET', '')\nif not SECRET:\n    raise RuntimeError('missing')\n"
         self.assertEqual(self.check({"config.py": py})["outcome"], "passed")
 
+    def test_more_checks_for_an_empty_secret(self):
+        """A reviewer's false positives: length checks and zod schemas that reject an empty string."""
+        fallback = 'const secret = process.env.STRIPE_WEBHOOK_SECRET ?? "";\n'
+        for guard in ('if (secret.length === 0) throw new Error("missing");', 'if (!secret.length) throw new Error("x");',
+                      'if (secret.length < 1) throw new Error("x");', 'if (!secret.trim()) throw new Error("x");',
+                      "z.string().min(1).parse(secret);", "z.string().nonempty().parse(secret);"):
+            with self.subTest(guard):
+                self.assertEqual(self.check({"config.ts": fallback + guard + "\n"})["outcome"], "passed")
+        for weak in ("if (secret.length > 0) verify();", "if (secret.length === 32) throw new Error('x');",
+                     "if (!other.length) throw new Error('x');", "z.string().safeParse(secret);",
+                     "// if (secret.length === 0) throw new Error('missing');", "z.string().min(0).parse(secret);"):
+            with self.subTest(weak):
+                self.assertEqual(where(self.check({"config.ts": fallback + weak + "\n"})), [("config.ts", 1)])
+        inline = 'import { z } from "zod";\nconst secret = z.string().%s(process.env.STRIPE_WEBHOOK_SECRET ?? "");\n'
+        for chain, outcome in (("min(1).parse", "passed"), ("startsWith(\"whsec_\").parse", "passed"),
+                               ("length(32).parseAsync", "passed"), ("parse", "failed"), ("min(1).safeParse", "failed")):
+            with self.subTest(chain):
+                self.assertEqual(self.check({"config.ts": inline % chain})["outcome"], outcome)
+        schema = ('import { z } from "zod";\nconst schema = z.object({\n  STRIPE_WEBHOOK_SECRET: z.string().min(1),\n'
+                  "  APP_URL: z.string(),\n});\nexport const env = schema.parse({\n"
+                  '  STRIPE_WEBHOOK_SECRET: process.env.STRIPE_WEBHOOK_SECRET ?? "",\n'
+                  '  APP_URL: process.env.APP_URL ?? "",\n});\n')
+        self.assertEqual(self.check({"env.ts": schema})["outcome"], "passed")
+        other_key = schema.replace("STRIPE_WEBHOOK_SECRET: z.string().min(1),\n  APP_URL: z.string(),",
+                                   "STRIPE_WEBHOOK_SECRET: z.string(),\n  APP_URL: z.string().min(1),")
+        self.assertEqual(where(self.check({"env.ts": other_key})), [("env.ts", 7)], "the check is on another key")
+
+    def test_a_check_must_stop_the_code(self):
+        """Found in review: a test for an empty secret that only logs counted as a guard."""
+        fallback = 'const secret = process.env.STRIPE_WEBHOOK_SECRET ?? "";\n'
+        for weak in ('if (!secret) console.warn("no secret");', 'const missing = !secret;'):
+            with self.subTest(weak):
+                self.assertEqual(where(self.check({"config.ts": fallback + weak + "\n"})), [("config.ts", 1)])
+        for strong in ('if (!secret) {\n  console.error("no secret");\n  process.exit(1);\n}',
+                       "export function POST() {\n  if (!secret || !secret.length) return new Response('', { status: 500 });\n}"):
+            with self.subTest(strong):
+                self.assertEqual(self.check({"config.ts": fallback + strong + "\n"})["outcome"], "passed")
+        python = "SECRET = os.environ.get('STRIPE_WEBHOOK_SECRET', '')\nif not SECRET:\n    %s\n"
+        self.assertEqual(where(self.check({"config.py": python % "logger.warning('missing')"})), [("config.py", 1)])
+        self.assertEqual(self.check({"config.py": python % "sys.exit('missing')"})["outcome"], "passed")
+
+    def test_a_property_checked_in_the_same_file(self):
+        """Found in review: `env = { KEY: process.env.KEY ?? "" }` checked as `if (!env.KEY) throw` was reported."""
+        source = ('export const env = {\n  STRIPE_WEBHOOK_SECRET: process.env.STRIPE_WEBHOOK_SECRET ?? "",\n};\n'
+                  'if (!env.STRIPE_WEBHOOK_SECRET) throw new Error("STRIPE_WEBHOOK_SECRET is not set");\n')
+        self.assertEqual(self.check({"env.ts": source})["outcome"], "passed")
+        for weak in (source.replace('throw new Error("STRIPE_WEBHOOK_SECRET is not set")', 'console.warn("x")'),
+                     source.replace("!env.STRIPE_WEBHOOK_SECRET", "!env.APP_URL"),
+                     source.replace("!env.STRIPE_WEBHOOK_SECRET", "!STRIPE_WEBHOOK_SECRET")):
+            with self.subTest(weak):
+                self.assertEqual(where(self.check({"env.ts": weak})), [("env.ts", 2)])
+
+    def test_python_fallbacks_after_a_setting(self):
+        """Found in review: `settings.stripe_webhook_secret or ''` falls back to empty like os.getenv(...) or ''."""
+        source = "SECRET = settings.stripe_webhook_secret or ''\nOTHER = STRIPE_WEBHOOK_SECRET or ''\nKEY = settings.api_key or ''\n"
+        self.assertEqual(where(self.check({"config.py": source})), [("config.py", 1), ("config.py", 2)])
+        guarded = source + "if not SECRET or not OTHER:\n    raise RuntimeError('missing')\n"
+        self.assertEqual(self.check({"config.py": guarded})["outcome"], "passed", "either one empty raises")
+        both = guarded.replace(" or not OTHER", " and not OTHER")
+        self.assertEqual(where(self.check({"config.py": both})), [("config.py", 1), ("config.py", 2)],
+                         "raises only when both are empty")
+
+    def test_settings_class_validators(self):
+        """A reviewer's false positive: a pydantic model_validator that raises when the field is empty."""
+        cls = ("from pydantic import BaseModel, field_validator, model_validator\n"
+               "from pydantic_settings import BaseSettings\n\n\nclass Settings(%s):\n"
+               "    stripe_webhook_secret: str = ''\n\n%s")
+        after = ("    @model_validator(mode='after')\n    def require_secret(self):\n"
+                 "        if not self.stripe_webhook_secret:\n            raise ValueError('STRIPE_WEBHOOK_SECRET is not set')\n"
+                 "        return self\n")
+        before = ("    @model_validator(mode='before')\n    @classmethod\n    def require_secret(cls, data):\n"
+                  "        if not data.get('stripe_webhook_secret'):\n            raise ValueError('missing')\n"
+                  "        return data\n")
+        field = ("    @field_validator('stripe_webhook_secret')\n    @classmethod\n    def require_secret(cls, value):\n"
+                 "        if len(value) == 0:\n            raise ValueError('missing')\n        return value\n")
+        cases = {
+            ("BaseSettings", after): "passed",
+            ("BaseModel", before): "passed",
+            ("BaseSettings", field): "passed",
+            ("BaseModel", field): "failed",
+            ("BaseModel", "    model_config = ConfigDict(validate_default=True)\n\n" + field): "passed",
+            ("BaseSettings", after.replace("stripe_webhook_secret:", "database_url:")): "failed",
+            ("BaseSettings", after.replace("not self.stripe_webhook_secret", "self.stripe_webhook_secret is None")): "failed",
+            ("BaseSettings", after.replace("raise ValueError('STRIPE_WEBHOOK_SECRET is not set')", "log.warning('x')")):
+                "failed",
+            ("BaseSettings", "    # @model_validator(mode='after')\n    def require_secret(self):\n"
+                             "        if not self.stripe_webhook_secret:\n            raise ValueError('x')\n"): "failed",
+        }
+        for (base, body), expected in cases.items():
+            with self.subTest(base=base, body=body):
+                self.assertEqual(self.check({"settings.py": cls % (base, body)})["outcome"], expected)
+        module = (cls % ("BaseSettings", "")) + ("\nsettings = Settings()\nif not settings.stripe_webhook_secret:\n"
+                                                 "    raise RuntimeError('STRIPE_WEBHOOK_SECRET is not set')\n")
+        self.assertEqual(self.check({"settings.py": module})["outcome"], "passed")
+
     def test_comparisons_that_are_not_signature_checks(self):
         null_check = TIMING_JS.replace("  return header === expected;",
                                        "  if (signature === null) return false;\n  return safeEqual(header, expected);")

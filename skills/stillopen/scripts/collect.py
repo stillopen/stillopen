@@ -22,7 +22,7 @@ import os
 import sys
 import time
 
-from lib import activity, jsonio, outfile, version
+from lib import activity, jsonio, outfile, redact, version
 from lib.collectors import PROVIDERS
 from lib.collectors.base import CollectError, Runner, epoch_of, iso_z
 
@@ -143,8 +143,8 @@ def main(argv=None, stdin=None, stdout=None, runner=None, sleep=time.sleep, now=
             failed.append("the manifest: %s" % exc)
         else:
             stdout.write("\n".join(describe(item) for item in results) + "\nSaved %s\n" % path)
-    for line in failed:
-        print("Collect failed for %s" % line, file=sys.stderr)
+    for line in failed:     # a message can quote what a CLI printed: redacted like everything the terminal shows
+        print("Collect failed for %s" % redact.redact_text(line), file=sys.stderr)
     return 1 if failed else 0
 
 

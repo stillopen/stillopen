@@ -95,6 +95,25 @@ class DocsTest(unittest.TestCase):
         for category, count in areas.items():
             self.assertRegex(readme, r"\| %s \| %d \|" % (re.escape(labels[category]), count), category)
 
+    def test_the_snapshot_table_names_every_check_that_reads_one(self):
+        """references/snapshots.md and SKILL.md tell the user which checks need provider settings: every check whose
+        script reads a snapshot, and how many there are."""
+        folder = os.path.join(ROOT, "skills", "stillopen", "scripts", "checks")
+        reading = set()
+        for name in os.listdir(folder):
+            if name.endswith(".py") and name != "__init__.py":
+                with open(os.path.join(folder, name), encoding="utf-8") as handle:
+                    if "ctx.snapshot(" in handle.read():
+                        reading.add(name[:-3].upper().replace("_", "-"))
+        reference = read("skills/stillopen/references/snapshots.md")
+        table = reference.split("## Rules", 1)[0]
+        self.assertEqual(set(re.findall(r"\b[A-Z]+-\d{3}\b", table)), reading)
+        words = ("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
+                 "sixteen seventeen eighteen nineteen twenty").split()
+        count = words[len(reading)].capitalize() if len(reading) < len(words) else str(len(reading))
+        self.assertIn("%s checks read how" % count, reference)
+        self.assertIn("%s checks read provider settings" % count, read("skills/stillopen/SKILL.md"))
+
     def test_the_readme_rule_counts_match_the_rules(self):
         from lib import hunt_rules
         readme = read("README.md")

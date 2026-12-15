@@ -3,6 +3,7 @@ import unittest
 import _path  # noqa: F401
 from checks import ab_003
 from fixtures import TempProject, demo_app, demo_snapshots, run_check, where
+from lib import context
 
 ROUTE = "app/api/run/route.ts"
 NEXT = ("%s\n"
@@ -157,6 +158,156 @@ class ReviewTest(unittest.TestCase):
                  "@app.post('/draft')\ndef draft(body: dict):\n"
                  "    return client.models.generate_content(model='m', contents=body['text']).text\n")
         self.assertEqual(where(self.check({"api/main.py": route})), [("api/main.py", 8)])
+
+
+class UpstashMultipleLimitsTest(unittest.TestCase):
+    """A reviewer's false positive: Upstash's multiple limits (an object of Ratelimit instances) were not seen."""
+
+    HEAD = ('import { Ratelimit } from "@upstash/ratelimit";\nimport { Redis } from "@upstash/redis";\n' + OPENAI +
+            "\nconst redis = Redis.fromEnv();\nconst %s = {\n"
+            '  free: new Ratelimit({ redis, prefix: "ratelimit:free", limiter: Ratelimit.slidingWindow(10, "10s") }),\n'
+            '  paid: new Ratelimit({ redis, prefix: "ratelimit:paid", limiter: Ratelimit.slidingWindow(60, "10s") }),\n'
+            "};")
+
+    def check(self, files):
+        with TempProject(files) as root:
+            return run_check(ab_003, root)
+
+    def test_a_limit_called_on_one_of_them_covers_the_route(self):
+        cases = {
+            "docs": ("ratelimit", "ratelimit.free.limit"),
+            "indexed": ("ratelimit", "ratelimit[body.plan]?.limit"),
+            "plain_name": ("limits", "limits.free.limit"),
+        }
+        for name, (holder, call) in cases.items():
+            with self.subTest(name):
+                limit = ("  const { success } = await %s(body.userId);\n"
+                         "  if (!success) return new Response(null, { status: 429 });\n" % call)
+                route = next_route(self.HEAD % holder, CHAT, limit)
+                self.assertEqual(self.check({ROUTE: route})["outcome"], "passed")
+
+    def test_still_reported_without_a_limiter(self):
+        unused = next_route(self.HEAD % "ratelimit", CHAT)
+        self.assertEqual(self.check({ROUTE: unused})["outcome"], "failed")
+        settings = next_route(OPENAI + "\nconst plans = { free: makePlan(10) };", CHAT,
+                              "  await plans.free.limit(body.userId);\n")
+        self.assertEqual(self.check({ROUTE: settings})["outcome"], "failed")
+
+
+class ImportedClientTest(unittest.TestCase):
+    """A reviewer's false negative: an SDK client built in the app's own module and imported into the route."""
+
+    LIB = 'import OpenAI from "openai";\nexport const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });\n'
+
+    def check(self, files):
+        with TempProject(files) as root:
+            return run_check(ab_003, root)
+
+    def test_javascript_imports(self):
+        def route(head, call=CHAT):
+            return next_route(head, call)
+
+        cases = {
+            "alias": {"lib/openai.ts": self.LIB, ROUTE: route('import { openai } from "@/lib/openai";')},
+            "src_alias": {"src/lib/openai.ts": self.LIB,
+                          "src/" + ROUTE: route('import { openai } from "@/lib/openai";')},
+            "relative": {"lib/openai.ts": self.LIB, ROUTE: route('import { openai } from "../../../lib/openai";')},
+            "default_in_place": {"lib/openai.ts": 'import OpenAI from "openai";\nexport default new OpenAI();\n',
+                                 ROUTE: route('import openai from "@/lib/openai";')},
+            "default_name": {"lib/openai.ts": 'import OpenAI from "openai";\nconst client = new OpenAI();\n'
+                                              "export default client;\n",
+                             ROUTE: route('import openai from "@/lib/openai";')},
+            "barrel": {"lib/openai.ts": self.LIB, "lib/index.ts": 'export { openai } from "./openai";\n',
+                       ROUTE: route('import { openai } from "@/lib";')},
+            "namespace": {"lib/openai.ts": self.LIB,
+                          ROUTE: route('import * as ai from "@/lib/openai";', CHAT.replace("openai.", "ai.openai."))},
+            "require": {"lib/openai.js": 'const OpenAI = require("openai");\nconst openai = new OpenAI();\n'
+                                         "module.exports = { openai };\n",
+                        ROUTE: route('const { openai } = require("../../../lib/openai");')},
+            "resend": {"lib/resend.ts": 'import { Resend } from "resend";\n'
+                                        "export const resend = new Resend(process.env.RESEND_API_KEY);\n",
+                       ROUTE: route('import { resend } from "@/lib/resend";',
+                                    "resend.emails.send({ to: body.email })")},
+        }
+        for name, files in cases.items():
+            with self.subTest(name):
+                route_file = [rel for rel in files if rel.endswith("route.ts")][0]
+                self.assertEqual(where(self.check(files)), [(route_file, 2)])
+
+    def test_python_imports(self):
+        llm = "from openai import OpenAI\nclient = OpenAI()\n"
+        main = ("from fastapi import FastAPI\n%s\napp = FastAPI()\n\n\n@app.post('/chat')\ndef chat(body: dict):\n"
+                "    return %s.chat.completions.create(model='m', messages=body['messages'])\n")
+        cases = {
+            "absolute": main % ("from app.llm import client", "client"),
+            "relative": main % ("from .llm import client", "client"),
+            "renamed": main % ("from app.llm import client as ai", "ai"),
+            "module": main % ("from app import llm", "llm.client"),
+            "import_as": main % ("import app.llm as llm", "llm.client"),
+        }
+        for name, source in cases.items():
+            with self.subTest(name):
+                files = {"app/__init__.py": "", "app/llm.py": llm, "app/main.py": source}
+                self.assertEqual(where(self.check(files)), [("app/main.py", 7)])
+
+    def test_clients_from_factories_and_fastapi_dependencies(self):
+        factories = {
+            "function": ('export function getOpenAI() {\n  return new OpenAI({ apiKey: process.env.OPENAI_API_KEY });\n'
+                         "}\n", "const openai = getOpenAI();\n", CHAT),
+            "arrow": ("export const getOpenAI = () => new OpenAI();\n", "",
+                      CHAT.replace("openai.", "getOpenAI().", 1)),
+            "lazy_singleton": ("let client: OpenAI | null = null;\nexport function getOpenAI() {\n"
+                               "  client ??= new OpenAI();\n  return client;\n}\n", "const openai = getOpenAI();\n",
+                               CHAT),
+        }
+        for name, (lib, made, call) in factories.items():
+            with self.subTest(name):
+                route = next_route('import { getOpenAI } from "@/lib/openai";', call, "  " + made if made else "")
+                files = {"lib/openai.ts": 'import OpenAI from "openai";\n' + lib, ROUTE: route}
+                self.assertEqual(where(self.check(files)), [(ROUTE, 2)])
+        llm = "from functools import lru_cache\nfrom openai import OpenAI\n\n\n@lru_cache\ndef get_client():\n" \
+              "    return OpenAI()\n"
+        main = ("from typing import Annotated\nfrom fastapi import Depends, FastAPI\nfrom openai import OpenAI\n"
+                "from app.llm import get_client\napp = FastAPI()\n\n\n@app.post('/chat')\ndef chat(body: dict, %s):\n"
+                "    return client.chat.completions.create(model='m', messages=body['messages'])\n")
+        for param in ("client=Depends(get_client)", "client: OpenAI = Depends(get_client)",
+                      "client: Annotated[OpenAI, Depends(get_client)]"):
+            with self.subTest(param):
+                files = {"app/__init__.py": "", "app/llm.py": llm, "app/main.py": main % param}
+                self.assertEqual(where(self.check(files)), [("app/main.py", 9)])
+        other = {"app/__init__.py": "", "app/llm.py": llm + "\n\ndef get_db():\n    return make_db()\n",
+                 "app/main.py": (main % "client=Depends(get_db)").replace("import get_client", "import get_db")}
+        self.assertEqual(self.check(other)["outcome"], "passed")
+
+    def test_a_function_that_returns_a_result_is_no_factory(self):
+        lib = (OPENAI + "\nexport function summary() {\n"
+               '  return openai.chat.completions.create({ model: "m", messages: [] });\n}\n'
+               "export function chatApi() {\n  return openai.chat;\n}\n")
+        with TempProject({"lib/openai.ts": lib}) as root:
+            bound = ab_003._bound(context.Context(root), "lib/openai.ts")
+        self.assertEqual(sorted(bound["openai"]), ["OpenAI", "openai"])
+
+    def test_project_objects_that_are_not_sdk_clients_pass(self):
+        cases = {
+            "prisma": {"lib/db.ts": 'import { PrismaClient } from "@prisma/client";\n'
+                                    "export const db = new PrismaClient();\n",
+                       ROUTE: next_route('import { db } from "@/lib/db";', "db.messages.create({ data: body })")},
+            "other_export": {"lib/openai.ts": self.LIB + "export const queue = makeQueue();\n",
+                             ROUTE: next_route('import { queue } from "@/lib/openai";', "queue.messages.create(body)")},
+            "limited": {"lib/openai.ts": self.LIB,
+                        ROUTE: next_route('import { openai } from "@/lib/openai";', CHAT, LIMIT)},
+            "cycle": {"lib/a.ts": 'import { b } from "./b";\nexport const a = b;\n',
+                      "lib/b.ts": 'import { a } from "./a";\nexport const b = a;\n',
+                      ROUTE: next_route('import { a } from "@/lib/a";', "a.messages.create(body)")},
+        }
+        for name, files in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.check(files)["outcome"], "passed")
+        python = {"app/__init__.py": "", "app/db.py": "from sqlalchemy.orm import Session\nsession = Session()\n",
+                  "app/main.py": "from fastapi import FastAPI\nfrom app.db import session\napp = FastAPI()\n\n\n"
+                                 "@app.post('/chat')\ndef chat(body: dict):\n"
+                                 "    return session.messages.create(body)\n"}
+        self.assertEqual(self.check(python)["outcome"], "passed")
 
 
 if __name__ == "__main__":

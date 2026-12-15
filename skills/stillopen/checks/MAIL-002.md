@@ -26,10 +26,18 @@ That host is the app's as far as browsers know. It reads cookies set for the who
 
 DNS alone shows this in two cases, and the check reports only those:
 
-- the chain ends in NXDOMAIN at a name on a platform that hands out names (Azure, AWS Elastic Beanstalk, Discourse), so the name is free to take. The platform is that of the name the chain ends at: an Azure name in the middle of a chain that ends elsewhere proves nothing;
-- the registrable domain the chain ends in has no SOA record (NXDOMAIN) and its top-level domain exists: the domain is not registered. The registrable domain is the last two labels of the name, or three under a common second-level suffix such as `co.uk` or `com.au`. A suffix missing from the list gives a domain one label too short, which exists, so the check asks rather than passes. For the same reason a chain counts as staying within the host's own domain only when that domain cannot itself be such a suffix (two labels such as `co.zw`); otherwise it is judged like a chain that leaves it.
+- the chain ends in NXDOMAIN at a name on a platform that hands out names (Azure, AWS Elastic Beanstalk with a region in the name, Discourse), so the name is free to take. The platform is that of the name the chain ends at: an Azure name in the middle of a chain that ends elsewhere proves nothing;
+- the registrable domain the chain ends in has no SOA record (NXDOMAIN) and its top-level domain exists: the domain is not in DNS. That means it is not registered, unless it is registered but on hold or without name servers, which also keeps it out of DNS (ICANN's EPP status codes `clientHold`, `serverHold` and `inactive`). The finding says so. The registrable domain is the last two labels of the name, or three under a common second-level suffix such as `co.uk` or `com.au`. A suffix missing from the list gives a domain one label too short, which exists, so the check asks rather than passes. For the same reason a chain counts as staying within the host's own domain only when that domain cannot itself be such a suffix (two labels such as `co.zw`); otherwise it is judged like a chain that leaves it.
 
 A chain that ends under a top-level domain no one can register in is no takeover: a local or reserved one (`.internal`, `.local`, `.lan`, `.corp`, `.home.arpa` and the like, which the check never asks about), or one that does not exist in public DNS.
+
+Some names that no longer exist still cannot be taken, so they are not reported:
+
+- an App Service secure unique default hostname (`<app>-<16-character hash>.<region>.azurewebsites.net`, and its `.scm.` site), the default for apps made in the Azure portal. Microsoft says no one outside the owner's organisation can create it again;
+- a public IP name with a domain name label scope (`<label>.<hash>.<region>.cloudapp.azure.com`), whose hash comes from the owner's subscription;
+- an App Service name whose host has a domain verification ID (a TXT record at `asuid.<host>`). Microsoft says no other subscription can then validate the host. The DNS reading asks that record for every host whose chain ends at `azurewebsites.net` (a snapshot made before it did may not hold it); when there is none, the finding shows it.
+
+An Elastic Beanstalk name without a region (`acme.elasticbeanstalk.com`) is listed as not told from DNS. Only environments made before early 2016 have such names, and AWS gives new environments a name with the region, so no one can create it as a new environment.
 
 Platforms that answer every name (Amazon S3, GitHub Pages, Heroku, Netlify, Vercel) look the same in DNS whether the name is claimed or not. Only the platform's own page tells: "NoSuchBucket", "There isn't a GitHub Pages site here.", "No such app", "Not Found - Request ID:", "DEPLOYMENT_NOT_FOUND". The check lists such hosts as not told from DNS, and the live scan's P-08 reads their page. A name that answers NOERROR with no address proves nothing either: zones signed online answer that way for names that do not exist (RFC 9824). The platforms and their texts come from the community list can-i-take-over-xyz, last refreshed in February 2025, and Microsoft's guidance for Azure; the list is a starting point, and each entry in the code names its source.
 
@@ -90,6 +98,11 @@ level: medium
 ## References
 
 - Microsoft, Prevent dangling DNS entries and avoid subdomain takeover: https://learn.microsoft.com/en-us/azure/security/fundamentals/subdomain-takeover
+- Microsoft, Prevent subdomain takeovers in Azure App Service (unique default hostnames, asuid): https://learn.microsoft.com/en-us/azure/app-service/reference-dangling-subdomain-prevention
+- Microsoft, Public IP addresses in Azure (domain name label scope): https://learn.microsoft.com/en-us/azure/virtual-network/ip-services/public-ip-addresses
+- AWS, Route 53 AliasTarget (Elastic Beanstalk names before early 2016 have no region): https://docs.aws.amazon.com/Route53/latest/APIReference/API_AliasTarget.html
+- AWS, Your Elastic Beanstalk environment's domain name (other customers can reuse a hostname): https://docs.aws.amazon.com/elasticbeanstalk/latest/dg/customdomains.html
+- ICANN, EPP status codes (clientHold, serverHold, inactive): https://www.icann.org/resources/pages/epp-status-codes-2014-06-16-en
 - can-i-take-over-xyz, the community list of platforms and their signals: https://github.com/EdOverflow/can-i-take-over-xyz
 - RFC 6604, the rcode of a CNAME chain is the last name's: https://www.rfc-editor.org/rfc/rfc6604
 - RFC 9824, compact denial of existence in DNSSEC: https://www.rfc-editor.org/rfc/rfc9824

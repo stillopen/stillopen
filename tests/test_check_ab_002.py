@@ -216,6 +216,17 @@ class ReviewTest(unittest.TestCase):
         found = self.check({"server.js": EXPRESS % ("", key + ", store")})["findings"][0]
         self.assertIn("the first X-Forwarded-For entry", found["actually"])
 
+    def test_a_docstring_that_names_the_header_is_no_read(self):
+        """A reviewer's false positive: a key function whose docstring says it does not read X-Forwarded-For."""
+        doc = '"""The connecting address. X-Forwarded-For is never read: anyone can write it."""\n    '
+        safe = slowapi(doc + "return request.client.host")
+        self.assertEqual(self.check({LIMITS: safe})["outcome"], "passed")
+        lone = slowapi('"X-Forwarded-For is not read here"\n    return request.client.host')
+        self.assertEqual(self.check({LIMITS: lone})["outcome"], "passed")
+        reads = self.check({LIMITS: slowapi(doc + FIRST)})
+        self.assertEqual(where(reads), [(LIMITS, 7)])      # the line that reads it, not the docstring's
+        self.assertIn("the first X-Forwarded-For entry", reads["findings"][0]["actually"])
+
 
 if __name__ == "__main__":
     unittest.main()

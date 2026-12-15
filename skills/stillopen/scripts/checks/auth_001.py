@@ -1,4 +1,12 @@
-"""AUTH-001: a browser Supabase client that adopts session tokens from the URL."""
+"""AUTH-001: a browser Supabase client that adopts session tokens from the URL.
+
+Files that import createClient from supabase-js (also as `npm:`, `jsr:` or from a CDN URL)
+are read. Clients in files that only run on a server are skipped: Next.js
+route handlers, pages/api, middleware, "use server" and *.server.ts files, Supabase Edge
+Functions (supabase/functions/, or any file that uses Deno), files that import a server
+framework (express, fastify, koa, hono, @nestjs, server-only, next/headers), and clients
+given the incoming request's Authorization header.
+"""
 import re
 
 from lib import events, finding, handlers, jslex, trace
@@ -10,6 +18,12 @@ SERVER_FILE = re.compile(
 _SERVER_KEY = re.compile(r"SERVICE_ROLE|SECRET", re.I)
 _BROWSER_KEY = re.compile(r"ANON|PUBLISHABLE|NEXT_PUBLIC_|VITE_|EXPO_PUBLIC_|REACT_APP_", re.I)
 _SEARCHED = ['auth.flowType: "pkce"', "auth.detectSessionInUrl: false"]
+# supabase-js as a package, through Deno's npm: and jsr: specifiers, or from a CDN (esm.sh, jsDelivr, unpkg, Skypack).
+_SUPABASE_JS = re.compile(r"^(?:npm:|jsr:|https?://[^/]+/(?:npm/)?)?@supabase/supabase-js(?:@[^/?]*)?(?:/\+esm)?(?:\?.*)?$")
+# Modules only a server process imports: a Node server framework, Next.js's server-only marker and request headers.
+_SERVER_MODULES = re.compile(r"^(?:express|fastify|koa|hono|server-only|next/headers|firebase-functions|@vercel/node"
+                             r"|node:(?:http|https|net|http2))$|^@(?:hono|nestjs|koa|fastify)/")
+_SERVER_DIRS = re.compile(r"^(?:.*/)?supabase/functions/")
 _PATTERNS = ["flowType", "detectSessionInUrl"]
 
 
@@ -18,15 +32,20 @@ def run(ctx, spec):
     unresolved = []
     for rel in events.js_files(ctx):
         tokens = ctx.tokens(rel)
-        imported = jslex.imports_from(tokens, "@supabase/supabase-js")
+        imported = {}
+        for module in {t.value for t in tokens if t.kind == "str" and _SUPABASE_JS.match(t.value)}:
+            imported.update(jslex.imports_from(tokens, module))
         local_names = sorted(name for name, source in imported.items() if source == "createClient")
         if not local_names:
             continue
         client_file = jslex.has_directive(tokens, "use client")
-        if not client_file and (SERVER_FILE.search(rel) or jslex.has_directive(tokens, "use server")):
+        if not client_file and (SERVER_FILE.search(rel) or jslex.has_directive(tokens, "use server")
+                                or _server_only(rel, tokens)):
             continue
         for name in local_names:
             for paren in jslex.find_member_calls(tokens, (name,)):
+                if not client_file and _request_headers(tokens, paren):
+                    continue
                 verdict = _verdict(ctx, rel, tokens, paren, client_file)
                 line = tokens[paren].line
                 if verdict == "flag":
@@ -39,6 +58,32 @@ def run(ctx, spec):
         return finding.result(CHECK_ID, "could_not_check",
                               "Client options are built in a variable: " + ", ".join(unresolved))
     return finding.result(CHECK_ID, "passed", spec["passed_note"])
+
+
+def _server_only(rel, tokens):
+    """True for a file that can only run on a server: a Supabase Edge Function (supabase/functions/, Deno), a file
+    that uses Deno's runtime, or one that imports a server framework or a server-only module."""
+    if _SERVER_DIRS.match(rel):
+        return True
+    for i, token in enumerate(tokens):
+        if token.kind == "name" and token.value == "Deno" and i + 1 < len(tokens) and jslex.is_punct(tokens[i + 1], "."):
+            return True
+        if token.kind == "str" and i and _SERVER_MODULES.match(token.value) and (
+                tokens[i - 1].value in ("from", "import")
+                or (jslex.is_punct(tokens[i - 1], "(") and i >= 2 and tokens[i - 2].value in ("require", "import"))):
+            return True
+    return False
+
+
+def _request_headers(tokens, paren):
+    """True when the client is given the incoming request's headers (`Authorization: req.headers.get(...)`, as in
+    Supabase's Edge Function and server examples): a request only reaches code on a server."""
+    close = jslex.matching(tokens, paren)
+    for k in range(paren + 1, close - 1):
+        if tokens[k].kind == "name" and tokens[k].value in ("req", "request") and jslex.is_punct(tokens[k + 1], ".", "?.") \
+                and tokens[k + 2].value == "headers":
+            return True
+    return False
 
 
 def _finding(ctx, spec, rel, line, last_line):

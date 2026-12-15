@@ -21,6 +21,11 @@ def checkout(ref=HEAD, version="v4", extra=""):
 INSTALL = "      - run: npm ci\n"
 
 
+def typed(text, types):
+    """A pull_request_target workflow run only on these activity types."""
+    return text.replace("  pull_request_target:\n", "  pull_request_target:\n    types: %s\n" % types, 1)
+
+
 class DemoPairTest(unittest.TestCase):
     def test_vulnerable_app(self):
         result = run_check(ci_001, demo_app("vulnerable"))
@@ -78,8 +83,8 @@ class RuleTest(unittest.TestCase):
             "base_checkout": workflow("pull_request_target", "      - uses: actions/checkout@v4\n" + INSTALL),
             "nothing_runs": workflow("pull_request_target", checkout() + "      - run: |\n          cat README.md\n"
                                      "          echo \"make sure it builds\"\n          node --version\n"),
-            "label_gate": workflow("pull_request_target", checkout() + INSTALL,
-                                   "    if: contains(github.event.pull_request.labels.*.name, 'safe to test')\n"),
+            "label_gate": typed(workflow("pull_request_target", checkout() + INSTALL, "    if: contains("
+                                         "github.event.pull_request.labels.*.name, 'safe to test')\n"), "[labeled]"),
             "maintainers": workflow("issue_comment", "      - run: gh pr checkout 1\n" + INSTALL,
                                     "    if: github.event.comment.author_association == 'MEMBER'\n"),
             "same_repo": workflow("pull_request_target", checkout() + INSTALL,
@@ -201,6 +206,243 @@ class ApprovalTest(unittest.TestCase):
                 "        with: { ref: \"${{ github.event.pull_request.head.sha }}\" }\n" + INSTALL)
         with TempProject({FLOW: text}) as root:
             self.assertEqual(where(run_check(ci_001, root)), [(FLOW, 8)])
+
+
+GATE = """\
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const { data } = await github.rest.repos.getCollaboratorPermissionLevel({
+              owner: context.repo.owner, repo: context.repo.repo,
+              username: context.payload.pull_request.user.login })
+            if (!['admin', 'maintain', 'write'].includes(data.permission)) {
+              core.setFailed('only people who can write may build this')
+            }
+"""
+AUTHORIZE = "  authorize:\n    runs-on: ubuntu-latest\n    steps:\n" + GATE
+
+
+def jobs(trigger, build_steps, build_extra="", before=""):
+    """A workflow whose build job comes after the jobs in before."""
+    return ("name: pr\non:\n  %s:\njobs:\n%s  build:\n    runs-on: ubuntu-latest\n%s    steps:\n%s"
+            % (trigger, before, build_extra, build_steps))
+
+
+class PermissionStepTest(unittest.TestCase):
+    """A github-script step that fails the job unless the user may write: core.setFailed or a throw marks the step
+    failed, and later steps run only by default on success() (GitHub Docs, expressions: status check functions)."""
+
+    def outcome(self, text):
+        with TempProject({FLOW: text}) as root:
+            return run_check(ci_001, root)["outcome"]
+
+    def test_a_failing_permission_check_before_the_build_passes(self):
+        self.assertEqual(self.outcome(workflow("pull_request_target", GATE + checkout() + INSTALL)), "passed")
+        thrown = GATE.replace("core.setFailed('only people who can write may build this')", "throw new Error('no')")
+        self.assertEqual(self.outcome(workflow("pull_request_target", thrown + checkout() + INSTALL)), "passed")
+        association = ("      - uses: actions/github-script@v7\n        with:\n          script: |\n"
+                       "            const association = context.payload.comment.author_association\n"
+                       "            if (!['OWNER', 'MEMBER'].includes(association)) core.setFailed('no')\n")
+        comment = workflow("issue_comment", association + "      - run: gh pr checkout 1\n" + INSTALL)
+        self.assertEqual(self.outcome(comment), "passed")
+
+    def test_a_needed_job_that_fails_passes(self):
+        self.assertEqual(self.outcome(jobs("pull_request_target", checkout() + INSTALL, "    needs: authorize\n",
+                                           AUTHORIZE)), "passed")
+        both = "    needs: authorize\n    if: always() && needs.authorize.result == 'success'\n"
+        self.assertEqual(self.outcome(jobs("pull_request_target", checkout() + INSTALL, both, AUTHORIZE)), "passed")
+
+    def test_checks_that_do_not_stop_the_build_are_reported(self):
+        cases = {
+            "after_the_build": workflow("pull_request_target", checkout() + INSTALL + GATE),
+            "continue_on_error": workflow("pull_request_target", GATE.replace(
+                "        with:", "        continue-on-error: true\n        with:", 1) + checkout() + INSTALL),
+            "skippable": workflow("pull_request_target", GATE.replace(
+                "        with:", "        if: github.event.action == 'opened'\n        with:", 1) + checkout() + INSTALL),
+            "build_runs_always": workflow("pull_request_target", GATE + checkout()
+                                          + "      - run: npm ci\n        if: always()\n"),
+            "needed_job_ignored": jobs("pull_request_target", checkout() + INSTALL,
+                                       "    needs: authorize\n    if: always()\n", AUTHORIZE),
+            "only_logged": workflow("pull_request_target", GATE.replace(
+                "core.setFailed('only people who can write may build this')", "console.log(data.permission)")
+                + checkout() + INSTALL),
+            "unrelated_failure": workflow("pull_request_target", GATE.replace(
+                "!['admin', 'maintain', 'write'].includes(data.permission)", "context.payload.pull_request.draft")
+                + checkout() + INSTALL),
+            "in_a_comment": workflow("pull_request_target", GATE.replace(
+                "              core.setFailed", "              // core.setFailed") + checkout() + INSTALL),
+            "output_only": workflow("pull_request_target", GATE.replace(
+                "core.setFailed('only people who can write may build this')", "core.setOutput('ok', false)")
+                + checkout() + INSTALL),
+        }
+        for name, text in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.outcome(text), "failed")
+
+
+class ConditionTest(unittest.TestCase):
+    def outcome(self, text):
+        with TempProject({FLOW: text}) as root:
+            return run_check(ci_001, root)["outcome"]
+
+    def test_bot_actors_are_not_approval(self):
+        """Dependabot can be made the actor of an outsider's pull request (Synacktiv, GitHub Actions exploitation:
+        Dependabot; BoostSecurity, Weaponizing Dependabot): its author is not."""
+        for condition in ("github.actor == 'dependabot[bot]'", "github.triggering_actor == 'dependabot[bot]'",
+                          "contains(fromJSON('[\"octocat\", \"dependabot[bot]\"]'), github.actor)",
+                          "github.actor == 'dependabot[bot]' || github.event.pull_request.user.login == 'dependabot[bot]'"):
+            with self.subTest(condition):
+                self.assertEqual(self.outcome(workflow("pull_request_target", checkout() + INSTALL,
+                                                       "    if: %s\n" % condition)), "failed")
+        for condition in ("github.event.pull_request.user.login == 'dependabot[bot]'",
+                          "github.actor == 'dependabot[bot]' && github.event.pull_request.user.login == 'dependabot[bot]'",
+                          "github.actor == 'octocat'"):
+            with self.subTest(condition):
+                self.assertEqual(self.outcome(workflow("pull_request_target", checkout() + INSTALL,
+                                                       "    if: %s\n" % condition)), "passed")
+
+    def test_every_or_branch_must_be_an_approval(self):
+        same_repo = "github.event.pull_request.head.repo.full_name == github.repository"
+        reported = (same_repo + " || github.event.action == 'opened'",
+                    "(github.event.pull_request.merged == true || github.event.action == 'opened') && "
+                    "github.event.action != 'x'")
+        for condition in reported:
+            with self.subTest(condition):
+                self.assertEqual(self.outcome(workflow("pull_request_target", checkout() + INSTALL,
+                                                       "    if: %s\n" % condition)), "failed")
+        both = "(github.event.pull_request.merged == true && github.event.action == 'closed') || " + same_repo
+        self.assertEqual(self.outcome(workflow("pull_request_target", checkout() + INSTALL, "    if: %s\n" % both)),
+                         "passed")
+
+    def test_an_if_with_text_around_its_expression_is_always_true(self):
+        """GitHub reads it as a non-empty string (CodeQL, actions/if-expression-always-true)."""
+        same_repo = "github.event.pull_request.head.repo.full_name == github.repository"
+        for value in ("|\n      ${{ %s }}" % same_repo, ">\n      ${{ %s }}" % same_repo,
+                      "\" ${{ %s }}\"" % same_repo, "${{ github.event.pull_request.head.repo.fork }} == false"):
+            with self.subTest(value):
+                self.assertEqual(self.outcome(workflow("pull_request_target", checkout() + INSTALL,
+                                                       "    if: %s\n" % value)), "failed")
+        for value in ("|-\n      ${{ %s }}" % same_repo, "${{ %s }}" % same_repo, "|\n      %s" % same_repo):
+            with self.subTest(value):
+                self.assertEqual(self.outcome(workflow("pull_request_target", checkout() + INSTALL,
+                                                       "    if: %s\n" % value)), "passed")
+
+    def test_labels_count_only_on_labeled_runs(self):
+        """pull_request_target runs on opened, synchronize and reopened by default, so a label added once stands for
+        every later push (CodeQL, actions/improper-access-control)."""
+        label = "    if: contains(github.event.pull_request.labels.*.name, 'safe to test')\n"
+        text = workflow("pull_request_target", checkout() + INSTALL, label)
+        self.assertEqual(self.outcome(text), "failed")
+        self.assertEqual(self.outcome(typed(text, "[labeled, synchronize]")), "failed")
+        self.assertEqual(self.outcome(typed(text, "[labeled]")), "passed")
+        self.assertEqual(self.outcome(workflow("pull_request_target", checkout() + INSTALL,
+                                               "    if: github.event.label.name == 'safe to test'\n")), "passed")
+
+    def test_other_events_in_the_same_workflow(self):
+        both = "pull_request:\n  pull_request_target"
+        self.assertEqual(self.outcome(workflow(both, checkout() + INSTALL,
+                                               "    if: github.event_name == 'pull_request'\n")), "passed")
+        self.assertEqual(self.outcome(workflow(both, checkout() + INSTALL,
+                                               "    if: github.event_name != 'pull_request_target'\n")), "passed")
+        self.assertEqual(self.outcome(workflow(both, checkout() + INSTALL,
+                                               "    if: github.event_name == 'pull_request_target'\n")), "failed")
+        self.assertEqual(self.outcome(workflow("workflow_run:\n  pull_request_target", checkout() + INSTALL,
+                                               "    if: github.event_name != 'pull_request_target'\n")), "failed")
+
+    def test_a_job_that_runs_after_its_gate_fails(self):
+        gate = "  authorize:\n    environment: external\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n"
+        for condition in ("always()", "${{ !cancelled() }}", "failure()"):
+            with self.subTest(condition):
+                self.assertEqual(self.outcome(jobs("pull_request_target", checkout() + INSTALL,
+                                                   "    needs: authorize\n    if: %s\n" % condition, gate)), "failed")
+
+
+class FollowTest(unittest.TestCase):
+    def check(self, files):
+        with TempProject(files) as root:
+            return run_check(ci_001, root)
+
+    CALLER = ("name: pr\non: pull_request_target\njobs:\n  call:\n    uses: %s\n"
+              "    with:\n      sha: ${{ github.event.pull_request.head.sha }}\n    secrets: inherit\n")
+    BUILD = ("name: build\non:\n  workflow_call:\n    inputs:\n      ref:\n        type: string\njobs:\n"
+             "  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n"
+             "        with:\n          ref: ${{ inputs.ref }}\n      - run: npm ci\n")
+
+    def test_reusable_workflows_are_followed_more_than_one_hop(self):
+        middle = ("name: mid\non:\n  workflow_call:\n    inputs:\n      sha:\n        type: string\njobs:\n"
+                  "  go:\n    uses: ./.github/workflows/build.yml\n    with:\n      ref: ${{ inputs.sha }}\n")
+        result = self.check({FLOW: self.CALLER % "./.github/workflows/mid.yml", ".github/workflows/mid.yml": middle,
+                             ".github/workflows/build.yml": self.BUILD})
+        self.assertEqual(where(result), [(".github/workflows/build.yml", 13)])
+        loop = "name: loop\non:\n  workflow_call:\njobs:\n  again:\n    uses: ./.github/workflows/loop.yml\n"
+        self.assertEqual(self.check({FLOW: self.CALLER % "./.github/workflows/loop.yml",
+                                     ".github/workflows/loop.yml": loop})["outcome"], "passed")
+
+    def test_a_workflow_it_cannot_read_is_could_not_check(self):
+        for uses in ("octo-org/shared/.github/workflows/build.yml@v1", "./.github/workflows/missing.yml"):
+            with self.subTest(uses):
+                result = self.check({FLOW: self.CALLER % uses})
+                self.assertEqual(result["outcome"], "could_not_check")
+                self.assertIn(uses, result["reason"])
+        gated = (self.CALLER % "octo-org/shared/.github/workflows/build.yml@v1").replace(
+            "    uses:", "    environment: external\n    uses:")
+        self.assertEqual(self.check({FLOW: gated})["outcome"], "passed")
+        plain = (self.CALLER % "octo-org/shared/.github/workflows/build.yml@v1").replace(
+            "pull_request_target", "pull_request")
+        self.assertEqual(self.check({FLOW: plain})["outcome"], "passed")
+
+    def test_local_composite_actions_are_followed(self):
+        flow = ("name: pr\non: pull_request_target\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n"
+                "      - uses: actions/checkout@v4\n      - uses: ./.github/actions/pr-build\n%s")
+        action = ("name: pr build\nruns:\n  using: composite\n  steps:\n    - uses: actions/checkout@v4\n"
+                  "      with:\n        ref: %s\n    - run: npm ci\n      shell: bash\n")
+        path = ".github/actions/pr-build/action.yml"
+        result = self.check({FLOW: flow % "", path: action % HEAD})
+        self.assertEqual(where(result), [(path, 7)])
+        self.assertIn("runs the local action %s" % path, result["findings"][0]["trace"][1]["text"])
+        given = flow % "        with:\n          sha: ${{ github.event.pull_request.head.sha }}\n"
+        self.assertEqual(where(self.check({FLOW: given, path: action % "${{ inputs.sha }}"})), [(path, 7)])
+        self.assertEqual(self.check({FLOW: flow % "", path: action % "main"})["outcome"], "passed")
+        self.assertEqual(self.check({FLOW: (flow % "").replace("pull_request_target", "pull_request"),
+                                     path: action % HEAD})["outcome"], "passed")
+
+
+class MoreShapesTest(unittest.TestCase):
+    def outcome(self, text):
+        with TempProject({FLOW: text}) as root:
+            return run_check(ci_001, root)["outcome"]
+
+    def test_tools_and_actions_that_run_the_checkout(self):
+        """GitHub's CodeQL list of poisonable commands and actions (poisonable_steps.json)."""
+        for step in ("      - run: pre-commit run --all-files\n", "      - run: terraform plan\n",
+                     "      - run: java -jar build/tool.jar\n", "      - run: sed -f fix.sed out.txt\n",
+                     "      - uses: pre-commit/action@v3.0.1\n",
+                     "      - uses: ruby/setup-ruby@v1\n        with:\n          bundler-cache: true\n"):
+            with self.subTest(step):
+                self.assertEqual(self.outcome(workflow("pull_request_target", checkout() + step)), "failed")
+        for step in ("      - run: java -version\n", "      - run: sed -i s/a/b/ out.txt\n",
+                     "      - uses: ruby/setup-ruby@v1\n"):
+            with self.subTest(step):
+                self.assertEqual(self.outcome(workflow("pull_request_target", checkout() + step)), "passed")
+        into = checkout(extra="          path: pr\n")
+        self.assertEqual(self.outcome(workflow("pull_request_target", into + "      - uses: pre-commit/action@v3.0.1\n")),
+                         "passed")
+
+    def test_refs_passed_through_env(self):
+        shell = ("      - uses: actions/checkout@v4\n      - run: |\n          git fetch origin \"$HEAD_SHA\"\n"
+                 "          git checkout \"$HEAD_SHA\"\n          npm ci\n        env:\n"
+                 "          HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n")
+        self.assertEqual(self.outcome(workflow("pull_request_target", shell)), "failed")
+        job_env = "    env:\n      SHA: %s\n"
+        by_env = checkout("${{ env.SHA }}") + INSTALL
+        self.assertEqual(self.outcome(workflow("pull_request_target", by_env, job_env % HEAD)), "failed")
+        self.assertEqual(self.outcome(workflow("pull_request_target", by_env, job_env % "${{ github.sha }}")), "passed")
+
+    def test_more_workflow_run_refs(self):
+        for ref in ("${{ github.event.workflow_run.head_commit.id }}",
+                    "${{ github.event.workflow_run.pull_requests[0].head.sha }}"):
+            with self.subTest(ref):
+                self.assertEqual(self.outcome(workflow("workflow_run", checkout(ref) + INSTALL)), "failed")
 
 
 if __name__ == "__main__":

@@ -60,6 +60,29 @@ class CommandTest(unittest.TestCase):
             shutil.rmtree(here, ignore_errors=True)
             shutil.rmtree(elsewhere, ignore_errors=True)
 
+
+    def test_the_cli_is_never_taken_from_a_folder_inside_the_project(self):
+        """PATH can name a folder of the project in full (direnv, an npm script): a file there is passed over."""
+        project = tempfile.mkdtemp(prefix="stillopen-project-")
+        name = "supabase.cmd" if os.name == "nt" else "supabase"
+        folder = os.path.join(project, "bin")
+        os.makedirs(folder)
+        path = os.path.join(folder, name)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("echo fake\n")
+        os.chmod(path, 0o755)
+        old = os.getcwd()
+        try:
+            os.chdir(project)
+            with mock.patch.dict(os.environ, {"PATH": folder}):
+                runner = base.Runner()
+                self.assertIsNone(runner.which("supabase"))
+                with self.assertRaisesRegex(CollectError, "inside the project"):
+                    runner.run(["supabase", "--version"])
+        finally:
+            os.chdir(old)
+            shutil.rmtree(project, ignore_errors=True)
+
     def test_days_newest_first(self):
         self.assertEqual(supabase.days(START, START + 2 * 86400 + 600), [
             (START + 2 * 86400 - 86400 + 600, START + 2 * 86400 + 600), (START + 600, START + 86400 + 600),
@@ -101,6 +124,29 @@ class CollectTest(unittest.TestCase):
         self.assertEqual((first["bytes"], first["sha256"]), (len(data), hashlib.sha256(data).hexdigest()))
         with open(os.path.join(self.out, ".gitignore"), encoding="utf-8") as handle:
             self.assertIn("*", handle.read().splitlines())
+
+
+    def test_a_gitignore_the_project_shipped_is_replaced(self):
+        """No file in the project decides whether the raw logs reach git: a .gitignore that says anything but * is
+        replaced before a log is written."""
+        for shipped in ("!*\n", "", "# keep\n*.tmp\n"):
+            with self.subTest(shipped):
+                with open(os.path.join(self.out, ".gitignore"), "w", encoding="utf-8") as handle:
+                    handle.write(shipped)
+                self.collect(FakeRunner(supabase_handler(lambda service, a, b: 1)))
+                with open(os.path.join(self.out, ".gitignore"), encoding="utf-8") as handle:
+                    lines = [line.strip() for line in handle if line.strip() and not line.startswith("#")]
+                self.assertEqual(lines, ["*"])
+
+    def test_a_gitignore_that_is_a_link_stops_the_run(self):
+        path = os.path.join(self.out, ".gitignore")
+        with open(path, "w", encoding="utf-8") as handle:     # stands for a link: link_at says it is one
+            handle.write("!*\n")
+        real = base.outfile.link_at
+        with mock.patch.object(base.outfile, "link_at", lambda name: os.path.abspath(name) == path or real(name)):
+            with self.assertRaises(base.outfile.LinkedOutput):
+                self.collect(FakeRunner(supabase_handler(lambda service, a, b: 1)))
+        self.assertFalse(os.path.isdir(os.path.join(self.out, "supabase-auth")), "no log was written")
 
     def test_full_windows_are_halved(self):
         busy = lambda service, a, b: (b - a) * 2500 // 86400 if service == "auth" else 0  # noqa: E731

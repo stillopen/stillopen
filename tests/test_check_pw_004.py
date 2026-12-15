@@ -60,5 +60,39 @@ class RuleTest(unittest.TestCase):
                          {"requirePro", "hasAccess", "withSubscription", "redactPremium"})
 
 
+class ReadingTest(unittest.TestCase):
+    """The review of PW-004: what counts is the guard on reading, in each route's GET."""
+
+    GET = "export async function GET(req, { params }) {\n  const user = await getUser(req);\n%s  return one(params.id);\n}\n"
+    LIST = "export async function GET(req) {\n  const user = await getUser(req);\n%s  return list();\n}\n"
+    POST = "export async function POST(req) {\n  const user = await getUser(req);\n%s  return make();\n}\n"
+
+    def outcome(self, listing, detail):
+        with TempProject({"app/api/projects/route.ts": listing, "app/api/projects/[id]/route.ts": detail}) as root:
+            return run_check(pw_004, root)["outcome"]
+
+    def test_a_plan_limit_on_creating_guards_no_reading(self):
+        self.assertEqual(self.outcome(self.LIST % "" + self.POST % "  await checkPlanLimit(user);\n", self.GET % ""),
+                         "passed")
+        self.assertEqual(self.outcome(self.LIST % "  requirePro(user);\n" + self.POST % "  await checkPlanLimit(user);\n",
+                                      self.GET % ""), "failed", "the list's GET still guarded")
+
+    def test_the_detail_routes_get_is_what_counts(self):
+        guarded = self.LIST % "  requirePro(user);\n"
+        self.assertEqual(self.outcome(guarded, self.POST % ""), "passed", "no GET: nothing to read")
+        delete = "export async function DELETE(req) {\n  requirePro(await getUser(req));\n}\n"
+        self.assertEqual(self.outcome(guarded, self.GET % "" + delete), "failed", "a guard only on DELETE")
+        helper = self.GET % "  await load(user);\n" + "async function load(u) {\n  requirePro(u);\n}\n"
+        self.assertEqual(self.outcome(guarded, helper), "passed", "a guard in a function of the file it calls")
+        wrapped = ("export const GET = withSubscription(async (req, { params }) => {\n  return one(params.id);\n});\n")
+        self.assertEqual(self.outcome(guarded, wrapped), "passed", "a wrapper on the export")
+
+    def test_guards_reached_from_the_lists_get(self):
+        helper = self.LIST % "  await gate(user);\n" + "async function gate(u) {\n  requireSubscription(u);\n}\n"
+        self.assertEqual(self.outcome(helper, self.GET % ""), "failed")
+        wrapped = "export const GET = withSubscription(async (req) => {\n  return list();\n});\n"
+        self.assertEqual(self.outcome(wrapped, self.GET % ""), "failed")
+
+
 if __name__ == "__main__":
     unittest.main()

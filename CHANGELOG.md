@@ -46,7 +46,10 @@ Version `0.1.0-dev`, the work towards the first release, 0.1.0. It needs Python 
 - **The report.** `audit.py` runs every check that applies and writes one offline HTML file with two ways in:
   Plain, what to fix first in plain words, and Security, every finding with its code, trace, live evidence,
   references, Sigma rule and log hits, with an evidence explorer that filters every hit and exports it to CSV. It
-  prints, follows your light or dark setting, and its content security policy blocks every network request.
+  prints, follows your light or dark setting, and its content security policy blocks every network request and,
+  through Trusted Types, any parsing of text as HTML. Characters that change how text reads (bidirectional
+  overrides, zero-width and tag characters, control characters) are shown by name, on the page and in what it
+  copies, so a file name or a log line cannot pass for something else.
 - **Safety and privacy.**
   - Read only: the tool never edits code and never writes to a provider, and every provider command is read-only.
   - Consent: Claude asks before each provider, each probe and each log collection.

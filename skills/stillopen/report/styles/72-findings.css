@@ -46,7 +46,8 @@
 .vx-step.is-bad { border-left-color: var(--vx-ink); }
 .vx-step-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 10px; margin-bottom: 8px; }
 .vx-step-n { font-family: var(--mono); font-size: 11px; color: var(--vx-dim); }
-.vx-step-text { font-size: 14px; }
+/* A step names routes and files from the project: a long one wraps instead of widening the page. */
+.vx-step-text { font-size: 14px; min-width: 0; overflow-wrap: anywhere; }
 .vx-step-time { font-family: var(--mono); font-size: 11px; color: var(--vx-dim); margin-left: auto; }
 .vx-tag-ink { border-color: var(--vx-ink); color: var(--vx-ink); }
 .vx-searched { margin: 8px 0 0; font-size: 13px; line-height: 1.55; color: var(--vx-mid); }
@@ -57,7 +58,7 @@
 .vx-prompt { border: 1px solid var(--vx-line); padding: 12px 14px; }
 .vx-prompt-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .vx-prompt-text { display: block; margin-top: 10px; font-family: var(--mono); font-size: 12.5px; line-height: 1.6;
-  white-space: pre-wrap; color: var(--vx-ink); }
+  white-space: pre-wrap; overflow-wrap: anywhere; color: var(--vx-ink); }
 .vx-list { margin: 0; padding-left: 20px; font-size: 14px; line-height: 1.6; color: var(--vx-mid); }
 .vx-refs a { color: var(--vx-ink); }
 .vx-logstatus { display: flex; flex-direction: column; gap: 4px; font-size: 14px; line-height: 1.55; }

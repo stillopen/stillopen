@@ -52,7 +52,7 @@ Also look for Vercel (`vercel.json`, `.vercel/project.json`) and a GitHub remote
 
 ### 3. Provider settings (optional)
 
-Thirteen checks read provider settings: Supabase auth and database, Stripe webhook endpoints, Vercel deployment protection, GitHub repository settings, and the domain's public DNS records (SPF, DMARC, CNAME and CAA). For each provider the project uses, offer to read them. Follow `references/snapshots.md` exactly: it has the read-only commands, what each needs, and what to show the user before asking.
+Fifteen checks read provider settings: Supabase auth and database, Stripe webhook endpoints, Vercel deployment protection, GitHub repository settings, and the domain's public DNS records (SPF, DMARC, CNAME and CAA). For each provider the project uses, offer to read them. Follow `references/snapshots.md` exactly: it has the read-only commands, what each needs, and what to show the user before asking.
 
 Offer the DNS reading whenever the code names a domain of the app's own, such as its site address or the address its emails come from. Run `dnslookup.py --dry-run` first (its section in `references/snapshots.md`), show the user the names it found, and name the resolver that will be asked: `cloudflare-dns.com`, or `dns.google` with `--resolver google`. That host learns which names were asked about. Add `--name` only for hostnames the user gives you, and never guess subdomains.
 

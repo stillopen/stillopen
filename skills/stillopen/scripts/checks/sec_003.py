@@ -5,9 +5,11 @@
   lockfiles, vendored code or images), or matches every path. Both the [allowlist] table
   and the newer [[allowlists]] tables are read, per-rule allowlists included;
 - ci: a CI step that runs gitleaks, trufflehog, detect-secrets or ggshield but cannot fail
-  the build: continue-on-error, `|| true`, `--exit-code 0`, `if: false`, or trufflehog run
+  the build: continue-on-error, `|| true`, `--exit-code 0`, `if: false`, trufflehog run
   from the command line without --fail (it exits 0 on findings without it; the official
-  action passes --fail).
+  action passes --fail), or the scanner piped into another command (`gitleaks detect | tee
+  log`) by a shell without pipefail: GitHub's default on Linux and macOS, `bash -e {0}`,
+  and `sh`, but not `shell: bash`, which adds `-o pipefail` (_pipefail).
 """
 import re
 
@@ -27,6 +29,8 @@ _FAIL_FLAG = re.compile(r"--fail(?![-\w])")
 _LOCKFILES = frozenset(("package-lock.json", "yarn.lock", "pnpm-lock.yaml", "poetry.lock", "Pipfile.lock",
                         "Cargo.lock", "go.sum", "composer.lock", "Gemfile.lock"))
 _SWALLOW = re.compile(r"\|\|\s*(?:true|:|exit\s+0)\b|;\s*exit\s+0\b")
+_PIPE = re.compile(r"(?<!\|)\|(?!\|)")
+_QUOTED = re.compile(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"")
 _PLAIN = {
     "allowlist": dict(
         headline="Your secret scanner skips files that can hold secrets",
@@ -37,6 +41,9 @@ _PLAIN = {
         risk="Your CI runs a secret scanner but carries on whatever it finds, so a committed key does not stop the "
              "change."),
 }
+_PLAIN["pipe"] = dict(_PLAIN["ci"], fix_prompt=(
+    "Fix {check_id}: in {path} line {line}, let the scan step fail the build: set `shell: bash` on the step, which "
+    "GitHub runs with pipefail, or stop piping the scanner's output into another command."))
 
 
 def run(ctx, spec):
@@ -139,6 +146,58 @@ def _scanner(step):
     return None, None
 
 
+def _piped(run_text, name):
+    """True when a scanner's command line pipes its output into another command (`gitleaks detect | tee log`), quoted
+    text aside, so the pipeline's exit code is the last command's."""
+    pattern = re.compile(r"(?:^|[\s;&|(/])%s(?:\s|$)" % re.escape(name))
+    for line in run_text.split("\n"):
+        found = pattern.search(line)
+        if found and _PIPE.search(_QUOTED.sub("''", line[found.end():])):
+            return True
+    return False
+
+
+def _shell(doc, job, step):
+    """The shell a run step uses: its own, else its job's defaults.run.shell, else the workflow's."""
+    for node in (step, job, doc):
+        value = node.get("shell")
+        if node is not step:
+            defaults = workflows.as_map(node.get("defaults"))
+            run = workflows.as_map(defaults.get("run")) if defaults is not None else None
+            value = run.get("shell") if run is not None else None
+        if value is not None and value.text().strip():
+            return value.text().strip()
+    return None
+
+
+def _scalars(node):
+    if node is None:
+        return []
+    if node.kind == "scalar":
+        return [node.text()]
+    return [text for item in node.items() for text in _scalars(item[1] if isinstance(item, tuple) else item)]
+
+
+def _pipefail(doc, job, step):
+    """True when a step's pipelines fail with any command in them, or the analysis cannot say they do not. GitHub's
+    shells (workflow syntax, jobs.<job_id>.steps[*].shell): `bash` runs `bash --noprofile --norc -eo pipefail {0}`;
+    `sh` runs `sh -e {0}`, and so does a Linux or macOS runner's default, `bash -e {0}`, both without pipefail. pwsh,
+    PowerShell (the Windows default), cmd, python and other shells are not read as hiding the scanner's code. A
+    script that sets pipefail itself, or reads PIPESTATUS, counts too."""
+    script = step.get("run").text() if step.get("run") is not None else ""
+    if "pipefail" in script or "PIPESTATUS" in script:
+        return True
+    shell = _shell(doc, job, step)
+    if shell is None:
+        runs_on = " ".join(_scalars(job.get("runs-on"))).lower()
+        return "windows" in runs_on
+    if shell == "bash" or "pipefail" in shell:
+        return True
+    words = shell.split()
+    program = words[0].rsplit("/", 1)[-1] if words else ""
+    return not (shell == "sh" or ("{0}" in shell and program in ("bash", "sh", "dash", "zsh")))
+
+
 def _ci(ctx, spec, rel, doc):
     findings = []
     for job_id, job in workflows.jobs(doc):
@@ -147,7 +206,7 @@ def _ci(ctx, spec, rel, doc):
             name, run_text = _scanner(step)
             if name is None:
                 continue
-            reason, line = None, None
+            reason, line, plain = None, None, _PLAIN["ci"]
             if step.get("continue-on-error") is not None and step.get("continue-on-error").text() == "true":
                 reason, line = "continue-on-error is set, so its result is ignored", step.key_line("continue-on-error")
             elif job_ignores:
@@ -160,6 +219,10 @@ def _ci(ctx, spec, rel, doc):
                 reason, line = "--exit-code 0 makes it succeed even when it finds secrets", step.key_line("run")
             elif run_text is not None and name == "trufflehog" and not _FAIL_FLAG.search(run_text):
                 reason, line = "trufflehog exits 0 on findings unless --fail is given", step.key_line("run")
+            elif run_text is not None and _piped(run_text, name) and not _pipefail(doc, job, step):
+                reason, line = ("its output is piped into another command and the shell runs without pipefail, so "
+                                "the step gets that command's exit code"), step.key_line("run")
+                plain = _PLAIN["pipe"]
             if reason is None:
                 continue
             here = ctx.location(rel, line)
@@ -168,5 +231,5 @@ def _ci(ctx, spec, rel, doc):
                 actually="The %s step in job %s of %s cannot fail the build: %s." % (name, job_id, rel, reason),
                 trace_steps=[trace.step("flaw", "The %s scan cannot fail the build: %s" % (name, reason), here),
                              trace.step("impact", "A change that commits a key still goes through")],
-                **_PLAIN["ci"]))
+                **plain))
     return findings

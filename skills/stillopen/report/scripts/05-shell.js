@@ -181,8 +181,8 @@
 
   SO.register(function topbar() {
     /* On paper the top bar is gone, so each printed page names the report, the app and the date. */
-    document.getElementById("print-head").textContent = ["stillopen", R.run.app_name,
-      SO.localTime(R.run.generated_at, false)].join(" / ");
+    document.getElementById("print-head").textContent = SO.shown(["stillopen", R.run.app_name,
+      SO.localTime(R.run.generated_at, false)].join(" / "));
     var bar = document.getElementById("topbar");
     var left = SO.el("div", "vx-bar-left");
     SO.add(left, logo(), SO.el("span", "vx-chip", R.run.app_name),
@@ -203,7 +203,7 @@
 
   SO.selftests.push(
     {name: "door: headline and both choices", run: function () {
-      return document.getElementById("door-title").textContent === V.door.headline &&
+      return document.getElementById("door-title").textContent === SO.shown(V.door.headline) &&
         document.querySelectorAll(".vx-door-choice").length === 2;
     }},
     {name: "shell: a pick is remembered", run: function () {

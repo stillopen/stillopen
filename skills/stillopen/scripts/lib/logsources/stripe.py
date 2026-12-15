@@ -31,7 +31,7 @@ import json
 
 from lib import redact
 from lib.fieldpath import dig, leaves
-from lib.logsources.base import Source, as_int, clean, pick, plain_id
+from lib.logsources.base import Source, as_int, clean, pick, plain_id, record_text
 from lib.timeparse import parse_time
 
 _PRICE_LISTS = ("data.object.items.data", "data.object.lines.data", "data.object.line_items.data")
@@ -301,7 +301,7 @@ class Activity(Source):
         except (ValueError, RecursionError):
             return redact.redact_text(text)
         hidden = hide_all(value)
-        return text if hidden == value else json.dumps(hidden, sort_keys=True)
+        return text if hidden == value else record_text(hidden)
 
     def unwrap(self, value):
         if isinstance(value, list):

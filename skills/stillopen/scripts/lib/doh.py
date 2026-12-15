@@ -25,8 +25,16 @@ import collections
 import http.client
 import json
 import re
+import socket
 import ssl
+import threading
 from urllib.parse import quote, urlsplit
+
+
+def error_kind(exc):
+    """The name an error is reported by. Python 3.9's socket.timeout is its own class, named "timeout"; from 3.10 it
+    is TimeoutError, so a timeout is named TimeoutError on every version."""
+    return "TimeoutError" if isinstance(exc, socket.timeout) else type(exc).__name__
 
 RESOLVERS = {"cloudflare": "https://cloudflare-dns.com/dns-query", "google": "https://dns.google/resolve"}
 TYPES = {"A": 1, "NS": 2, "CNAME": 5, "SOA": 6, "MX": 15, "TXT": 16, "AAAA": 28, "CAA": 257}
@@ -35,6 +43,7 @@ RCODES = {0: "NOERROR", 1: "FORMERR", 2: "SERVFAIL", 3: "NXDOMAIN", 4: "NOTIMP",
 MAX_QUERIES = 120
 MAX_LOOKUPS = 10        # SPF's limit on DNS lookups (RFC 7208, 4.6.4)
 MAX_BODY = 256 * 1024
+DEADLINE = 30.0     # seconds for one question, connecting and reading the answer included
 USER_AGENT = "stillopen-dnslookup/0.1 (read-only)"
 # Public suffixes of two labels, under which the registrable domain has three: the common second-level suffixes of
 # country domains. A name under a suffix missing here gets a registrable domain one label too short, which exists,
@@ -496,6 +505,9 @@ def gather(hosts, mail, ask, limit=MAX_QUERIES):
             asker.put(host, "CNAME")
             asker.put(host, "A")
             chain = Table(asker.rows).chain(host)
+            if chain is not None and chain.hops and normal_name(chain.end).endswith(".azurewebsites.net"):
+                # App Service's domain verification ID, which keeps another subscription from taking the host
+                asker.put("asuid." + normal_name(host), "TXT")
             if chain is None or not chain.hops or chain.addresses or not public_tld(chain.end):
                 continue
             base = registrable(chain.end)
@@ -532,22 +544,44 @@ class Resolver:
     def fetch(self, name, kind):
         """(the resolver's answer as JSON, its row). Raises Stop when the resolver cannot be reached and Failed
         when it answers something that is not an answer to this question."""
+        port = self.port or (443 if self.scheme == "https" else 80)     # never read from an IPv6 address's last group
         if self.scheme == "https":
-            conn = http.client.HTTPSConnection(self.host, self.port, timeout=self.timeout,
+            conn = http.client.HTTPSConnection(self.host, port, timeout=self.timeout,
                                                context=ssl.create_default_context())
         else:
-            conn = http.client.HTTPConnection(self.host, self.port, timeout=self.timeout)
+            conn = http.client.HTTPConnection(self.host, port, timeout=self.timeout)
+        cut, response, failure = [], None, None
+        timer = threading.Timer(DEADLINE, _cut, args=(conn, cut))     # one deadline for the whole question
+        timer.daemon = True
         try:
+            timer.start()
             conn.request("GET", self.path_for(name, kind), headers={"accept": "application/dns-json",
                                                                     "User-Agent": USER_AGENT})
             response = conn.getresponse()
             body = response.read(MAX_BODY + 1)
             status = response.status
         except (OSError, http.client.HTTPException) as exc:
-            raise Stop("%s could not be reached (%s)" % (self.host, type(exc).__name__))
+            failure = "%s could not be reached (%s)" % (self.host, error_kind(exc))
         finally:
+            timer.cancel()
+            if response is not None:
+                response.close()
             conn.close()
+        if cut:
+            raise Stop("%s took more than %d seconds to answer" % (self.host, DEADLINE))
+        if failure is not None:
+            raise Stop(failure)
         return checked(self.host, status, body, name, kind)
+
+
+def _cut(conn, flag):
+    """The deadline passed: close the connection under the question, so a slow answer ends."""
+    flag.append(True)
+    if conn.sock is not None:
+        try:
+            conn.sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
 
 
 def checked(host, status, body, name, kind):

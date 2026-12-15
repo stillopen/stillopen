@@ -10,8 +10,9 @@ The body is a whole-body read (`await req.json()`, `req.body`, a FastAPI dict bo
 `await request.json()`), the rest of one (`const { id, ...rest } = body`), or a local made
 from one just before (`const changes = { ...body, updated_at }`, `data = changes.model_dump()`).
 A body that passes through a schema's parse first is a new value and is not followed (Zod
-drops keys it does not declare). Keys written after a spread, and a model_dump's exclude
-set, cannot come from the visitor and are not counted. It is reported when the target
+drops keys it does not declare). Keys written after a spread, the keys a rest element's
+siblings take out (`const { plan, role, ...changes } = body`), a model_dump's exclude set and
+the fields its include set leaves out cannot come from the visitor and are not counted. It is reported when the target
 still has server-owned columns: paid columns (as in PAY-008), role and admin columns, owner
 and tenant columns (as in PW-011), Stripe ids and verified flags. For a Pydantic model, the
 model must declare such a field itself. The table's columns come from the Supabase
@@ -64,11 +65,15 @@ def run(ctx, spec):
         if routedata.admin_only(ctx, handler):
             continue
         reads = routedata.request_reads(ctx, handler)
-        raw = {name for read in reads if (read.key == "*" or read.key.startswith("*")) and not read.wrapped
-               for name in read.names}
+        raw = {}        # {name holding the body: the keys taken out of it (the siblings of a rest element)}
+        for read in reads:
+            if (read.key == "*" or read.key.startswith("*")) and not read.wrapped:
+                for name in read.names:
+                    raw[name] = raw[name] & read.without if name in raw else set(read.without)
         if handler.language == "py":
-            raw |= {read.names[0] for read in reads if read.node is not None and isinstance(read.node, ast.arg)
-                    and _dict_body(read.node)}
+            for read in reads:
+                if read.node is not None and isinstance(read.node, ast.arg) and _dict_body(read.node):
+                    raw[read.names[0]] = set()
             sinks = _py_sinks(ctx, handler, raw, reads, models, orm)
         else:
             sinks = _js_sinks(ctx, handler, raw)
@@ -188,26 +193,31 @@ def _constants(node):
 def _py_body(node, raw, params, models, assigns, depth=0):
     """(description, declared columns or None, keys that cannot come from the visitor) for a request body, else None."""
     if isinstance(node, ast.Name) and node.id in raw:
-        return "the request body (%s)" % node.id, None, set()
+        return "the request body (%s)" % node.id, None, set(raw[node.id])
     if isinstance(node, ast.Name) and node.id in assigns and depth == 0:
         return _py_body(assigns[node.id], raw, params, models, assigns, depth + 1)
     if isinstance(node, ast.Dict):
         for index, (key, value) in enumerate(zip(node.keys, node.values)):
             if key is None and isinstance(value, ast.Name) and value.id in raw:
                 later = {k.value for k in node.keys[index + 1:] if isinstance(k, ast.Constant)}
-                return "the request body spread into a dict", None, later
+                return "the request body spread into a dict", None, later | raw[value.id]
         return None
     if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in ("model_dump", "dict") \
             and isinstance(node.func.value, ast.Name) and node.func.value.id in params:
         arg = params[node.func.value.id]
-        excluded = set()
+        excluded, included = set(), None
         for kw in node.keywords:
             if kw.arg == "exclude":
                 excluded = _constants(kw.value)
+            elif kw.arg == "include" and isinstance(kw.value, (ast.Set, ast.List, ast.Tuple, ast.Dict)) \
+                    and _constants(kw.value):
+                included = _constants(kw.value)     # only these fields are dumped (a literal; else not known)
         for model in [handlers._name(n) for n in ast.walk(arg.annotation)] if arg.annotation is not None else ():
             for _rel, cls in models.get(model, ()):
                 declared = [item.target.id for item in cls.body
                             if isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name)]
+                if included is not None:
+                    excluded = excluded | {c for c in declared if c not in included}
                 high, owner, other = server_owned([c for c in declared if c not in excluded])
                 if high or owner or other:
                     return "the %s model, which accepts %s" % (model, _and((high + owner + other)[:3])), declared, \
@@ -267,28 +277,33 @@ def _js_table(tokens, match, dot):
 
 
 def _is_raw(tokens, a, b, raw):
-    """True when tokens[a:b] is a raw body: a raw name, or req.body."""
+    """The keys taken out of it when tokens[a:b] is a raw body (a raw name, or req.body), else None."""
     if b - a == 1 and tokens[a].kind == "name" and tokens[a].value in raw:
-        return True
-    return b - a == 3 and tokens[a].value in ("req", "request") and jslex.is_punct(tokens[a + 1], ".") \
-        and tokens[a + 2].value == "body"
+        return set(raw[tokens[a].value])
+    if b - a == 3 and tokens[a].value in ("req", "request") and jslex.is_punct(tokens[a + 1], ".") \
+            and tokens[a + 2].value == "body":
+        return set()
+    return None
 
 
 def _js_body(tokens, match, a, b, raw, start, before, depth=0):
     """(description, keys that cannot come from the visitor) when tokens[a:b] is the request body, else None."""
-    if _is_raw(tokens, a, b, raw):
-        return "the request body (%s)" % "".join(t.value for t in tokens[a:b]), set()
-    if b - a >= 3 and jslex.is_punct(tokens[a], "[") and _is_raw(tokens, a + 1, b - 1, raw):
-        return "the request body (%s)" % "".join(t.value for t in tokens[a + 1:b - 1]), set()
+    taken = _is_raw(tokens, a, b, raw)
+    if taken is not None:
+        return "the request body (%s)" % "".join(t.value for t in tokens[a:b]), taken
+    taken = _is_raw(tokens, a + 1, b - 1, raw) if b - a >= 3 and jslex.is_punct(tokens[a], "[") else None
+    if taken is not None:
+        return "the request body (%s)" % "".join(t.value for t in tokens[a + 1:b - 1]), taken
     if jslex.is_punct(tokens[a], "{") and a in match:
         close = match[a]
         for k in range(a + 1, close):
             if jslex.is_punct(tokens[k], "...") and jslex.is_punct(tokens[k - 1], "{", ","):
                 stop = jslex.scan_to_comma(tokens, k + 1, close)
-                if _is_raw(tokens, k + 1, stop, raw):
+                taken = _is_raw(tokens, k + 1, stop, raw)
+                if taken is not None:
                     entries = jslex.object_entries(tokens, a, b) or {}
                     later = {key for key, (s, _e) in entries.items() if s > k}
-                    return "the request body spread into an object", later
+                    return "the request body spread into an object", later | taken
         return None
     if b - a == 1 and tokens[a].kind == "name" and depth == 0:
         name = tokens[a].value

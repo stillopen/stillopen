@@ -133,6 +133,12 @@
         "type": "A"
       },
       {
+        "answer": [],
+        "name": "asuid.status.acme-insights.example",
+        "status": 3,
+        "type": "TXT"
+      },
+      {
         "answer": [
           {
             "data": "app.acme-insights.example",

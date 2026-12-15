@@ -5,8 +5,11 @@ Comments are dropped. String and template-literal text becomes "str" tokens, and
 only in a comment or a string therefore never looks like code to a check.
 
 Token kinds: name, num, str, regex, punct. Lines are 1-based.
-Known limits: a quote inside JSX text opens a string that ends at the end of that
-line; `/` after `}` is read as the start of a regular expression.
+An apostrophe inside a word (Don't, it's in JSX text) is skipped: in code, no string can
+follow a plain name with nothing between them.
+Known limits: another quote inside JSX text (`<p>'quoted'</p>`) opens a string that ends at
+the end of that line; `/` after `}` is read as the start of a regular expression, and `/`
+after the `)` of an if or while condition as a division.
 """
 import collections
 
@@ -27,6 +30,8 @@ _REGEX_AFTER_WORDS = frozenset((
     "return", "typeof", "instanceof", "in", "of", "new", "delete", "void", "throw",
     "case", "do", "else", "await", "yield",
 ))
+# Words a string may follow with no space between (return'x', import a from'x', in minified code).
+_STRING_AFTER_WORDS = _REGEX_AFTER_WORDS | frozenset(("from", "import", "export"))
 
 
 def _id_start(ch):
@@ -77,6 +82,10 @@ def tokenize(src):
             end = n if end < 0 else end + 2
             line += src.count("\n", i, end)
             i = end
+            continue
+        if ch == "'" and tokens and tokens[-1].kind == "name" and _id_char(src[i - 1]) \
+                and tokens[-1].value not in _STRING_AFTER_WORDS and i + 1 < n and _id_char(src[i + 1]):
+            i += 1      # an apostrophe in JSX text (Don't, it's): no string can follow a plain name in code
             continue
         if ch in "'\"":
             start, j, buf = line, i + 1, []

@@ -1,10 +1,12 @@
 """CFG-003: source maps and private files served with the site.
 
 - next: `productionBrowserSourceMaps: true` in next.config.*, which makes Next.js write
-  the maps next to the JavaScript and serve them;
+  the maps next to the JavaScript and serve them, unless Sentry's withSentryConfig is told to
+  delete every client source map after the build (`sourcemaps: { delete: true }`, or the
+  older `deleteSourcemapsAfterUpload: true`);
 - vite: `build.sourcemap` set to `true` or `'inline'` in vite.config.* (`'hidden'` still
   writes the files but is usually paired with an upload-and-delete step, so the live
-  probe decides it);
+  probe decides it), unless sentryVitePlugin is told to delete them after the upload;
 - served: files in a served static folder (public/ or static/) that should not be
   public: env files other than templates, source maps, SQL dumps and database files,
   private keys and backups.
@@ -111,7 +113,10 @@ def _served(ctx, spec, rel, kind):
 
 
 def _next(tokens):
-    """Lines that switch productionBrowserSourceMaps on."""
+    """Lines that switch productionBrowserSourceMaps on, unless the config is wrapped in Sentry's withSentryConfig
+    with options that delete every client source map after the build (_sentry_deletes)."""
+    if _sentry_deletes(tokens, "withSentryConfig", legacy=True):
+        return []
     found = []
     for k in range(len(tokens) - 2):
         if tokens[k].kind == "name" and tokens[k].value == "productionBrowserSourceMaps" \
@@ -121,7 +126,10 @@ def _next(tokens):
 
 
 def _vite(tokens):
-    """(line, value) where build.sourcemap is true or 'inline'."""
+    """(line, value) where build.sourcemap is true or 'inline', unless Sentry's Vite plugin is told to delete the
+    maps after the upload (sentryVitePlugin({ sourcemaps: { delete: true } }))."""
+    if _sentry_deletes(tokens, "sentryVitePlugin"):
+        return []
     match = events.pairs(tokens)
     found = []
     for k in range(len(tokens) - 2):
@@ -141,3 +149,35 @@ def _vite(tokens):
                 continue
             found.append((token.line, value.value if value.kind != "str" else "'inline'"))
     return found
+
+
+def _sentry_deletes(tokens, call, legacy=False):
+    """True when Sentry's call (withSentryConfig for Next.js, sentryVitePlugin for Vite) is given options (in place,
+    or an object kept in a name of the file) with `sourcemaps: { delete: true }`, or for Next.js the older
+    `sourcemaps: { deleteSourcemapsAfterUpload: true }` with the upload on, and source maps not disabled. Sentry then
+    removes the client source maps from the build output after the upload, also the ones the build was told to write
+    (docs.sentry.io: the Next.js build options, and Vite's source maps page)."""
+    match = events.pairs(tokens)
+    objects = {}
+    for k in range(len(tokens) - 3):
+        if tokens[k].value in ("const", "let", "var") and tokens[k + 1].kind == "name" \
+                and jslex.is_punct(tokens[k + 2], "=") and jslex.is_punct(tokens[k + 3], "{"):
+            objects[tokens[k + 1].value] = k + 3
+    for k in range(len(tokens) - 1):
+        if not (tokens[k].kind == "name" and tokens[k].value == call
+                and jslex.is_punct(tokens[k + 1], "(") and (k + 1) in match):
+            continue
+        for a, b in jslex.split_args(tokens, k + 1):
+            start = a if jslex.is_punct(tokens[a], "{") else (
+                objects.get(tokens[a].value) if b - a == 1 and tokens[a].kind == "name" else None)
+            options = jslex.object_entries(tokens, start, len(tokens)) if start is not None else None
+            maps = options.get("sourcemaps") if options else None
+            inner = jslex.object_entries(tokens, maps[0], maps[1]) if maps else None
+            if not inner:
+                continue
+            values = {key: [t.value for t in tokens[x:y]] for key, (x, y) in inner.items()}
+            older = legacy and values.get("deleteSourcemapsAfterUpload") == ["true"] \
+                and values.get("upload") != ["false"]
+            if (values.get("delete") == ["true"] or older) and values.get("disable", ["false"]) == ["false"]:
+                return True
+    return False
