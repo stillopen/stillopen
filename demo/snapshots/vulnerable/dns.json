@@ -128,6 +128,12 @@
         "type": "A"
       },
       {
+        "answer": [],
+        "name": "asuid.status.acme-insights.example",
+        "status": 3,
+        "type": "TXT"
+      },
+      {
         "answer": [
           {
             "data": "ns1.dns-host.example. hostmaster.dns-host.example. 2026120701 7200 3600 1209600 300",

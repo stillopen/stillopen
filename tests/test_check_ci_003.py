@@ -314,5 +314,53 @@ class UnreadableTest(unittest.TestCase):
             self.assertEqual(run_check(ci_003, root)["outcome"], "could_not_check")
 
 
+class DeployCheckOnlyTest(unittest.TestCase):
+    """Reviewers' false positives: a dry run deploys nothing, and a merged pull request into main is reviewed code."""
+
+    def outcome(self, text):
+        with TempProject({FLOW: text}) as root:
+            return run_check(ci_003, root)["outcome"]
+
+    def test_dry_runs(self):
+        steps = ("      - run: npx wrangler deploy --dry-run\n      - run: supabase db push --dry-run\n"
+                 "      - run: flyctl deploy --build-only\n")
+        self.assertEqual(self.outcome(workflow(steps, "pull_request")), "passed")
+        self.assertEqual(self.outcome(workflow("      - run: npx wrangler deploy\n", "pull_request")), "failed")
+
+    def test_merged_pull_requests(self):
+        merged = "    if: github.event.pull_request.merged == true\n"
+        into_main = "\n  pull_request:\n    types: [closed]\n    branches: [main]"
+        self.assertEqual(self.outcome(workflow(DEPLOY, into_main, merged)), "passed")
+        self.assertEqual(self.outcome(workflow(DEPLOY, "\n  pull_request:\n    types: [closed]", merged)), "failed",
+                         "merged into any branch")
+        either = "    if: github.event.pull_request.merged == true || github.actor == 'me'\n"
+        self.assertEqual(self.outcome(workflow(DEPLOY, into_main, either)), "failed")
+
+
+class DeployConditionTest(unittest.TestCase):
+    """An `if:` read as GitHub reads it: || needs every branch guarded, a negated ref test guards nothing, and an
+    `if:` with text around its ${{ }} is always true (CodeQL, actions/if-expression-always-true)."""
+
+    def outcome(self, condition):
+        with TempProject({FLOW: workflow(DEPLOY, job_extra="    if: %s\n" % condition)}) as root:
+            return run_check(ci_003, root)["outcome"]
+
+    def test_conditions_that_keep_other_branches_out(self):
+        for condition in ("github.ref == 'refs/heads/main' && github.event_name == 'push'",
+                          "startsWith(github.ref, 'refs/tags/')",
+                          "|-\n      ${{ github.ref == 'refs/heads/main' }}",
+                          "(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release')"):
+            with self.subTest(condition):
+                self.assertEqual(self.outcome(condition), "passed")
+
+    def test_conditions_that_do_not(self):
+        for condition in ("github.ref != 'refs/heads/main'",
+                          "${{ !startsWith(github.ref, 'refs/heads/feature/') }}",
+                          "github.ref == 'refs/heads/main' || github.event_name == 'push'",
+                          "|\n      ${{ github.ref == 'refs/heads/main' }}",
+                          "${{ github.ref }} == 'refs/heads/main'"):
+            with self.subTest(condition):
+                self.assertEqual(self.outcome(condition), "failed")
+
 if __name__ == "__main__":
     unittest.main()
