@@ -88,6 +88,56 @@ class RuleTest(unittest.TestCase):
                   "        except Exception:\n            pass\n    return HttpResponse(status=200)\n")
         self.assertEqual(where(self.check({"views.py": django})), [("views.py", 7)])
 
+    def test_named_error_statuses(self):
+        """A reviewer's false positive: Python's HTTPStatus and http-status-codes' StatusCodes name a 500."""
+        python = ("from http import HTTPStatus\n\n\nasync def hook(request):\n    event = await request.json()\n"
+                  "    try:\n        if event['type'] == 'invoice.paid':\n            add_credits(event)\n"
+                  "    except Exception:\n        return JSONResponse({}, status_code=HTTPStatus.INTERNAL_SERVER_ERROR)\n"
+                  "    return {'ok': True}\n")
+        self.assertEqual(self.check({"hook.py": python})["outcome"], "passed")
+        self.assertEqual(self.check({"hook.py": python.replace("HTTPStatus.INTERNAL", "http.HTTPStatus.INTERNAL")})[
+            "outcome"], "passed")
+        self.assertEqual(self.check({"hook.py": python.replace("INTERNAL_SERVER_ERROR", "UNPROCESSABLE_ENTITY")})[
+            "outcome"], "passed", "a name Python 3.13 replaced and keeps")
+        self.assertEqual(where(self.check({"hook.py": python.replace("INTERNAL_SERVER_ERROR", "OK")})), [("hook.py", 9)])
+        quoted = python.replace("status_code=HTTPStatus.INTERNAL_SERVER_ERROR", "detail='HTTPStatus.INTERNAL_SERVER_ERROR'")
+        self.assertEqual(self.check({"hook.py": quoted})["outcome"], "failed", "a status only in a string")
+        express = ('import { StatusCodes } from "http-status-codes";\n'
+                   'app.post("/webhook", async (req, res) => {\n  const event = JSON.parse(req.body);\n'
+                   '  try {\n    if (event.type === "invoice.paid") await addCredits(event);\n  } catch (error) {\n'
+                   "    return res.status(StatusCodes.INTERNAL_SERVER_ERROR).send();\n  }\n  res.json({ ok: true });\n});\n")
+        self.assertEqual(self.check({"server.js": express})["outcome"], "passed")
+        legacy = express.replace('import { StatusCodes } from "http-status-codes";',
+                                 'import HttpStatus from "http-status-codes";').replace("StatusCodes.", "HttpStatus.")
+        self.assertEqual(self.check({"server.js": legacy})["outcome"], "passed", "version 1's exports")
+        self.assertEqual(self.check({"server.js": express.replace("INTERNAL_SERVER_ERROR", "OK")})["outcome"], "failed")
+        own = express.replace('import { StatusCodes } from "http-status-codes";\n', "").replace(
+            "res.status(StatusCodes.INTERNAL_SERVER_ERROR).send()", "res.json({ code: Errors.INTERNAL_SERVER_ERROR })")
+        self.assertEqual(self.check({"server.js": own})["outcome"], "failed", "an error code in a success answer")
+        commented = express.replace("    return res.status(StatusCodes.INTERNAL_SERVER_ERROR).send();\n",
+                                    "    // res.status(StatusCodes.INTERNAL_SERVER_ERROR)\n    return res.json({});\n")
+        self.assertEqual(self.check({"server.js": commented})["outcome"], "failed")
+
+    def test_best_effort_analytics(self):
+        """A reviewer's false positive: posthog.capture only queues an analytics event, so its try is best effort."""
+        js = ('export async function POST(req: Request) {\n  const event = verify(await req.text());\n'
+              '  if (event.type === "invoice.paid") {\n    await addCredits(event.data.object.customer);\n'
+              '    try { posthog.capture({ distinctId: "u", event: "paid" }); } catch (e) { console.warn(e); }\n'
+              "  }\n  return Response.json({ received: true });\n}\n")
+        self.assertEqual(self.check({"route.ts": js})["outcome"], "passed")
+        both = js.replace('posthog.capture({ distinctId: "u", event: "paid" });',
+                          'posthog.capture({ distinctId: "u", event: "paid" }); await grantPro(event);')
+        self.assertEqual(where(self.check({"route.ts": both})), [("route.ts", 5)], "the work shares the try")
+        money = js.replace('posthog.capture({ distinctId: "u", event: "paid" });',
+                           "await stripe.paymentIntents.capture(event.data.object.payment_intent);")
+        self.assertEqual(where(self.check({"route.ts": money})), [("route.ts", 5)], "Stripe's capture takes money")
+        python = ("async def hook(request):\n    event = await request.json()\n    if event['type'] == 'invoice.paid':\n"
+                  "        add_credits(event)\n        try:\n            posthog.capture('u', 'paid')\n"
+                  "        except Exception:\n            pass\n    return {}\n")
+        self.assertEqual(self.check({"hook.py": python})["outcome"], "passed")
+        captured = python.replace("posthog.capture('u', 'paid')", "stripe.PaymentIntent.capture(event['data']['object']['id'])")
+        self.assertEqual(where(self.check({"hook.py": captured})), [("hook.py", 7)])
+
     def test_files_that_are_not_webhook_handlers_are_ignored(self):
         other = "export async function load() {\n  try { return await get(); } catch { return null; }\n}\n"
         self.assertEqual(self.check({"lib/load.ts": other})["outcome"], "passed")
