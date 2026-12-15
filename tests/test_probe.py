@@ -338,5 +338,13 @@ class AddressTest(unittest.TestCase):
             fetch.assert_not_called()
 
 
+class ErrorKindTest(unittest.TestCase):
+    def test_a_timeout_has_one_name_on_every_version(self):
+        """Python 3.9's socket.timeout is its own class named "timeout"; from 3.10 it is TimeoutError."""
+        import socket
+        self.assertEqual(probing.error_kind(socket.timeout()), "TimeoutError")
+        self.assertEqual(probing.error_kind(ConnectionRefusedError()), "ConnectionRefusedError")
+
+
 if __name__ == "__main__":
     unittest.main()

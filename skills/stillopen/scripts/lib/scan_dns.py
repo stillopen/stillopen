@@ -59,12 +59,12 @@ def read_certificate(host, port, timeout, take):
     except ssl.SSLCertVerificationError as exc:
         error = (exc.verify_code, exc.verify_message)
     except (OSError, ValueError) as exc:
-        return {"der": None, "error": None, "failure": type(exc).__name__}
+        return {"der": None, "error": None, "failure": probing.error_kind(exc)}
     take()
     try:
         return {"der": _handshake(host, port, timeout, False), "error": error, "failure": None}
     except (OSError, ValueError) as exc:
-        return {"der": None, "error": error, "failure": type(exc).__name__}
+        return {"der": None, "error": error, "failure": probing.error_kind(exc)}
 
 
 def _handshake(host, port, timeout, verify):
@@ -406,7 +406,7 @@ def _mail_003(scan, reads, stopped):
             problems, span = judge_certificate(cert, error, now)
         except (ValueError, OverflowError, OSError, TypeError) as exc:
             unread.append("%s:%d (the certificate could not be judged: %s)" % (item["host"], item["port"],
-                                                                              type(exc).__name__))
+                                                                              probing.error_kind(exc)))
             continue
         code = error[0] if error else None
         if not problems and code is not None:

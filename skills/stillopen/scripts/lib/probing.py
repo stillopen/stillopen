@@ -43,6 +43,12 @@ from urllib.parse import quote, unquote, urlsplit
 
 from lib import activity
 
+
+def error_kind(exc):
+    """The name an error is reported by. Python 3.9's socket.timeout is its own class, named "timeout"; from 3.10 it
+    is TimeoutError, so a timeout is named TimeoutError on every version."""
+    return "TimeoutError" if isinstance(exc, socket.timeout) else type(exc).__name__
+
 ALLOWED_METHODS = ("GET", "HEAD", "OPTIONS")
 DEFAULT_BUDGET = 200
 SCAN_BUDGET = 600
@@ -410,11 +416,11 @@ class Client:
                 name = name.lower()
                 got[name] = got[name] + ", " + value if name in got else value
         except OSError as exc:
-            failure = "the target could not be reached (%s)" % type(exc).__name__
+            failure = "the target could not be reached (%s)" % error_kind(exc)
         except http.client.HTTPException as exc:
-            failure = "the target answered with a broken response (%s)" % type(exc).__name__
+            failure = "the target answered with a broken response (%s)" % error_kind(exc)
         except Exception as exc:  # noqa: BLE001 - only the kind is told: a message can hold a header that was sent
-            failure = "the request could not be sent (%s)" % type(exc).__name__
+            failure = "the request could not be sent (%s)" % error_kind(exc)
         finally:
             timer.cancel()
             if answer is not None:

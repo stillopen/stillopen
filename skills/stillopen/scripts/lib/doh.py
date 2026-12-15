@@ -30,6 +30,12 @@ import ssl
 import threading
 from urllib.parse import quote, urlsplit
 
+
+def error_kind(exc):
+    """The name an error is reported by. Python 3.9's socket.timeout is its own class, named "timeout"; from 3.10 it
+    is TimeoutError, so a timeout is named TimeoutError on every version."""
+    return "TimeoutError" if isinstance(exc, socket.timeout) else type(exc).__name__
+
 RESOLVERS = {"cloudflare": "https://cloudflare-dns.com/dns-query", "google": "https://dns.google/resolve"}
 TYPES = {"A": 1, "NS": 2, "CNAME": 5, "SOA": 6, "MX": 15, "TXT": 16, "AAAA": 28, "CAA": 257}
 _TYPE_NAMES = {number: name for name, number in TYPES.items()}
@@ -555,7 +561,7 @@ class Resolver:
             body = response.read(MAX_BODY + 1)
             status = response.status
         except (OSError, http.client.HTTPException) as exc:
-            failure = "%s could not be reached (%s)" % (self.host, type(exc).__name__)
+            failure = "%s could not be reached (%s)" % (self.host, error_kind(exc))
         finally:
             timer.cancel()
             if response is not None:
