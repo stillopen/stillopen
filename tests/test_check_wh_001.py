@@ -239,6 +239,72 @@ class OnThePathTest(unittest.TestCase):
                  "  const event = await req.json();\n  await handlers[event.type]?.(event);\n}\n")
         self.assertEqual(self.check({self.ROUTE: table})["outcome"], "failed", "a dispatch table in a Stripe route")
 
+    def test_a_check_only_when_a_secret_is_set(self):
+        """Stripe's samples verify only when the secret and header are there, and trust the body otherwise: the
+        finding says the check runs on some paths only, not that its failure is ignored."""
+        hook = ("export async function POST(req: Request) {\n  const body = await req.text();\n"
+                "  const signature = req.headers.get('stripe-signature');\n  let event;\n"
+                "  if (secret && signature) {\n    event = stripe.webhooks.constructEvent(body, signature, secret);\n"
+                "  } else {\n    event = JSON.parse(body);\n  }\n"
+                "  if (event.type === 'checkout.session.completed') { await grantAccess(event); }\n"
+                "  return new Response('OK');\n}\n")
+        made = self.check({self.ROUTE: hook})["findings"][0]
+        self.assertIn("runs on some paths only", made["actually"])
+        self.assertNotIn("its failure is ignored", made["actually"])
+
+    def test_a_file_of_several_routes_cites_the_webhook(self):
+        """Stripe's samples: one server with several routes, where the first body read is another route's. The
+        finding cites the webhook's own read and its app.post(...) or route decorator."""
+        express = ('const stripe = require("stripe")(process.env.STRIPE_SECRET_KEY);\nconst app = require("express")();\n'
+                   'app.post("/create-checkout-session", async (req, res) => {\n  const { priceId } = req.body;\n'
+                   "  res.json(await stripe.checkout.sessions.create({ line_items: [{ price: priceId }] }));\n});\n"
+                   'app.post("/webhook", async (req, res) => {\n  let data;\n  let eventType;\n'
+                   "  if (process.env.STRIPE_WEBHOOK_SECRET) {\n"
+                   '    const event = stripe.webhooks.constructEvent(req.rawBody, req.headers["stripe-signature"], '
+                   "process.env.STRIPE_WEBHOOK_SECRET);\n    data = event.data;\n    eventType = event.type;\n"
+                   "  } else {\n    data = req.body.data;\n    eventType = req.body.type;\n  }\n"
+                   '  if (eventType === "checkout.session.completed") await grantAccess(data.object);\n'
+                   "  res.sendStatus(200);\n});\n")
+        made = self.check({"server/node/server.js": express})["findings"][0]
+        self.assertEqual(steps(made)[:2], [("entry", "server/node/server.js", 7), ("flaw", "server/node/server.js", 15)])
+        flask = ("import json, os, stripe\nfrom flask import Flask, request, jsonify\napp = Flask(__name__)\n\n"
+                 "@app.route('/create-customer', methods=['POST'])\ndef create_customer():\n"
+                 "    data = json.loads(request.data)\n    return jsonify(stripe.Customer.create(email=data['email']))\n\n"
+                 "@app.route('/webhook', methods=['POST'])\ndef webhook_received():\n"
+                 "    webhook_secret = os.getenv('STRIPE_WEBHOOK_SECRET')\n    request_data = json.loads(request.data)\n"
+                 "    if webhook_secret:\n        event = stripe.Webhook.construct_event(request.data, "
+                 "request.headers.get('stripe-signature'), webhook_secret)\n        event_type = event['type']\n"
+                 "    else:\n        event_type = request_data['type']\n"
+                 "    if event_type == 'checkout.session.completed':\n        grant_access(request_data)\n"
+                 "    return jsonify({'status': 'success'})\n")
+        made = self.check({"server/python/server.py": flask})["findings"][0]
+        self.assertEqual(steps(made)[:2], [("entry", "server/python/server.py", 10), ("flaw", "server/python/server.py", 13)])
+        alone = express[express.index('app.post("/webhook"'):]
+        self.assertEqual(where(self.check({"server.js": 'const app = require("express")();\n' + alone})),
+                         [("server.js", 10)], "a server with only the webhook is still reported")
+        verified = express.replace("  if (process.env.STRIPE_WEBHOOK_SECRET) {\n", "").replace(
+            "  } else {\n    data = req.body.data;\n    eventType = req.body.type;\n  }\n", "")
+        self.assertEqual(self.check({"server/node/server.js": verified})["outcome"], "passed",
+                         "the other route's body read never makes a finding by itself")
+
+    def test_a_missing_header_skips_the_check_even_with_the_secret(self):
+        """Stripe's Next.js samples verify only `if (secret && signature)`: with the secret set, a request without the
+        Stripe-Signature header still goes through unverified, and the finding says a header may be missing."""
+        hook = ("const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;\n"
+                "export async function POST(req: Request) {\n  const body = await req.text();\n"
+                "  const signature = req.headers.get('stripe-signature');\n  let event;\n"
+                "  if (webhookSecret && signature) {\n"
+                "    event = stripe.webhooks.constructEvent(body, signature, webhookSecret);\n"
+                "  } else {\n    event = JSON.parse(body);\n  }\n"
+                "  if (event.type === 'checkout.session.completed') { await grantAccess(event); }\n"
+                "  return new Response('OK');\n}\n")
+        made = self.check({self.ROUTE: hook})["findings"][0]
+        self.assertIn("header that may be missing", made["actually"])
+        self.assertEqual(steps(made)[1], ("flaw", self.ROUTE, 3))
+        required = hook.replace("  if (webhookSecret && signature) {\n", "").replace(
+            "  } else {\n    event = JSON.parse(body);\n  }\n", "")
+        self.assertEqual(self.check({self.ROUTE: required})["outcome"], "passed")
+
     def test_python_on_the_path(self):
         hook = ("import stripe\n\n\nasync def hook(request):\n    payload = await request.body()\n%s"
                 "    event = json.loads(payload)\n    if event['type'] == 'invoice.paid':\n        grant(event)\n")

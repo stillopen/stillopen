@@ -227,5 +227,54 @@ class LiveTest(unittest.TestCase):
         self.assertEqual(self.check({"tables": []})["outcome"], "could_not_check")
 
 
+class SpeakerRoleTest(unittest.TestCase):
+    """Found on a real chat app: messages.role holds who spoke (user, assistant or system), and was read as a role
+    that grants rights. A bare role on a table of chat or message content is the speaker's; a plan or credits there,
+    and a role on a table of people or memberships, still count."""
+
+    MESSAGES = ("CREATE TABLE IF NOT EXISTS messages (\n    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),\n"
+                "    chat_id UUID NOT NULL,\n    user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,\n"
+                "    content TEXT NOT NULL CHECK (char_length(content) <= 1000000),\n"
+                "    role TEXT NOT NULL CHECK (char_length(role) <= 1000)\n);\n"
+                "ALTER TABLE messages ENABLE ROW LEVEL SECURITY;\n"
+                'CREATE POLICY "Allow full access to own messages"\n    ON messages\n'
+                "    USING (user_id = auth.uid())\n    WITH CHECK (user_id = auth.uid());\n")
+
+    def check(self, sql):
+        with TempProject({INIT: sql}) as root:
+            return run_check(db_003, root)
+
+    def test_a_chat_message_role_is_the_speaker(self):
+        self.assertEqual(self.check(self.MESSAGES)["outcome"], "passed")
+        for table in ("chat_messages", "conversation_turns", "chatMessages", "prompts"):
+            with self.subTest(table):
+                self.assertEqual(self.check(self.MESSAGES.replace("messages", table))["outcome"], "passed")
+        self.assertEqual(db_003.entitlement_columns(["role", "roles", "plan"], "messages"), ["plan"])
+        self.assertEqual(db_003.entitlement_columns(["role"]), ["role"], "without a table, a role counts")
+
+    def test_roles_that_still_grant_rights(self):
+        cases = {
+            "a membership of a chat": self.MESSAGES.replace("messages", "chat_members"),
+            "a chat's participants": self.MESSAGES.replace("messages", "conversation_participants"),
+            "a chat's users": self.MESSAGES.replace("messages", "chat_users"),
+            "run together": self.MESSAGES.replace("messages", "chatMembers"),
+            "profiles": self.MESSAGES.replace("messages", "profiles"),
+            "a plan beside the speaker": self.MESSAGES.replace("    role TEXT NOT NULL",
+                                                               "    plan TEXT,\n    role TEXT"),
+            "a user_role on messages": self.MESSAGES.replace("    role TEXT", "    user_role TEXT"),
+        }
+        for name, sql in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.check(sql)["outcome"], "failed")
+
+    def test_the_live_database_reads_it_the_same_way(self):
+        live = LiveTest()
+        policy = dict(LiveTest.POLICY, table="messages")
+        columns = [{"schema": "public", "table": "messages", "role": "authenticated", "columns": ["content", "role"]}]
+        self.assertEqual(live.check({"policies": [policy], "update_columns": columns})["outcome"], "passed")
+        columns[0]["columns"].append("credits")
+        self.assertEqual(live.check({"policies": [policy], "update_columns": columns})["outcome"], "failed")
+
+
 if __name__ == "__main__":
     unittest.main()

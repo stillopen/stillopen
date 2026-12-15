@@ -6,6 +6,11 @@ status or tier, credits, quota, entitlements, permissions, trial or plan end dat
 has an UPDATE or ALL policy for signed-in users (or for everyone) lets them rewrite that
 column on any row the policy admits, usually their own.
 
+A bare role (or roles) on a table of chat or message content (messages, chat_turns,
+conversation_messages) says who spoke, user, assistant or system, and is no entitlement: it counts
+there only when the table's name also says its rows are people or memberships (chat_members,
+conversation_participants, chat_users).
+
 Code: the migrations, replayed in order. Not reported when table-level UPDATE is revoked
 from the role (or default privileges left it out when the table was made) and the column
 grants that follow leave the entitlement columns out, when an enabled BEFORE UPDATE
@@ -16,7 +21,7 @@ for tables the migrations do not already decide.
 """
 import re
 
-from lib import finding, migrations, trace
+from lib import events, finding, migrations, trace
 
 CHECK_ID = "DB-003"
 _ENTITLEMENT = re.compile(
@@ -37,9 +42,37 @@ _PLAIN = dict(
          "role, so anyone can upgrade themselves for free from the browser.")
 
 
-def entitlement_columns(columns):
-    """The columns whose whole name says plan, role, credits and the like (job_role and meal_plan do not)."""
-    return [column for column in columns if _ENTITLEMENT.match(column.lower())]
+# A table of chat or message content, whose role column names the speaker (user, assistant, system), unless its name
+# also says its rows are people or memberships.
+_SPOKEN = frozenset(("message", "messages", "chat", "chats", "conversation", "conversations", "turn", "turns", "prompt",
+                     "prompts", "completion", "completions", "transcript", "transcripts", "reply", "replies",
+                     "utterance", "utterances", "dialog", "dialogs", "dialogue", "dialogues"))
+_PEOPLE = frozenset(("member", "members", "membership", "memberships", "participant", "participants", "user", "users",
+                     "admin", "admins", "owner", "owners", "collaborator", "collaborators", "access", "permission",
+                     "permissions", "seat", "seats", "role", "roles", "account", "accounts", "profile", "profiles"))
+
+
+def _names(words, vocabulary, prefixes=()):
+    """True when a word is in the vocabulary, or (PostgreSQL folds chatMessages, unquoted, to chatmessages) starts or
+    ends with one of its longer words or starts with one of the prefixes."""
+    return any(word in vocabulary or word.startswith(prefixes) or any(
+        len(known) >= 7 and (word.startswith(known) or word.endswith(known)) for known in vocabulary)
+        for word in words)
+
+
+def spoken_content(table):
+    """True for a table of chat or message content (messages, chat_turns), whose role column is the speaker's."""
+    words = events.words(table or "")
+    return _names(words, _SPOKEN, ("chat",)) and not _names(words, _PEOPLE) \
+        and not any(word.endswith(("users", "members", "admins", "owners", "seats", "roles")) for word in words)
+
+
+def entitlement_columns(columns, table=None):
+    """The columns whose whole name says plan, role, credits and the like (job_role and meal_plan do not). On a table
+    of chat or message content (spoken_content), a bare role or roles is the speaker's and does not count."""
+    speaker = spoken_content(table)
+    return [column for column in columns if _ENTITLEMENT.match(column.lower())
+            and not (speaker and column.lower() in ("role", "roles"))]
 
 
 def pins(column, condition):
@@ -96,7 +129,7 @@ def _guarding(state, key, columns):
 
 def _open_columns(state, key, table, policy):
     """(the entitlement columns the policy's roles can still update, the triggers that ran but do not guard them)."""
-    columns = [c for c in entitlement_columns(table.columns) if not pins(c, policy.with_check)]
+    columns = [c for c in entitlement_columns(table.columns, key[1]) if not pins(c, policy.with_check)]
     triggers, guarded = _guarding(state, key, columns)
     columns = [c for c in columns if c not in guarded]
     if not columns:
@@ -161,7 +194,7 @@ def _live(spec, database, decided):
         targets = ("authenticated", "anon") if "public" in roles else [r for r in roles if r in _ROLES]
         columns = []
         for role in targets:
-            columns.extend(c for c in entitlement_columns(grants.get((key[0], key[1], role), []))
+            columns.extend(c for c in entitlement_columns(grants.get((key[0], key[1], role), []), key[1])
                            if c not in columns and not pins(c, str(policy.get("with_check") or "")))
         if not columns:
             continue

@@ -6,10 +6,13 @@
   of a migration (an UPDATE or INSERT outside a function body) is not a decision;
 - email: an email address deciding admin: an equality with an address or with a setting
   naming the admins' addresses (process.env.ADMIN_EMAIL), an @domain suffix, or membership
-  in an admin email list;
+  in an admin email list, unless the address is shown verified on every path to it (a test
+  that leaves when it is not, here or before each call in the file, or Wasp's email
+  sign-in, which requires a verified address before log in);
 - default: an env flag that skips or disables auth or admin checks and defaults to on, an
   admin list that defaults to "*", or an admin list that lets everyone in when it is empty
   (not when the other half of the test is a negation: `!LIST.includes(x)`, `=== -1`).
+Seed and fixture code (prisma/seed.ts, fixtures/) is left out.
 """
 import ast
 import re
@@ -26,6 +29,7 @@ _AUTHISH = frozenset(("auth", "admin", "admins", "login", "security", "permissio
                       "verification", "verify", "authorization"))
 _BYPASS = frozenset(("skip", "bypass", "disable", "disabled", "no", "insecure"))
 _ON_VALUES = frozenset(("true", "1", "yes", "on", "*"))
+_SEED_WORDS = frozenset(("seed", "seeds", "seeder", "seeders", "seeding", "fixture", "fixtures"))
 _SQL_ROLE = re.compile(r"(?:raw_)?user_meta_?data'?\s*(?:->>?|#>>?)\s*'?\{?(role|roles|admin|is_admin|permissions|plan|tier"
                        r"|staff)\b", re.I)
 _SHAPES = {
@@ -52,16 +56,26 @@ _LOOK_FOR = r"(?i)admin|metadata|role"
 
 def run(ctx, spec):
     findings = []
+    wasp = None
     for rel in events.js_files(ctx):
-        for line, shape in _js_shapes(ctx.tokens(rel)):
+        if _exempt(rel):
+            continue
+        tokens = ctx.tokens(rel)
+        for line, shape, index in _js_shapes(tokens, with_index=True):
+            if shape == "email":
+                wasp = _wasp_email_fields(ctx) if wasp is None else wasp
+                if _js_verified(tokens, index, wasp):
+                    continue
             findings.append(_finding(ctx, spec, rel, line, shape))
     for rel in events.py_files(ctx):
         tree = ctx.py_ast(rel)
-        if tree is not None:
-            for line, shape in _py_shapes(tree):
+        if tree is not None and not _exempt(rel):
+            for line, shape, node in _py_shapes(tree, with_node=True):
+                if shape == "email" and _py_verified(tree, node):
+                    continue
                 findings.append(_finding(ctx, spec, rel, line, shape))
     for rel in ctx.files:
-        if rel.endswith(".sql") and not events.is_test(rel):
+        if rel.endswith(".sql") and not events.is_test(rel) and not _exempt(rel):
             raw = ctx.read(rel)
             code = sql_without_comments(raw)
             for match in _SQL_ROLE.finditer(code):
@@ -72,6 +86,12 @@ def run(ctx, spec):
         if missed:
             return events.not_parsed(CHECK_ID, missed)
     return finding.from_findings(CHECK_ID, _unique(findings), spec["passed_note"])
+
+
+def _exempt(rel):
+    """True for seed and fixture code (prisma/seed.ts, db/seeds/users.py, fixtures/), which makes sample data once
+    by hand and decides nothing a request reaches."""
+    return bool(_SEED_WORDS & set(events.words(rel)))
 
 
 def _unique(findings):
@@ -229,7 +249,8 @@ def _js_metadata_names(tokens):
     return aliases, lines
 
 
-def _js_shapes(tokens):
+def _js_shapes(tokens, with_index=False):
+    """(line, shape) for each finding in a file; with_index, (line, shape, token index)."""
     found = []
     contexts = _js_contexts(tokens)
     aliases, destructured = _js_metadata_names(tokens)
@@ -253,21 +274,21 @@ def _js_shapes(tokens):
             for literal, side in ((tokens[i + 1], -1), (tokens[i - 1], 1)):
                 if literal.kind == "str" and "@" in literal.value and "email" in _operand_words(tokens, i, side) \
                         and deciding(i):
-                    found.append((token.line, "email"))
+                    found.append((token.line, "email", i))
             left, right = _operand_words(tokens, i, -1), _operand_words(tokens, i, 1)
             if ("email" in left and _admin_emails(right)) or ("email" in right and _admin_emails(left)):
-                found.append((token.line, "email"))
+                found.append((token.line, "email", i))
         if token.kind == "name" and token.value == "endsWith" and i > 1 and jslex.is_punct(tokens[i - 1], ".") \
                 and i + 2 < len(tokens) and tokens[i + 2].kind == "str" and tokens[i + 2].value.startswith("@") \
                 and "email" in _operand_words(tokens, i - 1, -1) and deciding(i):
-            found.append((token.line, "email"))
+            found.append((token.line, "email", i))
         if token.kind == "name" and token.value in ("includes", "has") and i > 1 and jslex.is_punct(tokens[i - 1], ".", "?.") \
                 and ((tokens[i - 2].kind == "name" and _adminish(tokens[i - 2].value))
                      or _admin_emails(_operand_words(tokens, i - 1, -1))) and i + 2 < len(tokens) \
                 and jslex.is_punct(tokens[i + 1], "("):
             close = jslex.matching(tokens, i + 1)
             if any(t.kind == "name" and _emailish(t.value) for t in tokens[i + 2:close]):
-                found.append((token.line, "email"))
+                found.append((token.line, "email", i))
         if jslex.is_punct(token, "??", "||") and i > 0 and i + 1 < len(tokens) and tokens[i + 1].kind == "str":
             name = _env_name(tokens, i - 1)
             if name and _fails_open(name, tokens[i + 1].value):
@@ -284,7 +305,132 @@ def _js_shapes(tokens):
             or_at = i + 5
         if or_at is not None and not _js_negated(tokens, or_at + 1) and not _js_denies(tokens, i):
             found.append((token.line, "default"))
-    return sorted(set(found))
+    found = [item if len(item) == 3 else item + (None,) for item in found]
+    if with_index:
+        return sorted(set(found), key=lambda item: (item[0], item[1], item[2] or 0))
+    return sorted({(line, shape) for line, shape, _index in found})
+
+
+# Shown verified: an email address deciding admin rights is the user's own once its owner proved it, by a test that
+# stops when it is not verified, or by Wasp's email sign-in, which "requires the e-mail to be verified before allowing
+# the user to log in" (Wasp's docs, Email auth).
+
+def _js_verified(tokens, index, wasp_fields):
+    """True when the email at tokens[index] is shown verified on every path to it: a test before it in its function
+    that leaves when the address is not verified (`if (!profile.email_verified) return false`), or, for a function
+    of the file, the same at each place the file calls it, or a call inside the sign-up fields Wasp's email sign-in
+    uses (a `const X = defineUserSignupFields({...})` whose X the project's Wasp config gives the email method)."""
+    match = events.pairs(tokens)
+    spans = _js_spans(tokens, match)
+    inside = sorted((span for span in spans if span[0] <= index < span[1]), key=lambda span: span[1] - span[0])
+    if inside and _js_checked_before(tokens, match, inside[0][0], index):
+        return True
+    named = [name for name, bodies in events.js_functions(tokens).items() for body in bodies
+             if inside and body == inside[0]]
+    if not named:
+        return False
+    calls = [k for k in range(1, len(tokens) - 1) if tokens[k].value == named[0] and tokens[k].kind == "name"
+             and jslex.is_punct(tokens[k + 1], "(") and not jslex.is_punct(tokens[k - 1], ".", "?.")
+             and not (tokens[k - 1].value == "function")]
+    if not calls:
+        return False
+    for k in calls:
+        around = sorted((span for span in spans if span[0] <= k < span[1]), key=lambda span: span[1] - span[0])
+        if around and _js_checked_before(tokens, match, around[0][0], k):
+            continue
+        if _js_in_fields(tokens, match, k, wasp_fields):
+            continue
+        return False
+    return True
+
+
+def _js_spans(tokens, match):
+    """The body token ranges of every function in a file: named ones and those written in place (callbacks)."""
+    spans = {tuple(body) for bodies in events.js_functions(tokens).values() for body in bodies}
+    for k in range(len(tokens) - 1):
+        if jslex.is_punct(tokens[k], "=>") and jslex.is_punct(tokens[k + 1], "{") and (k + 1) in match:
+            spans.add((k + 2, match[k + 1]))
+    return sorted(spans)
+
+
+def _js_checked_before(tokens, match, start, at):
+    """True when tokens[start:at] hold `if (... !x.verified ...)` (a name saying verified, negated) whose branch
+    returns or throws."""
+    for k in range(start, at - 1):
+        if not (tokens[k].value == "if" and jslex.is_punct(tokens[k + 1], "(") and (k + 1) in match):
+            continue
+        close = match[k + 1]
+        if close >= at:
+            continue
+        negated = any(jslex.is_punct(tokens[j], "!") and _verified_chain(tokens, j + 1, close)
+                      for j in range(k + 2, close))
+        if not negated:
+            continue
+        end = events.statement_end(tokens, match, close + 1)
+        if any(tokens[j].value in ("return", "throw") and tokens[j].kind == "name" for j in range(close + 1, end)):
+            return True
+    return False
+
+
+def _verified_chain(tokens, start, stop):
+    """True when tokens[start:] begin a member chain (a.b?.c) whose last name says verified."""
+    k, last = start, None
+    while k < stop and tokens[k].kind == "name":
+        last = tokens[k].value
+        if k + 1 < stop and jslex.is_punct(tokens[k + 1], ".", "?."):
+            k += 2
+            continue
+        break
+    return last is not None and "verified" in events.words(last)
+
+
+def _js_in_fields(tokens, match, k, wasp_fields):
+    """True when tokens[k] is inside `const X = defineUserSignupFields({...})` with X among wasp_fields."""
+    for i in range(2, k):
+        if tokens[i].value == "defineUserSignupFields" and jslex.is_punct(tokens[i + 1], "(") and (i + 1) in match \
+                and i + 1 < k < match[i + 1] and jslex.is_punct(tokens[i - 1], "=") and tokens[i - 2].kind == "name":
+            return tokens[i - 2].value in wasp_fields
+    return False
+
+
+_WASP_FIELDS = re.compile(r"userSignupFields\s*:\s*(?:import\s*\{\s*(\w+)\s*\}|(\w+))")
+
+
+def _wasp_email_fields(ctx):
+    """The names of the sign-up fields the project's Wasp config gives its email sign-in method: in main.wasp, the
+    `email: {...}` block's `userSignupFields: import { X } from "..."`; in a TypeScript config, the userSignupFields
+    of an object that also sets emailVerification (EmailAuthConfig)."""
+    found = set()
+    for rel in ctx.files:
+        if rel.endswith(".wasp") and not events.is_test(rel):
+            text = ctx.read(rel)
+            for opened in re.finditer(r"\bemail\s*:\s*\{", text):
+                depth, end = 0, None
+                for j in range(opened.end() - 1, len(text)):
+                    if text[j] == "{":
+                        depth += 1
+                    elif text[j] == "}":
+                        depth -= 1
+                        if not depth:
+                            end = j
+                            break
+                block = text[opened.end():end] if end is not None else ""
+                for match in _WASP_FIELDS.finditer(block):
+                    found.add(match.group(1) or match.group(2))
+    for rel in events.js_files(ctx):
+        tokens = ctx.tokens(rel)
+        if not any(t.value == "emailVerification" for t in tokens):
+            continue
+        match = events.pairs(tokens)
+        for k in range(len(tokens) - 2):
+            if tokens[k].value == "userSignupFields" and jslex.is_punct(tokens[k + 1], ":") \
+                    and tokens[k + 2].kind == "name":
+                opener = events.enclosing(tokens, match, k)
+                if opener is not None and jslex.is_punct(tokens[opener], "{") and any(
+                        tokens[j].value == "emailVerification" and jslex.is_punct(tokens[j + 1], ":")
+                        and events.enclosing(tokens, match, j) == opener for j in range(opener, match[opener])):
+                    found.add(tokens[k + 2].value)
+    return found
 
 
 def _js_negated(tokens, start):
@@ -443,7 +589,60 @@ def _py_metadata_aliases(tree):
     return found
 
 
-def _py_shapes(tree):
+def _py_verified(tree, node):
+    """_js_verified for Python: an `if not x.email_verified: return ...` (or raise) before the comparison in its
+    function, or before each call of that function in the module."""
+    parents = events.py_parents(tree)
+    function = _py_function_of(parents, node)
+    if function is None:
+        return False
+    if _py_checked_before(function, node):
+        return True
+    calls = [call for call in ast.walk(tree) if isinstance(call, ast.Call) and isinstance(call.func, ast.Name)
+             and call.func.id == function.name]
+    if not calls:
+        return False
+    for call in calls:
+        caller = _py_function_of(parents, call)
+        if caller is None or not _py_checked_before(caller, call):
+            return False
+    return True
+
+
+def _py_function_of(parents, node):
+    current = node
+    while id(current) in parents:
+        current = parents[id(current)]
+        if isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            return current
+    return None
+
+
+def _py_checked_before(function, node):
+    for statement in ast.walk(function):
+        if not isinstance(statement, ast.If) or (statement.lineno, statement.col_offset) >= (
+                node.lineno, node.col_offset) or any(child is node for child in ast.walk(statement.test)):
+            continue
+        negated = any(isinstance(child, ast.UnaryOp) and isinstance(child.op, ast.Not)
+                      and "verified" in events.words(_py_last(child.operand)) for child in ast.walk(statement.test))
+        leaves = any(isinstance(child, (ast.Return, ast.Raise)) for item in statement.body for child in ast.walk(item))
+        if negated and leaves and not any(child is node for item in statement.body for child in ast.walk(item)):
+            return True
+    return False
+
+
+def _py_last(node):
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant) and isinstance(node.slice.value, str):
+        return node.slice.value
+    return ""
+
+
+def _py_shapes(tree, with_node=False):
+    """(line, shape) for each finding in a module; with_node, (line, shape, node), the node an email shape is about."""
     parents = events.py_parents(tree)
     found = []
     aliases = _py_metadata_aliases(tree)
@@ -462,17 +661,17 @@ def _py_shapes(tree):
                     for literal, other in ((right, left), (left, right)):
                         if isinstance(literal, ast.Constant) and isinstance(literal.value, str) and "@" in literal.value \
                                 and "email" in _py_text(other) and _py_deciding(parents, node):
-                            found.append((node.lineno, "email"))
+                            found.append((node.lineno, "email", node))
                     if ("email" in _py_text(left) and _admin_emails(_py_all_words(right))) or (
                             "email" in _py_text(right) and _admin_emails(_py_all_words(left))):
-                        found.append((node.lineno, "email"))
+                        found.append((node.lineno, "email", node))
                 elif isinstance(op, (ast.In, ast.NotIn)) and "email" in _py_text(left) and (
                         (isinstance(right, ast.Name) and _adminish(right.id)) or _admin_emails(_py_all_words(right))):
-                    found.append((node.lineno, "email"))
+                    found.append((node.lineno, "email", node))
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "endswith" \
                 and node.args and isinstance(node.args[0], ast.Constant) and str(node.args[0].value).startswith("@") \
                 and "email" in _py_text(node.func.value) and _py_deciding(parents, node):
-            found.append((node.lineno, "email"))
+            found.append((node.lineno, "email", node))
         if isinstance(node, ast.Call) and len(node.args) >= 2 and isinstance(node.args[0], ast.Constant) \
                 and isinstance(node.args[0].value, str) and isinstance(node.args[1], ast.Constant) \
                 and isinstance(node.args[1].value, str):
@@ -492,4 +691,10 @@ def _py_shapes(tree):
                 and any(isinstance(stmt, ast.Return) and isinstance(stmt.value, ast.Constant) and stmt.value.value is True
                         for stmt in node.body):
             found.append((node.lineno, "default"))
-    return sorted(set(found))
+    found = [item if len(item) == 3 else item + (None,) for item in found]
+    if with_node:
+        unique = {}
+        for line, shape, node in found:
+            unique.setdefault((line, shape, id(node)), (line, shape, node))
+        return sorted(unique.values(), key=lambda item: (item[0], item[1]))
+    return sorted({(line, shape) for line, shape, _node in found})

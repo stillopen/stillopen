@@ -192,6 +192,73 @@ class CodeTest(unittest.TestCase):
                       self.check({INIT: dropped})["findings"][0]["actually"])
 
 
+class PolicyHelperTest(unittest.TestCase):
+    """Found on a real chat app: read-only yes or no helpers that storage policies call were reported high, with a fix
+    (revoke EXECUTE) that would break those policies, which run with the querying role's rights. They are reported
+    low, with the fix Supabase gives (a schema the API does not expose). Definer functions that may write stay high."""
+
+    HELPER = ("CREATE OR REPLACE FUNCTION public.non_private_file_exists(p_name text)\nRETURNS boolean\n"
+              "LANGUAGE sql\nSECURITY DEFINER\nAS $$\n    SELECT EXISTS (\n        SELECT 1\n        FROM files\n"
+              "        WHERE (id::text = (storage.foldername(p_name))[2]) AND sharing <> 'private'\n    );\n$$;\n")
+    POLICY = ('CREATE POLICY "Allow public read access on non-private files"\n    ON storage.objects FOR SELECT TO '
+              "public\n    USING (bucket_id = 'files' AND public.non_private_file_exists(name));\n")
+    DELETER = ("CREATE OR REPLACE FUNCTION delete_storage_object(bucket TEXT, object TEXT, OUT status INT, OUT content "
+               "TEXT)\nRETURNS RECORD\nLANGUAGE 'plpgsql'\nSECURITY DEFINER\nAS $$\nDECLARE\n  project_url TEXT := "
+               "'http://kong.example:8000';\nBEGIN\n  SELECT INTO status, content result.status::INT, "
+               "result.content::TEXT FROM extensions.http(('DELETE', project_url, NULL, NULL, NULL)"
+               "::extensions.http_request) AS result;\nEND;\n$$;\n")
+
+    def check(self, sql):
+        with TempProject({INIT: sql}) as root:
+            return run_check(db_005, root)
+
+    def test_a_read_only_helper_of_a_policy_is_low(self):
+        found = self.check(self.HELPER + self.POLICY)["findings"]
+        self.assertEqual([(item["severity"], item["confidence"]) for item in found], [("low", "high")])
+        self.assertIn("the policy \"Allow public read access on non-private files\" on storage.objects calls it",
+                      found[0]["actually"])
+        self.assertIn("schema the Data API does not expose", found[0]["fix_prompt"])
+        self.assertNotIn("RLS", found[0]["headline"])
+        self.assertLess(len(found[0]["headline"]), 80)
+        self.assertEqual([step["kind"] for step in found[0]["trace"]], ["flaw", "missing", "note", "note", "impact"])
+        unqualified = self.POLICY.replace("public.non_private_file_exists", '"non_private_file_exists"')
+        self.assertEqual(self.check(self.HELPER + unqualified)["findings"][0]["severity"], "low")
+        on_a_table = ("create table public.files (id uuid primary key, sharing text);\n"
+                      "create policy shared on public.files for select\n"
+                      "  using (public.non_private_file_exists(id::text));\n")
+        self.assertEqual(self.check(self.HELPER + on_a_table)["findings"][0]["severity"], "low")
+
+    def test_helpers_that_stay_high(self):
+        cases = {
+            "no policy calls it": self.HELPER,
+            "only named in a string": self.HELPER + self.POLICY.replace("public.non_private_file_exists(name)",
+                                                                        "'non_private_file_exists(name)' <> ''"),
+            "another schema's function of that name": self.HELPER + self.POLICY.replace("public.non_private",
+                                                                                        "private.non_private"),
+            "it writes": self.HELPER.replace("SELECT EXISTS (", "UPDATE files SET sharing = 'x';\n    SELECT EXISTS (")
+                         + self.POLICY,
+            "it answers with data": self.HELPER.replace("RETURNS boolean", "RETURNS text").replace(
+                "SELECT EXISTS (\n        SELECT 1", "SELECT (\n        SELECT sharing") + self.POLICY,
+            "it calls another function": self.HELPER.replace("storage.foldername(p_name)", "public.lookup(p_name)")
+                                         + self.POLICY,
+        }
+        for name, sql in cases.items():
+            with self.subTest(name):
+                self.assertEqual([item["severity"] for item in self.check(sql)["findings"]], ["high"])
+
+    def test_definers_that_write_through_storage_stay_high(self):
+        """The same project's real flaw: a definer that deletes any stored file over HTTP, and its wrapper."""
+        wrapper = ("CREATE OR REPLACE FUNCTION delete_storage_object_from_bucket(bucket_name TEXT, object_path TEXT, "
+                   "OUT status INT, OUT content TEXT)\nRETURNS RECORD\nLANGUAGE 'plpgsql'\nSECURITY DEFINER\nAS $$\n"
+                   "BEGIN\n  SELECT INTO status, content result.status, result.content FROM "
+                   "public.delete_storage_object(bucket_name, object_path) AS result;\nEND;\n$$;\n")
+        found = self.check(self.DELETER + wrapper + self.HELPER + self.POLICY)["findings"]
+        self.assertEqual(sorted((item["actually"].split("(")[0], item["severity"]) for item in found),
+                         [("public.delete_storage_object", "high"),
+                          ("public.delete_storage_object_from_bucket", "high"),
+                          ("public.non_private_file_exists", "low")])
+
+
 class LiveTest(unittest.TestCase):
     def check(self, functions, files=None):
         folder = tempfile.mkdtemp(prefix="stillopen-supabase-")

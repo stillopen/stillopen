@@ -5,6 +5,12 @@ that is a real key, and no Stripe test-mode key, is reported (_env_template).
 
 A value that is not a real key (sk_test_XXXX..., a run of zeros, "your-key-here", Supabase's
 published local-dev key) is no secret anywhere (placeholder).
+
+A public-prefixed name counts when it holds SECRET, SERVICE_ROLE, PRIVATE_KEY or PASSWORD,
+unless it names a switch (_secret_name): it starts with DISABLE_ or ENABLE_, or ends in
+_SIGNUP, _SIGNIN, _ENABLED or _DISABLED (NEXT_PUBLIC_DISABLE_EMAIL_PASSWORD_SIGNUP, where
+EMAIL_PASSWORD names a way to log in), and does not end in SECRET, PASSWORD or KEY. Names in
+a TypeScript declaration file (.d.ts) are left out: a declaration holds no value.
 """
 import base64
 import binascii
@@ -21,6 +27,10 @@ _ENV_LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\
 _PUBLIC_PREFIXES = ("NEXT_PUBLIC_", "VITE_", "REACT_APP_", "EXPO_PUBLIC_", "NUXT_PUBLIC_",
                     "GATSBY_", "PUBLIC_")
 _SECRET_NAME = re.compile(r"SECRET|SERVICE_ROLE|PRIVATE_KEY|PASSWORD")
+_SWITCH_FIRST = frozenset(("DISABLE", "ENABLE"))
+_SWITCH_LAST = frozenset(("SIGNUP", "SIGNIN", "ENABLED", "DISABLED"))
+_SECRET_LAST = frozenset(("SECRET", "PASSWORD", "KEY"))
+_DECLARATIONS = (".d.ts", ".d.mts", ".d.cts")
 _VITE_CONFIG = re.compile(r"^vite\.config\.[cm]?[jt]s$")
 _PLAIN_KIND = {
     "Supabase service-role key": "database master key",
@@ -79,8 +89,13 @@ def _public_prefix(name):
 
 
 def _secret_name(name):
+    """True for a public-prefixed name that holds a secret's word and is no switch (DISABLE_..._SIGNUP)."""
     prefix = _public_prefix(name)
-    return bool(prefix) and bool(_SECRET_NAME.search(name[len(prefix):]))
+    if not prefix or not _SECRET_NAME.search(name[len(prefix):]):
+        return False
+    words = [word for word in name[len(prefix):].upper().split("_") if word]
+    switch = bool(words) and (words[0] in _SWITCH_FIRST or words[-1] in _SWITCH_LAST)
+    return not switch or words[-1] in _SECRET_LAST
 
 
 def _env_value(raw):
@@ -219,7 +234,7 @@ def _env_template(ctx, spec, rel, rules):
 
 def _code_file(ctx, spec, rel, vite, public):
     tokens = ctx.tokens(rel)
-    for token in tokens:
+    for token in tokens if not rel.endswith(_DECLARATIONS) else ():
         if token.kind == "name" and _secret_name(token.value):
             public.setdefault(token.value, (rel, token.line, None))
     client_line = _client_line(rel, tokens, vite)

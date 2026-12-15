@@ -62,7 +62,7 @@ class RuleTest(unittest.TestCase):
 
     def test_select_true_for_anon_is_high_with_medium_confidence(self):
         result = self.check({"supabase/migrations/1.sql":
-                             "create table t (id int);\nalter table t enable row level security;\n"
+                             "create table t (id int, user_id uuid);\nalter table t enable row level security;\n"
                              'create policy "read" on t for select to anon using (true);\n'})
         finding = result["findings"][0]
         self.assertEqual((finding["severity"], finding["confidence"]), ("high", "medium"))
@@ -80,7 +80,7 @@ class RuleTest(unittest.TestCase):
 class OneFileTest(unittest.TestCase):
     """A project that keeps its Supabase migrations in one file, supabase/migrations.sql."""
 
-    ONE = ("create table public.notes (id uuid primary key, body text);\n"
+    ONE = ("create table public.notes (id uuid primary key, owner_id uuid, body text);\n"
            "alter table public.notes enable row level security;\n"
            "create policy \"Anyone reads\" on public.notes for select to anon using (true);\n")
 
@@ -354,6 +354,118 @@ class FinalStateTest(unittest.TestCase):
                 self.assertEqual(self.check(table + sql)["outcome"], "failed")
         state = self.state(table + commented["inside"])
         self.assertEqual(state.policies[0].using.split(), ["owner", "=", "auth.uid()"])
+
+
+CATALOGUE = (
+    "create table products (\n  -- Product ID from Stripe, e.g. prod_1234.\n  id text primary key,\n  active boolean,\n"
+    "  name text,\n  description text,\n  image text,\n  metadata jsonb\n);\n"
+    "alter table products enable row level security;\n"
+    'create policy "Allow public read-only access." on products for select using (true);\n'
+    "create table prices (\n  id text primary key,\n  product_id text references products,\n  active boolean,\n"
+    "  unit_amount bigint,\n  currency text check (char_length(currency) = 3),\n  metadata jsonb\n);\n"
+    "alter table prices enable row level security;\n"
+    'create policy "Allow public read-only access." on prices for select using (true);\n')
+
+
+class CatalogueTest(unittest.TestCase):
+    """Found on real projects: a Stripe price list that the pricing page shows to visitors, opened for reading on
+    purpose, was reported high. A table that looks like a catalogue, under a policy whose name says it is public,
+    is left out; one whose policy does not say so is reported low, to confirm."""
+
+    def check(self, sql):
+        with TempProject({MIGRATION: sql}) as root:
+            return run_check(db_001, root)
+
+    def test_a_price_list_read_by_everyone_on_purpose_passes(self):
+        self.assertEqual(self.check(CATALOGUE)["outcome"], "passed")
+        for name in ("Products are viewable by everyone", "Enable read access for all users", "anon_can_read",
+                     "public_read"):
+            with self.subTest(name):
+                sql = CATALOGUE.replace("Allow public read-only access.", name)
+                self.assertEqual(self.check(sql)["outcome"], "passed")
+
+    def test_without_a_name_that_says_so_it_is_low(self):
+        sql = CATALOGUE.replace('"Allow public read-only access."', "read_products")
+        result = self.check(sql)
+        self.assertEqual(where(result), [(MIGRATION, 11), (MIGRATION, 21)])
+        found = result["findings"][0]
+        self.assertEqual((found["severity"], found["confidence"]), ("low", "low"))
+        self.assertIn("may be meant to be public", found["actually"])
+        self.assertEqual([step[0] for step in steps(found)], ["flaw", "note", "impact"])
+
+    def test_rows_tied_to_a_user_or_private_stay_high(self):
+        cases = {
+            "user_id": "user_id uuid", "camel_case": "userId uuid", "owner": "owner_id uuid",
+            "author": "author_id uuid", "team": "team_id bigint", "created_by": "created_by uuid",
+            "createdby": "createdBy uuid", "email": "email text", "useremail": "userEmail text",
+            "api_key": "api_key text", "coupon_code": "code text", "ip": "ip_address inet",
+            "references_auth_users": "seller_ref uuid references auth.users (id)", "quoted": '"ownerId" uuid',
+        }
+        for name, column in cases.items():
+            with self.subTest(name):
+                sql = CATALOGUE.replace("  image text,\n", "  image text,\n  %s,\n" % column)
+                found = self.check(sql)["findings"]
+                self.assertEqual([(item["severity"], item["confidence"]) for item in found],
+                                 [("high", "medium")] * 2, "and the price list that references it")
+        near = {"job_title": "job_title text", "hobby": "hobby text", "monkey": "monkey_name text",
+                "currency_code_hint": "country text"}
+        for name, column in near.items():
+            with self.subTest(name):
+                sql = CATALOGUE.replace("  image text,\n", "  image text,\n  %s,\n" % column)
+                self.assertEqual(self.check(sql)["outcome"], "passed")
+
+    def test_a_reference_to_a_tied_table_ties_it(self):
+        sql = ("create table orders (id bigint primary key, user_id uuid references auth.users);\n"
+               "alter table orders enable row level security;\n"
+               "create table order_items (id bigint primary key, order_id bigint references public.orders (id), "
+               "quantity int);\nalter table order_items enable row level security;\n"
+               'create policy "Public read" on order_items for select using (true);\n')
+        self.assertEqual([(item["severity"], item["confidence"]) for item in self.check(sql)["findings"]],
+                         [("high", "medium")])
+        sql = ("create table profiles (id uuid primary key references auth.users not null, full_name text);\n"
+               "alter table profiles enable row level security;\n"
+               'create policy "Public profiles" on profiles for select using (true);\n')
+        self.assertEqual(self.check(sql)["findings"][0]["severity"], "high", "a table named for users is theirs")
+
+    def test_a_column_added_later_ties_it(self):
+        """The shape of a real project: items open to everyone, then given an owner, the open policy left as is."""
+        sql = ("create table if not exists public.private_items (created_at timestamptz not null default now(),\n"
+               "  id uuid not null default gen_random_uuid(), name varchar not null, description varchar not null);\n"
+               "alter table public.private_items enable row level security;\n"
+               "create policy select_all_policy on public.private_items for select using (true);\n"
+               "alter table public.private_items add column if not exists owner_id uuid references auth.users (id);\n")
+        found = self.check(sql)["findings"]
+        self.assertEqual([(item["severity"], item["confidence"]) for item in found], [("high", "medium")])
+        renamed = sql.replace("private_items", "items")
+        renamed = renamed.replace("add column if not exists owner_id uuid", "add column if not exists seller uuid")
+        self.assertEqual(self.check(renamed)["findings"][0]["severity"], "high", "a reference to auth.users ties it")
+
+    def test_a_table_whose_columns_are_unknown_stays_high(self):
+        sql = ("create table products as select * from staging_products;\n"
+               "alter table products enable row level security;\n"
+               'create policy "Allow public read-only access." on products for select using (true);\n')
+        self.assertEqual(self.check(sql)["findings"][0]["severity"], "high")
+
+    def test_writes_and_a_table_without_row_level_security_stay_critical(self):
+        sql = CATALOGUE.replace("for select using (true)", "for all using (true)")
+        self.assertEqual({item["severity"] for item in self.check(sql)["findings"]}, {"critical"})
+        sql = CATALOGUE.replace("alter table products enable row level security;\n", "")
+        self.assertEqual([(item["title"], item["severity"]) for item in self.check(sql)["findings"]],
+                         [("Public table without row-level security", "critical")])
+
+    def test_comments_and_strings_never_tie_a_table(self):
+        sql = CATALOGUE.replace("  image text,\n", "  image text, -- user_id uuid references auth.users\n"
+                                                     "  /* owner_id uuid */\n  kind text default 'email',\n")
+        self.assertEqual(self.check(sql)["outcome"], "passed")
+        sql = CATALOGUE.replace("product_id text references products", "product_id text -- references auth.users")
+        self.assertEqual(self.check(sql)["outcome"], "passed")
+
+    def test_the_live_scan_can_tell_it_apart(self):
+        with TempProject({MIGRATION: CATALOGUE}) as root:
+            ctx = context.Context(root)
+            state = migrations.read(ctx)
+            self.assertEqual([db_001.deliberately_public(ctx, state, policy) for policy in state.policies],
+                             [True, True])
 
 
 if __name__ == "__main__":

@@ -10,6 +10,12 @@ A value read from the request is tainted, and so is a name declared from one. A 
 - equality against constant strings, the same two ways (`if (priceId !== "price_a") return ...`);
 - in each case, only when nothing assigns the value, or what holds it, between the test and the
   checkout (`priceId = body.otherPrice` after the test undoes it);
+- a field a zod schema of the module allows only listed values for, read from its parse
+  (`const { plan } = schema.parse(await req.json())` with `plan: z.enum(["pro", "business"])`, or z.literal, or a
+  z.number() with both a lower and an upper bound): a schema imported from elsewhere, or a z.string(), is none;
+- a name declared from guarded names only, the guard (one of the two above) standing at its declaration
+  (`if (!PLANS.includes(plan)) return ...; const priceId = plan;`), so a Stripe read keyed by it
+  (`stripe.prices.list({ lookup_keys: [plan] })`) is the server's choice;
 - a lookup in a server-held map (`PRICES[plan]`, `PRICES.get(plan)`), a search of a literal list of the module
   (`PLANS.find(...)`, `next(p for p in PLANS if ...)`) or a database read keyed by the request
   (`prisma.product.findUnique(...)`, `supabase.from("t").select(...).eq(...)`, `await db.get(Course, id)`): the
@@ -168,6 +174,10 @@ def _tainted(tokens, a, b, tainted, receivers, data=frozenset()):
         if after_dot and token.value != "searchParams":
             continue
         if not after_dot and token.value in tainted:
+            allowed = getattr(tainted, "fields", {}).get(token.value, ())
+            if k + 2 < b and jslex.is_punct(tokens[k + 1], ".", "?.") and tokens[k + 2].value in allowed \
+                    and not (k + 3 < b and jslex.is_punct(tokens[k + 3], "[", "(")):
+                continue
             return tainted[token.value]
         if _request_source(tokens, k, receivers):
             return token.line
@@ -265,18 +275,33 @@ def _statement_end(tokens, start):
     return len(tokens)
 
 
-def _taint(tokens, receivers, data=frozenset()):
+class _Names(dict):
+    """Names declared from request data, each with the line where the request was read; fields holds, for a name
+    declared whole from a zod schema's parse, the fields its schema allows only listed values for."""
+
+    def __init__(self):
+        dict.__init__(self)
+        self.fields = {}
+
+
+def _taint(tokens, receivers, data=frozenset(), schemas=None, guarded=None):
     """Names declared from request data, each with the line where the request was read. A name declared from a read
-    of the server's own data (_js_server_read) is not, whatever key the request gave the read."""
-    tainted = {}
+    of the server's own data (_js_server_read) is not, whatever key the request gave the read. Nor is a field a zod
+    schema of the module allows only listed values for (schemas: _zod_schemas), or a name declared from names only
+    that guarded(names, index) finds tested against an allow-list at its declaration."""
+    tainted = _Names()
+    schemas = schemas or {}
     for i, token in enumerate(tokens):
         if token.kind != "name" or token.value not in _DECL or i + 1 >= len(tokens):
             continue
         target = tokens[i + 1]
         if target.kind == "name":
             names, eq = [target.value], i + 2
+            keys = {target.value: None}
         elif jslex.is_punct(target, "{"):
-            names = [local for _, local in jslex.destructured(tokens, i + 1)]
+            pairs = jslex.destructured(tokens, i + 1)
+            names = [local for _, local in pairs]
+            keys = {local: key for key, local in pairs}
             eq = jslex.matching(tokens, i + 1) + 1
         else:
             continue
@@ -285,11 +310,119 @@ def _taint(tokens, receivers, data=frozenset()):
             eq += 1
         if eq >= limit or not jslex.is_punct(tokens[eq], "="):
             continue
-        source = _tainted(tokens, eq + 1, _statement_end(tokens, eq + 1), tainted, receivers, data)
-        if source is not None:
-            for name in names:
-                tainted.setdefault(name, source)
+        end = _statement_end(tokens, eq + 1)
+        source = _tainted(tokens, eq + 1, end, tainted, receivers, data)
+        if source is None:
+            continue
+        allowed = _parsed_fields(tokens, eq + 1, end, schemas)
+        if allowed is None and guarded is not None and _only_guarded(tokens, eq + 1, end, tainted, receivers, data,
+                                                                     guarded, i):
+            continue
+        for name in names:
+            if allowed is not None and target.kind == "name":
+                tainted.fields.setdefault(name, allowed)
+            elif allowed is not None and keys.get(name) in allowed:
+                continue
+            tainted.setdefault(name, source)
     return tainted
+
+
+def _only_guarded(tokens, a, b, tainted, receivers, data, guarded, at):
+    """True when the value in tokens[a:b] is tainted only through names (no request read of its own) and every one of
+    them is tested against an allow-list at index at."""
+    names = {token.value for k, token in enumerate(tokens[a:b], a) if token.kind == "name" and token.value in tainted
+             and not (k > 0 and jslex.is_punct(tokens[k - 1], ".", "?."))}
+    if not names:
+        return False
+    rest = _Names()
+    rest.update((name, line) for name, line in tainted.items() if name not in names)
+    if _tainted(tokens, a, b, rest, receivers, data) is not None:
+        return False
+    return all(guarded({name}, at) for name in names)
+
+
+def _zod_schemas(tokens):
+    """{name: fields} for the module's top-level `const NAME = z.object({...})`, z imported from zod: the fields whose
+    schema allows only listed values, z.enum([...]) and z.literal(...) of strings or numbers, or z.number() with a
+    lower and an upper bound (each may end in .optional(), .default(...), .nullable(), .nullish() or .describe(...))."""
+    zod = set()
+    for k in range(len(tokens) - 1):
+        if tokens[k].value == "from" and tokens[k].kind == "name" and tokens[k + 1].kind == "str" \
+                and (tokens[k + 1].value == "zod" or tokens[k + 1].value.startswith("zod/")):
+            zod.update(local for local, imported in jslex.imports_from(tokens, tokens[k + 1].value).items()
+                       if imported in ("z", "*", "default"))
+    if not zod:
+        return {}
+    found, depth = {}, 0
+    for i in range(len(tokens) - 6):
+        token = tokens[i]
+        if token.kind == "punct" and token.value in jslex.OPEN:
+            depth += 1
+        elif token.kind == "punct" and token.value in jslex.CLOSE:
+            depth -= 1
+        if depth or token.value not in _DECL or tokens[i + 1].kind != "name" or not jslex.is_punct(tokens[i + 2], "="):
+            continue
+        k = i + 3
+        if not (tokens[k].value in zod and jslex.is_punct(tokens[k + 1], ".")
+                and tokens[k + 2].value in ("object", "strictObject")
+                and jslex.is_punct(tokens[k + 3], "(") and jslex.is_punct(tokens[k + 4], "{")):
+            continue
+        close = jslex.matching(tokens, k + 4)
+        entries = jslex.object_entries(tokens, k + 4, close + 1) or {}
+        found[tokens[i + 1].value] = frozenset(key for key, (start, stop) in entries.items()
+                                               if _zod_listed(tokens, start, stop, zod))
+    return found
+
+
+_ZOD_TAIL = ("optional", "default", "nullable", "nullish", "describe", "int", "readonly")
+
+
+def _zod_listed(tokens, start, stop, zod):
+    """True when the zod schema in tokens[start:stop] allows only listed values."""
+    if stop - start < 4 or tokens[start].value not in zod or not jslex.is_punct(tokens[start + 1], ".") \
+            or not jslex.is_punct(tokens[start + 3], "("):
+        return False
+    kind, close = tokens[start + 2].value, jslex.matching(tokens, start + 3)
+    inner = tokens[start + 4:close]
+    if kind == "enum":
+        listed = len(inner) > 2 and jslex.is_punct(inner[0], "[") and jslex.is_punct(inner[-1], "]") and all(
+            t.kind == "str" or jslex.is_punct(t, ",") for t in inner[1:-1])
+    elif kind == "literal":
+        listed = len(inner) == 1 and inner[0].kind in ("str", "num")
+    elif kind == "number":
+        listed = not inner
+    else:
+        return False
+    if not listed:
+        return False
+    k, methods = close + 1, set()
+    while k < stop:
+        if not (jslex.is_punct(tokens[k], ".") and k + 2 < stop and jslex.is_punct(tokens[k + 2], "(")):
+            return False
+        name, end = tokens[k + 1].value, jslex.matching(tokens, k + 2)
+        args = tokens[k + 3:end]
+        if name in ("min", "gte", "gt", "max", "lte", "lt"):
+            if not (len(args) == 1 and args[0].kind == "num" or len(args) == 2 and args[0].value == "-"):
+                return False
+        elif name not in _ZOD_TAIL or not all(t.kind in ("str", "num") or jslex.is_punct(t, ",", "-") for t in args):
+            return False
+        methods.add(name)
+        k = end + 1
+    if kind == "number":
+        return bool(methods & {"min", "gte", "gt"}) and bool(methods & {"max", "lte", "lt"})
+    return True
+
+
+def _parsed_fields(tokens, a, b, schemas):
+    """The fields that allow only listed values when tokens[a:b] is `SCHEMA.parse(...)` or `await
+    SCHEMA.parseAsync(...)` of a zod schema of the module, read whole; else None."""
+    k = a + 1 if a < b and tokens[a].value == "await" else a
+    if k + 3 < b and tokens[k].value in schemas and jslex.is_punct(tokens[k + 1], ".") \
+            and tokens[k + 2].value in ("parse", "parseAsync") and jslex.is_punct(tokens[k + 3], "("):
+        close = jslex.matching(tokens, k + 3)
+        if close + 1 == b or close + 1 < len(tokens) and jslex.is_punct(tokens[close + 1], ";"):
+            return schemas[tokens[k].value]
+    return None
 
 
 def _js_constants(tokens, match):
@@ -493,9 +626,14 @@ def _js_hits(ctx, rel):
         return []
     receivers = {"req", "request"} | set(routes.handler_params(tokens))
     data = _js_module_data(tokens)
-    tainted = _taint(tokens, receivers, data)
     match = events.pairs(tokens)
     constants = _js_constants(tokens, match)
+
+    def guarded(operands, at):
+        _name, span = routedata._js_innermost(ctx, rel, at)
+        span = span or (0, len(tokens))
+        return _js_guarded(tokens, match, span, operands, at, constants - _js_shadowed(tokens, match, span))
+    tainted = _taint(tokens, receivers, data, _zod_schemas(tokens), guarded)
     hits = []
     for paren in calls:
         close = jslex.matching(tokens, paren)

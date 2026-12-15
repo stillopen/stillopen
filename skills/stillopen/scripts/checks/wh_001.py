@@ -2,7 +2,9 @@
 
 A file is a handler when it reads the request body (a call such as await request.json(), a property such as Flask's
 request.json and request.data, or a parameter FastAPI fills from the body, such as `event: dict`) and compares against
-Stripe event types, or names them in a file that is plainly Stripe's. It passes only when a
+Stripe event types, or names them in a file that is plainly Stripe's. The finding cites the body read (and the
+app.post(...) or route decorator) of the function that handles the event, so in a file of several routes it is the
+webhook's own read and not another route's. It passes only when a
 signature check (constructEvent, constructEventAsync, signature.verifyHeader; construct_event and
 verify_header in Python) is on the handler's own path before it acts on an event (lib.routedata.guarded):
 in the function that names the event type, before it, in a function of the project called before it,
@@ -138,16 +140,47 @@ def _py_guard(call):
     return (func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")) in _PY_VERIFY
 
 
-def _js_entry(tokens):
+def _js_entry(tokens, read):
+    """The line where the route that reads the body at tokens[read] is registered: the app.post(...) (put, all) call
+    around it, else the file's exported handler, else its first app.post(...)."""
+    match = events.pairs(tokens)
+    registrations = [i for i in range(1, len(tokens) - 1)
+                     if tokens[i].kind == "name" and tokens[i].value in ("post", "put", "all")
+                     and jslex.is_punct(tokens[i - 1], ".") and jslex.is_punct(tokens[i + 1], "(")]
+    around = [i for i in registrations if (i + 1) in match and i + 1 < read < match[i + 1]]
+    if around:
+        return tokens[around[-1]].line
     handlers = routes.exported_handlers(tokens)
     if handlers:
         return handlers[0][1]
-    for i in range(1, len(tokens) - 1):
-        token = tokens[i]
-        if token.kind == "name" and token.value in ("post", "put", "all") \
-                and jslex.is_punct(tokens[i - 1], ".") and jslex.is_punct(tokens[i + 1], "("):
-            return token.line
-    return None
+    return tokens[registrations[0]].line if registrations else None
+
+
+def _js_reads(tokens, receivers, start=0, end=None):
+    """Indexes of the body reads in tokens[start:end]: req.json(), request.text(), req.body and the like on the
+    request (or a handler's parameter), and JSON.parse."""
+    end = len(tokens) - 2 if end is None else min(end, len(tokens) - 2)
+    found = []
+    for i in range(max(start, 0), end):
+        head, dot, member = tokens[i], tokens[i + 1], tokens[i + 2]
+        if head.kind != "name" or member.kind != "name" or not jslex.is_punct(dot, ".", "?."):
+            continue
+        if (head.value in receivers and member.value in _JS_BODY) or (head.value == "JSON" and member.value == "parse"):
+            found.append(i)
+    return found
+
+
+def _js_own_read(ctx, rel, tokens, receivers, site, first):
+    """The body read in the route that handles the event at tokens[site]: the first one in the function holding it
+    (the nearest named function or route handler outward, else the outermost), so a file of several routes cites
+    the webhook's own read and not another route's; else the file's first read."""
+    enclosing = routedata._js_enclosing(ctx, rel, site)
+    if enclosing:
+        span = next((item for item in enclosing if item[2] in ("named", "handler")), enclosing[-1])[1]
+        own = _js_reads(tokens, receivers, *span)
+        if own:
+            return own[0]
+    return first
 
 
 def _js_unverified(ctx, rel, tokens):
@@ -162,16 +195,10 @@ def _js_unverified(ctx, rel, tokens):
             and not _stripe_named(rel, (t.value for t in tokens if t.kind in ("name", "str"))):
         return None     # a string such as "customer.email" in a query, never compared, in code that is not Stripe's
     receivers = {"req", "request"} | set(routes.handler_params(tokens))
-    read = None
-    for i in range(len(tokens) - 2):
-        head, dot, member = tokens[i], tokens[i + 1], tokens[i + 2]
-        if head.kind != "name" or member.kind != "name" or not jslex.is_punct(dot, ".", "?."):
-            continue
-        if (head.value in receivers and member.value in _JS_BODY) or (head.value == "JSON" and member.value == "parse"):
-            read = i
-            break
-    if read is None:
+    reads = _js_reads(tokens, receivers)
+    if not reads:
         return None
+    read = reads[0]
     sites, spans = [], set()
     for i, token in named:
         _name, span = routedata._js_innermost(ctx, rel, i)
@@ -184,7 +211,8 @@ def _js_unverified(ctx, rel, tokens):
     for site, token in sites:
         guard = routedata.guarded(ctx, rel, site, _js_guard, _py_guard, _js_guard, _py_guard)
         if guard.verdict != routedata.ON_PATH:
-            return {"read": tokens[read].line, "entry": _js_entry(tokens), "event": token.line,
+            own = _js_own_read(ctx, rel, tokens, receivers, site, read)
+            return {"read": tokens[own].line, "entry": _js_entry(tokens, own), "event": token.line,
                     "event_name": token.value, "guard": guard}
     return None
 
@@ -263,6 +291,19 @@ def _py_unverified(ctx, rel, tree):
     for site, event in sites:
         guard = routedata.guarded(ctx, rel, site, _js_guard, _py_guard, _js_guard, _py_guard)
         if guard.verdict != routedata.ON_PATH:
-            return {"read": read.lineno, "entry": _route_line(tree, read.lineno), "event": event.lineno,
+            own = _py_own_read(ctx, rel, reads, site, read)
+            return {"read": own.lineno, "entry": _route_line(tree, own.lineno), "event": event.lineno,
                     "event_name": event.value, "guard": guard}
     return None
+
+
+def _py_own_read(ctx, rel, reads, site, first):
+    """The body read in the function that handles the event at site (its first, a parameter FastAPI fills from the
+    body included), so a module of several routes cites the webhook's own read; else the module's first read."""
+    function = routedata._py_innermost(ctx, rel, site)
+    if function is not None:
+        held = {id(item) for item in ast.walk(function)}
+        own = [node for node in reads if id(node) in held]
+        if own:
+            return min(own, key=lambda node: (node.lineno, node.col_offset))
+    return first

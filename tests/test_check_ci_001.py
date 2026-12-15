@@ -252,6 +252,50 @@ class PermissionStepTest(unittest.TestCase):
         both = "    needs: authorize\n    if: always() && needs.authorize.result == 'success'\n"
         self.assertEqual(self.outcome(jobs("pull_request_target", checkout() + INSTALL, both, AUTHORIZE)), "passed")
 
+    def test_a_permission_check_action(self):
+        """Reported: lannonbr/repo-permission-check-action with `permission: write` before the build. Its index.js
+        exits 1 when the user's level ranks below the input's; 2.0.0 reads the input as "permision" (fixed in
+        2.0.1), so there `permission:` is ignored and everyone passes."""
+        def gate(ref="2.0.2", level="write", extra="", env="        env:\n          GITHUB_TOKEN: "
+                                                         "${{ secrets.GITHUB_TOKEN }}\n"):
+            return ("      - uses: lannonbr/repo-permission-check-action@%s\n%s        with:\n"
+                    "          permission: %s\n%s" % (ref, extra, level, env))
+
+        def run_after(step, trigger="pull_request_target"):
+            return workflow(trigger, step + checkout() + INSTALL)
+
+        passing = {
+            "2.0.2": gate(),
+            "2.0.1, quoted": gate("2.0.1", "'write'"),
+            "admin": gate(level="admin"),
+            "a release's commit": gate("2bb8c89ba8bf115c4bfab344d6a6f442b24c9a1f"),
+            "the default branch": gate("master"),
+        }
+        for name, step in passing.items():
+            with self.subTest(name):
+                self.assertEqual(self.outcome(run_after(step)), "passed")
+        authorize = "  authorize:\n    runs-on: ubuntu-latest\n    steps:\n" + gate()
+        self.assertEqual(self.outcome(jobs("pull_request_target", checkout() + INSTALL, "    needs: authorize\n",
+                                           authorize)), "passed")
+        failing = {
+            "2.0.0 ignores the input": gate("2.0.0"),
+            "an older release": gate("1.2.0"),
+            "an unknown commit": gate(SHA),
+            "another branch": gate("develop"),
+            "read is no gate": gate(level="read"),
+            "a level outside its list": gate(level="maintain"),
+            "a level from an expression": gate(level="${{ inputs.level }}"),
+            "no level": gate().replace("        with:\n          permission: write\n", ""),
+            "no token": gate(env=""),
+            "skippable": gate(extra="        if: github.event.action == 'opened'\n"),
+            "continue on error": gate(extra="        continue-on-error: true\n"),
+            "another action": gate().replace("lannonbr/repo-permission-check-action", "someone/permission-check"),
+        }
+        for name, step in failing.items():
+            with self.subTest(name):
+                self.assertEqual(self.outcome(run_after(step)), "failed")
+        self.assertEqual(self.outcome(workflow("pull_request_target", checkout() + INSTALL + gate())), "failed")
+
     def test_checks_that_do_not_stop_the_build_are_reported(self):
         cases = {
             "after_the_build": workflow("pull_request_target", checkout() + INSTALL + GATE),

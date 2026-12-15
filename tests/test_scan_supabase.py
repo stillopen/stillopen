@@ -357,5 +357,23 @@ class CommandTest(unittest.TestCase):
         self.assertIn("--confirm must repeat each target host exactly (abc.supabase.co)", out.getvalue())
 
 
+class CatalogueTest(unittest.TestCase):
+    """P-03 judges a table readable by everyone as DB-001 does: a public catalogue DB-001 leaves out is not
+    confirmed as a leak."""
+
+    def test_a_deliberately_public_catalogue(self):
+        from fixtures import TempProject
+        from lib import context, scan_supabase
+        catalogue = ("create table products (id text primary key, name text);\n"
+                     "alter table products enable row level security;\n"
+                     "create policy \"Allow public read-only access.\" on products for select using (true);\n")
+        private = ("create table notes (id uuid primary key, owner_id uuid references auth.users, body text);\n"
+                   "alter table notes enable row level security;\n"
+                   "create policy \"read\" on notes for select using (true);\n")
+        for sql, table, open_ in ((catalogue, "products", False), (private, "notes", True)):
+            with TempProject({"supabase/migrations/20240101000000_init.sql": sql}) as root:
+                found = scan_supabase.left_open(context.Context(root), table)
+            self.assertEqual(found is not None, open_, table)
+
 if __name__ == "__main__":
     unittest.main()

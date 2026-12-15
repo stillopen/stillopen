@@ -169,6 +169,134 @@ class JavaScriptTest(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(self.outcome(handler % body, "server.js"), "failed")
 
+    def test_status_set_before_the_response(self):
+        """Reported: res.status(400); on its own line, then return res.send({ error: { message: e.message } })."""
+        handler = 'app.post("/x", async (req, res) => {\n  try {\n    await work();\n  } catch (e) {\n%s\n  }\n});\n'
+        cases = {
+            "status": ("    res.status(400);\n    return res.send({ error: { message: e.message } });", "passed"),
+            "status code": ("    res.statusCode = 422;\n    res.end(e.message);", "passed"),
+            "no semicolon": ("    res.status(400)\n    res.send(e.message)", "passed"),
+            "a server error": ("    res.status(500);\n    return res.send({ error: e.message });", "failed"),
+            "another response": ("    other.status(400);\n    return res.send({ error: e.message });", "failed"),
+            "under an if": ("    if (bad) res.status(400);\n    return res.send(e.message);", "failed"),
+            "set after it": ("    res.send(e.message);\n    res.status(400);", "failed"),
+            "the last one wins": ("    res.status(400);\n    res.status(500);\n    res.send(e.message);", "failed"),
+        }
+        for name, (body, expected) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.outcome(handler % body, "server.js"), expected)
+
+    def test_status_as_a_string(self):
+        """Reported: res.status('402'), which Express 4 sends as 402 (Express 5 throws before sending)."""
+        self.assertEqual(self.outcome(js_catch("return res.status('402').send({ error: { message: err.message } });")),
+                         "passed")
+        self.assertEqual(self.outcome(js_catch("return res.status(\"500\").send({ error: err.message });")), "failed")
+        self.assertEqual(self.outcome(js_catch("return res.status('4xx').send({ error: err.message });")), "failed")
+
+    def test_status_held_in_a_const(self):
+        """Reported: const status = err.code === "UNAUTHORIZED" ? 401 : 400, passed as { status }."""
+        cases = {
+            "shorthand": ('const status = err.code === "UNAUTHORIZED" ? 401 : 400;\n'
+                          "    return Response.json({ message: err.message }, { status });", "passed"),
+            "key": ("const code = err.code === AppErrorCode.UNAUTHORIZED ? 401 : 400;\n"
+                    "    return Response.json({ message: err.message }, { status: code });", "passed"),
+            "express": ("const status = isAuth(err) ? 403 : 400;\n"
+                        "    return res.status(status).json({ e: err.message });", "passed"),
+            "a 5xx arm": ('const status = err.code === "UNAUTHORIZED" ? 401 : 500;\n'
+                          "    return Response.json({ message: err.message }, { status });", "failed"),
+            "from the error": ("const status = err.status || 400;\n"
+                               "    return Response.json({ message: err.message }, { status });", "failed"),
+            "a let": ("let status = 400;\n    if (late) status = 500;\n"
+                      "    return Response.json({ message: err.message }, { status });", "failed"),
+            "another block": ("{ const status = 400; }\n"
+                              "    return Response.json({ message: err.message }, { status });", "failed"),
+        }
+        for name, (answer, expected) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.outcome(js_catch(answer)), expected)
+
+    def test_message_as_a_lookup_key(self):
+        """Reported: CODES[err.message] ?? CODES.UNKNOWN, which answers with the table's text."""
+        cases = {
+            "lookup": ("return Response.json({ error: CODES[err.message] ?? CODES.UNKNOWN }, { status: 500 });",
+                       "passed"),
+            "cast": ("return Response.json({ error: CODES[err.message as keyof typeof CODES] }, { status: 500 });",
+                     "passed"),
+            "status from the message": ('const status = match(err.message).with("UNAUTHORIZED", () => 401)'
+                                        ".otherwise(() => 500);\n"
+                                        "    return Response.json({ error: CODES[err.message] }, { status });",
+                                        "passed"),
+            "the message as fallback": ("return Response.json({ error: CODES[err.message] ?? err.message }, "
+                                        "{ status: 500 });", "failed"),
+            "an array": ("return Response.json({ errors: [err.message] }, { status: 500 });", "failed"),
+            "a key built from it": ("return Response.json({ error: CODES[err.message + suffix] }, { status: 500 });",
+                                    "failed"),
+            "a status field in the body": ("return res.status(500).json({ status: err.message });", "failed"),
+        }
+        for name, (answer, expected) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.outcome(js_catch(answer)), expected)
+
+    def test_own_error_classes(self):
+        """Reported: a response under `if (error instanceof UnhandledEventError)`, a class the project declares,
+        answered with its message; and `error instanceof Error` with a 400 was hidden by the 4xx rule."""
+        errors = ("export class UnhandledEventError extends Error {\n"
+                  "  constructor(type: string) { super(`Unhandled event type: ${type}`); }\n}\n")
+        hook = ("import { UnhandledEventError } from \"./errors\";\nimport { HttpError } from \"wasp/errors\";\n"
+                "export const hook = async (request, response) => {\n  try {\n    await handle(request);\n"
+                "  } catch (error) {\n%s\n  }\n};\n")
+        own = ("    if (error instanceof UnhandledEventError) {\n"
+               "      return response.status(200).json({ error: error.message });\n    }")
+        rel = "src/payment/webhook.ts"
+
+        def check(body, extra=None):
+            files = {rel: hook % body, "src/payment/errors.ts": errors}
+            files.update(extra or {})
+            with TempProject(files) as root:
+                return run_check(cfg_004, root)
+
+        self.assertEqual(check(own)["outcome"], "passed")
+        self.assertEqual(check(own.replace("{\n      return", "{\n      log();\n      return"))["outcome"], "passed")
+        self.assertEqual(check("    if (error instanceof UnhandledEventError && verbose) return response.json({ "
+                               "error: error.message });")["outcome"], "passed")
+        generic = own + "\n    if (error instanceof Error) {\n      return response.status(400).json({ error: " \
+                        "error.message });\n    }\n    return response.status(500).json({ error: \"Failed\" });"
+        self.assertEqual(where(check(generic)), [(rel, 11)])
+        failing = {
+            "an unknown library's class": "    if (error instanceof ApiError) return response.status(error.status)"
+                                          ".json({ error: error.message });",
+            "the generic class with a 400": "    if (error instanceof Error) return response.status(400).json({ "
+                                            "error: error.message });",
+            "the else": own + " else {\n      return response.status(500).json({ error: error.message });\n    }",
+            "an or": "    if (error instanceof UnhandledEventError || error instanceof Error) return response.status("
+                     "500).json({ error: error.message });",
+            "another error tested": "    if (other instanceof UnhandledEventError) return response.status(500).json({ "
+                                    "error: error.message });",
+            "its stack": "    if (error instanceof UnhandledEventError) return response.json({ stack: error.stack });",
+        }
+        for name, body in failing.items():
+            with self.subTest(name):
+                self.assertEqual(check(body)["outcome"], "failed")
+        commented = {"src/payment/errors.ts": "// export class UnhandledEventError extends Error {}\n"
+                                              "const text = \"class UnhandledEventError extends Error\";\n"}
+        self.assertEqual(check(own, commented)["outcome"], "failed")
+        in_tests = {"src/payment/errors.ts": "export const x = 1;\n",
+                    "tests/errors.test.ts": errors}
+        self.assertEqual(check(own, in_tests)["outcome"], "failed")
+        plain_400 = js_catch("return NextResponse.json({ error: err.message }, { status: 400 });")
+        self.assertEqual(self.outcome(plain_400), "passed")
+
+    def test_stripe_signature_error_is_reported(self):
+        """Kept: the message of a failed Stripe signature check. Since stripe-node 23.2.0 it can name the length and
+        last four characters of the signing secret, which the caller asks for through the stripe-signature header."""
+        route = ("export async function POST(req: Request) {\n  const body = await req.text();\n  let event;\n"
+                 "  try {\n    event = stripe.webhooks.constructEvent(body, req.headers.get(\"stripe-signature\"), "
+                 "secret);\n  } catch (err: any) {\n"
+                 "    return Response.json({ error: `Webhook Error ${err.message}` });\n"
+                 "  }\n  return Response.json({ received: true });\n}\n")
+        with TempProject({"app/api/webhook/route.ts": route}) as root:
+            self.assertEqual(where(run_check(cfg_004, root)), [("app/api/webhook/route.ts", 7)])
+
     def test_client_files_are_left_out(self):
         self.assertEqual(self.outcome("\"use client\";\n" + js_catch("res.json({ e: err.stack });")), "passed")
         self.assertEqual(self.outcome(js_catch("res.json({ e: err.stack });"), "components/Form.tsx"), "passed")
@@ -303,6 +431,26 @@ class PythonTest(unittest.TestCase):
     def test_unparsed_python(self):
         self.assertEqual(self.outcome("def broken(:\n    DEBUG = True\n", "site/settings.py"), "could_not_check")
 
+
+class FrameworkErrorTest(unittest.TestCase):
+    """open-saas: Wasp's HttpError carries a message the app wrote for its users; a plain Error's message is still a
+    leak."""
+
+    def test_wasp_http_error(self):
+        hook = ('import { HttpError } from "wasp/%s";\n'
+                "export const hook = async (request, response) => {\n  try { await handle(request); } catch (error) {\n"
+                "    if (error instanceof HttpError) {\n"
+                "      return response.status(error.status).json({ error: error.message });\n"
+                "    }\n    return response.status(500).json({ error: 'Webhook failed' });\n  }\n};\n")
+        for module in ("server", "errors"):
+            with TempProject({"src/webhook.ts": hook % module}) as root:
+                self.assertEqual(run_check(cfg_004, root)["outcome"], "passed", module)
+        plain = hook.replace("error instanceof HttpError", "error instanceof Error") % "server"
+        with TempProject({"src/webhook.ts": plain}) as root:
+            self.assertEqual(run_check(cfg_004, root)["outcome"], "failed")
+        other = hook.replace('from "wasp/%s"', 'from "./errors"') % ()
+        with TempProject({"src/webhook.ts": other}) as root:
+            self.assertEqual(run_check(cfg_004, root)["outcome"], "failed", "an HttpError the analysis cannot place")
 
 if __name__ == "__main__":
     unittest.main()

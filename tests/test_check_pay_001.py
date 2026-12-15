@@ -522,5 +522,92 @@ class CompletedInCommentTest(unittest.TestCase):
         self.assertIn("grant.py line 6 grants the plan", found["actually"])
 
 
+class RealWorldTest(unittest.TestCase):
+    """False positives found on open-source apps, with the still-vulnerable shapes next to them."""
+
+    HEAD = ('import Stripe from "stripe";\nimport * as z from "zod/v4";\n'
+            "const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!);\n"
+            'const schema = z.object({ plan: z.enum(["pro", "business"]), period: z.enum(["monthly", "yearly"]),\n'
+            "  tier: z.number().min(1).max(3).optional().default(1), priceId: z.string().min(1) });\n")
+    CHECKOUT = ("  const session = await stripe.checkout.sessions.create({\n"
+                "    line_items: [{ price: %s, quantity: 1 }],\n  });\n  return Response.json({ id: session.id });\n}\n")
+
+    def outcome(self, body, price="prices.data[0].id", head=None):
+        source = (self.HEAD if head is None else head) + "export async function POST(req: Request) {\n" + body + \
+            self.CHECKOUT % price
+        with TempProject({"app/api/upgrade/route.ts": source}) as root:
+            return run_check(pay_001, root)["outcome"]
+
+    def test_a_listed_plan_keys_the_servers_own_price(self):
+        body = ("  const { plan, period, tier } = schema.parse(await req.json());\n"
+                "  const key = tier > 1 ? `${plan}${tier}_${period}` : `${plan}_${period}`;\n"
+                "  const prices = await stripe.prices.list({ lookup_keys: [key] });\n")
+        self.assertEqual(self.outcome(body), "passed")
+        whole = ("  const input = schema.parse(await req.json());\n"
+                 "  const prices = await stripe.prices.list({ lookup_keys: [`${input.plan}_${input.period}`] });\n")
+        self.assertEqual(self.outcome(whole), "passed")
+
+    def test_a_price_the_buyer_picks_still_fires(self):
+        cases = {
+            "a z.string() field": "  const { priceId } = schema.parse(await req.json());\n"
+                                  "  const prices = await stripe.prices.list({ lookup_keys: [priceId] });\n",
+            "a z.string() field of the whole value": "  const input = schema.parse(await req.json());\n"
+                                                     "  const prices = await stripe.prices.list({ lookup_keys: "
+                                                     "[input.priceId] });\n",
+            "an unchecked lookup key": "  const { key } = await req.json();\n"
+                                       "  const prices = await stripe.prices.list({ lookup_keys: [key] });\n",
+            "a price retrieved by the buyer's id": "  const body = await req.json();\n"
+                                                   "  const prices = { data: [await stripe.prices.retrieve(body.priceId)] };\n",
+        }
+        for label, body in cases.items():
+            with self.subTest(label):
+                self.assertEqual(self.outcome(body), "failed")
+        listed = "  const { plan } = schema.parse(await req.json());\n" \
+                 "  const prices = await stripe.prices.list({ lookup_keys: [plan] });\n"
+        for label, head in (
+                ("a schema imported from elsewhere", 'import Stripe from "stripe";\nimport { schema } from "@/lib/schemas";\n'
+                                                     "const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!);\n"),
+                ("z not from zod", self.HEAD.replace('"zod/v4"', '"@/lib/z"')),
+                ("an enum built at run time", self.HEAD.replace('z.enum(["pro", "business"])', "z.enum(PLANS)")),
+                ("a number with no upper bound", self.HEAD.replace(".max(3)", ""))):
+            with self.subTest(label):
+                body = listed if "number" not in label else \
+                    "  const { tier } = schema.parse(await req.json());\n" \
+                    "  const prices = await stripe.prices.list({ lookup_keys: [`pro${tier}`] });\n"
+                self.assertEqual(self.outcome(body, head=head), "failed")
+
+    GUARD = ('const PLANS = ["pro", "business"];\n'
+             "  const { plan } = await req.json();\n"
+             '  if (!PLANS.includes(plan)) return new Response("bad", { status: 400 });\n')
+
+    def test_a_guard_on_the_name_the_price_comes_from(self):
+        head = 'import Stripe from "stripe";\nconst stripe = new Stripe(process.env.STRIPE_SECRET_KEY!);\n' + \
+            self.GUARD.split("\n")[0] + "\n"
+        guard = "\n".join(self.GUARD.split("\n")[1:])
+        self.assertEqual(self.outcome(guard + "  const priceId = plan;\n", "priceId", head), "passed")
+        self.assertEqual(self.outcome(guard + "  const prices = await stripe.prices.list({ lookup_keys: [plan] });\n",
+                                      head=head), "passed")
+        self.assertEqual(self.outcome(guard + "  const price = await stripe.prices.retrieve(plan);\n", "price.id", head),
+                         "passed")
+
+    def test_guards_that_do_not_cover_the_price_still_fire(self):
+        head = 'import Stripe from "stripe";\nconst stripe = new Stripe(process.env.STRIPE_SECRET_KEY!);\n' + \
+            self.GUARD.split("\n")[0] + "\n"
+        read = "  const { plan, suffix } = await req.json();\n"
+        cases = {
+            "declared before the guard": read + "  const priceId = plan;\n"
+                                         '  if (!PLANS.includes(plan)) return new Response("bad", { status: 400 });\n',
+            "a guard that does not leave": read + '  if (!PLANS.includes(plan)) console.log("odd plan");\n'
+                                           "  const priceId = plan;\n",
+            "another request value mixed in": read + '  if (!PLANS.includes(plan)) return new Response("bad");\n'
+                                              "  const priceId = plan + suffix;\n",
+            "the request read again": read + '  if (!PLANS.includes(plan)) return new Response("bad");\n'
+                                      "  const priceId = plan && (await req.json()).priceId;\n",
+        }
+        for label, body in cases.items():
+            with self.subTest(label):
+                self.assertEqual(self.outcome(body, "priceId", head), "failed")
+
+
 if __name__ == "__main__":
     unittest.main()

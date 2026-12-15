@@ -152,6 +152,48 @@ class RuleTest(unittest.TestCase):
         own_session = 'await supabase.auth.updateUser({ password });\n'
         self.assertEqual(self.check({"settings.ts": own_session})["outcome"], "passed")
 
+    def test_a_reset_that_checks_its_token_first(self):
+        """A real-world false positive: a service's resetPassword(token, password) checks the emailed reset token and
+        then sets the password, in a file whose path says nothing about a reset."""
+        reset = ("const resetPassword = async (resetPasswordToken, newPassword) => {\n"
+                 '  const tokenDoc = await tokenService.verifyToken(resetPasswordToken, "resetPassword");\n'
+                 "  await supabaseAdmin.auth.admin.updateUserById(tokenDoc.user, { password: newPassword });\n};\n"
+                 "module.exports = { resetPassword };\n")
+        self.assertEqual(self.check({"src/services/auth.service.js": reset})["outcome"], "passed")
+        jwt_checked = reset.replace("await tokenService.verifyToken(resetPasswordToken, \"resetPassword\")",
+                                    "jwt.verify(resetPasswordToken, process.env.SECRET)")
+        self.assertEqual(self.check({"src/services/auth.service.js": jwt_checked})["outcome"], "passed")
+        unchecked = reset.replace("await tokenService.verifyToken(resetPasswordToken, \"resetPassword\")",
+                                  "await tokenService.decodeName(resetPasswordToken)")
+        self.assertEqual(where(self.check({"src/services/auth.service.js": unchecked})),
+                         [("src/services/auth.service.js", 3)])
+        not_reset = reset.replace("resetPassword =", "changePassword =").replace("{ resetPassword }",
+                                                                                "{ changePassword }")
+        self.assertEqual(where(self.check({"src/services/auth.service.js": not_reset})),
+                         [("src/services/auth.service.js", 3)])
+        python = ("def reset_password(token, new):\n    email = verify_password_reset_token(token)\n"
+                  "    supabase.auth.admin.update_user_by_id(lookup(email), {'password': new})\n")
+        self.assertEqual(self.check({"app/account.py": python})["outcome"], "passed")
+        self.assertEqual(where(self.check({"app/account.py": python.replace("verify_password_reset_token", "lookup")})),
+                         [("app/account.py", 3)])
+
+    def test_the_project_s_own_update_function_is_no_admin_api(self):
+        """A real-world false positive: userService.updateUserById(id, { password }) is the project's own Mongoose
+        update, not Supabase's or Firebase's admin API."""
+        service = ("const updateUserById = async (userId, updateBody) => {\n  const user = await User.findById(userId);\n"
+                   "  Object.assign(user, updateBody);\n  await user.save();\n  return user;\n};\n"
+                   "module.exports = { updateUserById };\n")
+        caller = ('const userService = require("./user.service");\n'
+                  "const setPassword = async (id, password) => {\n"
+                  "  await userService.updateUserById(id, { password });\n};\nmodule.exports = { setPassword };\n")
+        files = {"src/services/user.service.js": service, "src/services/account.service.js": caller}
+        self.assertEqual(self.check(files)["outcome"], "passed")
+        sdk = caller.replace('const userService = require("./user.service");\n',
+                             'const { createClient } = require("@supabase/supabase-js");\n'
+                             "const userService = createClient(url, key).auth.admin;\n")
+        self.assertEqual(where(self.check({"src/services/account.service.js": sdk})),
+                         [("src/services/account.service.js", 4)])
+
     def test_python(self):
         django = ("def change_password(request):\n    request.user.set_password(request.POST['new'])\n"
                   "    request.user.save()\n")

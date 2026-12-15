@@ -120,5 +120,91 @@ class FailClosedTest(unittest.TestCase):
         self.assertEqual(pay_003.denies("isNotOverQuota"), False)
 
 
+class RealWorldTest(unittest.TestCase):
+    """False positives found on open-source apps, with the still-vulnerable shapes next to them."""
+
+    def check(self, files):
+        with TempProject(files) as root:
+            return run_check(pay_003, root)
+
+    def test_a_fallback_only_shown_is_no_entitlement(self):
+        cases = {
+            "banner.tsx": 'export const Banner = ({ org }) => <TrialBanner planName={org.billing.plan ?? "pro"} />;\n',
+            "pricing.tsx": "export const Pricing = ({ plusPlan }) => <PricingCard name={plusPlan?.name || 'Plus'} />;\n",
+            "tiers.tsx": 'export const Tiers = ({ tiers }) => tiers.map((tier) => <tr key={`${tier.firstUnit}-'
+                         '${tier.lastUnit ?? "unlimited"}`} />);\n',
+            "toast.ts": 'export function done(plan) {\n  toast.success(t("upgraded", { plan: getPlanLabel(plan ?? "pro") }));\n}\n',
+            "query.ts": 'export function done(plan) {\n  queryParams({ set: { upgraded: "true", plan: plan ?? "pro" } });\n}\n',
+            "storage.ts": 'export function done(plan) {\n  sessionStorage.setItem("k", JSON.stringify({ plan: plan ?? "pro" }));\n}\n',
+        }
+        for rel, source in cases.items():
+            with self.subTest(rel):
+                self.assertEqual(self.check({rel: source})["outcome"], "passed")
+
+    def test_a_fallback_that_sets_the_plan_still_fires(self):
+        cases = {
+            "assign.ts": 'export function load(user) {\n  const plan = user.plan ?? "pro";\n  return plan;\n}\n',
+            "gate.tsx": 'export const Gate = ({ user }) => <ProFeature plan={user.plan ?? "pro"} />;\n',
+            "limits.ts": 'export function limitsFor(user) {\n  return getLimits(user.plan ?? "pro");\n}\n',
+            "session.ts": 'export function session(s, user) {\n  return { ...s, plan: user.plan ?? "pro" };\n}\n',
+            "allowed.tsx": 'export const Gate = ({ user }) => <Feature allowed={user.plan ?? "pro"} />;\n',
+        }
+        for rel, source in cases.items():
+            with self.subTest(rel):
+                line = 1 if rel.endswith(".tsx") else 2
+                self.assertEqual(where(self.check({rel: source})), [(rel, line)])
+
+    def test_upgrade_and_billing_flow_helpers_do_not_decide_access(self):
+        cases = {
+            "picker.ts": 'export const canCancelAtPeriodEnd = (plan: Plan, isTrialing: boolean) =>\n'
+                         '  plan !== "free" && !isTrialing;\n',
+            "switch.ts": 'export async function changePlan(sub, targetPlan) {\n'
+                         '  const isTrialConversion = sub.status === "trialing" && targetPlan !== "free";\n'
+                         '  return isTrialConversion;\n}\n',
+            "cta.ts": 'export const isSwitchAtPeriodEndCta = ({ plan, hasPaymentMethod }) => {\n'
+                      '  if (!hasPaymentMethod && plan !== "free") return false;\n  return true;\n};\n',
+            "button.tsx": 'export function Upgrade({ currentPlan, isTrialActive }) {\n'
+                          '  const isSwitchingTrialPlan = isTrialActive && currentPlan !== "free";\n'
+                          '  return isSwitchingTrialPlan;\n}\n',
+            "plans.tsx": 'export function Plans({ plans }) {\n'
+                         '  const paidPlans = plans.filter((plan) => plan.key !== "free");\n  return paidPlans;\n}\n',
+            "requests.ts": 'export function useFolderAccessRequests() {\n  const { id, plan } = useWorkspace();\n'
+                           '  return useSWR(id && plan !== "free" ? "/api/requests" : null, fetcher);\n}\n',
+            "flow.py": 'def can_cancel_at_period_end(plan, trialing):\n    return plan != "free" and not trialing\n',
+        }
+        for rel, source in cases.items():
+            with self.subTest(rel):
+                self.assertEqual(self.check({rel: source})["outcome"], "passed")
+
+    def test_access_checks_still_fire(self):
+        cases = {
+            "export.ts": ('export const canExport = (user) => user.plan !== "free";\n', 1),
+            "memo.ts": ('export function useAccess(plan) {\n  const isPro = useMemo(() => plan !== "free", [plan]);\n'
+                        '  return isPro;\n}\n', 2),
+            "grant.ts": ('export const hasTrialAccess = (plan: Plan, isTrialing: boolean) => plan !== "free";\n', 1),
+            "upgraded.ts": ('export const isUpgraded = (user) => user.plan !== "free";\n', 1),
+            "paid.ts": ('export const hasPaidPlans = (org) => org.plan !== "free";\n', 1),
+        }
+        for rel, (source, line) in cases.items():
+            with self.subTest(rel):
+                self.assertEqual(where(self.check({rel: source})), [(rel, line)])
+
+    def test_a_truthiness_guard_denies_a_missing_plan(self):
+        for guard in ("plan && plan", "!!plan && plan", "user?.plan && user.plan", "plan && isLoaded && plan"):
+            with self.subTest(guard):
+                source = 'export function Qr({ plan, user, isLoaded }) {\n  const isPro = %s !== "free";\n' \
+                         '  return isPro;\n}\n' % guard
+                self.assertEqual(self.check({"qr.tsx": source})["outcome"], "passed")
+        for guard in ("user && user.plan", "plan || plan", "other && plan"):
+            with self.subTest(guard):
+                source = 'export function Qr({ plan, user, other }) {\n  const isPro = %s !== "free";\n' \
+                         '  return isPro;\n}\n' % guard
+                self.assertEqual(where(self.check({"qr.tsx": source})), [("qr.tsx", 2)])
+        self.assertEqual(self.check({"a.py": 'def is_pro(plan):\n    return plan and plan != "free"\n'})["outcome"],
+                         "passed")
+        self.assertEqual(where(self.check({"a.py": 'def is_pro(user):\n    return user and user.plan != "free"\n'})),
+                         [("a.py", 2)])
+
+
 if __name__ == "__main__":
     unittest.main()

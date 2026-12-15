@@ -222,6 +222,17 @@ class RpcWritesTest(unittest.TestCase):
                                  "is written in plv8, which is not read here, so it may write"),
             "a lock": (plpgsql("begin lock table public.t; end;"), "runs a LOCK"),
             "nextval": (sql("select nextval('public.numbers')", returns="bigint"), "runs nextval (a sequence moves on)"),
+            "a compiler option before a write": (plpgsql("#variable_conflict use_column\nbegin\n  update public.t "
+                                                         "set seen = true where id = x;\nend;"), "runs an UPDATE"),
+            "an option that is not one": (plpgsql("#variable_conflict anything\nbegin\n  return;\nend;"),
+                                          "holds a statement it does not read as a read (one beginning #), so it "
+                                          "may write"),
+            "an option inside the block": (plpgsql("begin\n  #variable_conflict use_variable\n  return;\nend;"),
+                                           "holds a statement it does not read as a read (one beginning #), so it "
+                                           "may write"),
+            "a storage call that is not a path helper": (sql("select storage.search('files', '')", returns="int"),
+                                                         "calls storage.search, which is not a read-only built-in, "
+                                                         "so it may write"),
         }
         for name, (text, what) in cases.items():
             with self.subTest(name):
@@ -253,6 +264,16 @@ class RpcWritesTest(unittest.TestCase):
             "a quoted body": "create function public.f() returns int language sql as 'select ''x''::text = ''y'' ';\n",
             "two readers": sql("select 1") + "create function public.f(x text) returns int language sql as $$ "
                                              "select length(x) $$;\n",
+            # found on a real project: PL/pgSQL compiler options before the block are no statements (PostgreSQL
+            # 41.11.1 and 41.5.3)
+            "#variable_conflict": plpgsql("#variable_conflict use_variable\nbegin\n  return query select t.id from "
+                                          "public.t where t.id = x;\nend;", returns="setof uuid"),
+            "#print_strict_params and a declare": plpgsql("#print_strict_params on\n#option dump\ndeclare v int;\n"
+                                                          "begin\n  select 1 into strict v from public.t;\nend;"),
+            # Supabase Storage's path helpers only split the name
+            "storage path helpers": sql("select exists (select 1 from public.files where id::text = "
+                                        "(storage.foldername('a/b'))[1] and storage.filename('a/b') <> '' and "
+                                        "storage.extension('a/b') = 'png')", returns="boolean"),
         }
         for name, text in reads.items():
             with self.subTest(name):
@@ -270,6 +291,258 @@ class RpcWritesTest(unittest.TestCase):
         self.assertIn(("public", "later"), state.tables)
         self.assertTrue(state.functions[("public", "f")].body.rstrip().endswith("end"))
         self.assertEqual(list(state.definitions[("public", "f")]), [""])
+
+
+PAGES = {"package.json": '{"dependencies": {"next": "15.0.0", "stripe": "14.0.0"}}\n',
+         "lib/prisma.ts": "import { PrismaClient } from '@prisma/client';\nexport const prisma = new PrismaClient();\n",
+         "lib/stripe.ts": "import Stripe from 'stripe';\nexport const stripe = new Stripe(process.env.STRIPE_KEY!);\n"}
+
+
+class RealWorldTest(unittest.TestCase):
+    """False positives found on real projects, each with the shape that must still be reported."""
+
+    def check(self, files):
+        with TempProject(dict(PAGES, **files)) as root:
+            return run_check(app_003, root)
+
+    METHOD = ("import type { NextApiRequest, NextApiResponse } from 'next';\n"
+              "import { prisma } from '@/lib/prisma';\n"
+              "export default async function handler(req: NextApiRequest, res: NextApiResponse) {\n"
+              "  const { method } = req;\n"
+              "  switch (method) {\n"
+              "    case 'GET':\n      return res.json(await prisma.user.findMany());\n"
+              "    case 'PUT':\n      await handlePUT(req, res);\n      break;\n"
+              "    default:\n      res.setHeader('Allow', 'GET, PUT');\n      res.status(405).end();\n"
+              "  }\n}\n"
+              "const handlePUT = async (req: NextApiRequest, res: NextApiResponse) => {\n"
+              "  await prisma.user.update({ where: { id: 1 }, data: { name: 'x' } });\n"
+              "  res.status(204).end();\n};\n")
+
+    def test_a_switch_on_a_method_taken_out_of_the_request(self):
+        """A pages-router handler that destructures the method and switches on it: the change is only for PUT."""
+        self.assertEqual(self.check({"pages/api/password.ts": self.METHOD})["outcome"], "passed")
+        forms = {
+            "renamed": self.METHOD.replace("const { method } = req;", "const { method: verb, query } = req;")
+                                  .replace("switch (method)", "switch (verb)"),
+            "assigned": self.METHOD.replace("const { method } = req;", "const method = req.method;"),
+            "an if": self.METHOD.replace("switch (method) {", "if (method === 'PUT') {\n    await handlePUT(req, res);"
+                                         "\n    return;\n  }\n  switch (method) {"),
+            "a guard": self.METHOD.replace("  switch (method) {", "  if (method !== 'PUT') {\n    return "
+                                           "res.status(405).end();\n  }\n  await handlePUT(req, res);\n  switch "
+                                           "(method) {"),
+        }
+        for name, route in forms.items():
+            with self.subTest(name):
+                self.assertEqual(self.check({"pages/api/password.ts": route})["outcome"], "passed")
+        still = {
+            "the GET case": self.METHOD.replace("case 'PUT':", "case 'GET2':").replace(
+                "    case 'GET':\n      return res.json(await prisma.user.findMany());\n", "    case 'GET':\n"),
+            "another value's method": self.METHOD.replace("const { method } = req;", "const { method } = req.query;"),
+            "set again": self.METHOD.replace("const { method } = req;", "let { method } = req;\n  method = 'PUT';"),
+            "declared twice": self.METHOD.replace("const { method } = req;", "const { method } = req;\n  {\n    "
+                                                  "const method = 'PUT';\n  }"),
+            "a callback's own": self.METHOD.replace("const { method } = req;",
+                                                    "const { method } = req;\n  ['PUT'].forEach((method) => method);"),
+            "taken out of something else": self.METHOD.replace("const { method } = req;",
+                                                               "const { method } = await getOptions(req);"),
+        }
+        for name, route in still.items():
+            with self.subTest(name):
+                found = self.check({"pages/api/password.ts": route})["findings"]
+                self.assertEqual([item["trace"][1]["text"] for item in found],
+                                 ["It calls handlePUT, which makes a Prisma update on user"])
+
+    def test_stripe_sessions_change_no_data(self):
+        """A GET that sends the user to Stripe's customer portal or to Checkout creates a short-lived session at
+        Stripe, which changes no customer, subscription or payment."""
+        route = ("import { redirect } from 'next/navigation';\nimport { stripe } from '@/lib/stripe';\n"
+                 "export async function GET() {\n%s  redirect(url);\n}\n")
+        sessions = {
+            "portal": "  const { url } = await stripe.billingPortal.sessions.create({ customer: 'cus_1' });\n",
+            "checkout": "  const { url } = await stripe.checkout.sessions.create({ mode: 'subscription' });\n",
+            "a client named otherwise": "  const { url } = await stripeAdmin.billingPortal.sessions.create({});\n",
+        }
+        for name, body in sessions.items():
+            with self.subTest(name):
+                self.assertEqual(self.check({"app/manage/route.ts": route % body})["outcome"], "passed")
+        writes = {
+            "a customer": "  const { url } = await stripe.customers.create({ email: 'a@b.example' });\n",
+            "a subscription": "  const { url } = await stripe.subscriptions.create({ customer: 'cus_1' });\n",
+            "a session expired": "  const { url } = await stripe.checkout.sessions.expire('cs_1');\n",
+            "the portal's settings": "  const { url } = await stripe.billingPortal.configurations.create({});\n",
+        }
+        for name, body in writes.items():
+            with self.subTest(name):
+                self.assertEqual(where(self.check({"app/manage/route.ts": route % body})), [("app/manage/route.ts", 4)])
+        app = "import stripe\nfrom fastapi import FastAPI\n\napp = FastAPI()\n\n\n@app.get(\"/billing\")\ndef billing():\n"
+        for call, outcome in (("stripe.checkout.Session.create(mode=\"payment\")", "passed"),
+                              ("stripe.billing_portal.Session.create(customer=\"cus_1\")", "passed"),
+                              ("stripe.Customer.create(email=\"a@b.example\")", "failed")):
+            with self.subTest(call):
+                files = {"requirements.txt": "fastapi\nstripe\n", "app/main.py": app + "    s = %s\n    return {}\n"
+                         % call}
+                self.assertEqual(self.check(files)["outcome"], outcome)
+
+    WEBHOOK = ("import { stripe } from '@/lib/stripe';\nimport { prisma } from '@/lib/prisma';\n"
+               "export const config = { api: { bodyParser: false } };\n"
+               "export default async function POST(req, res) {\n"
+               "  const rawBody = await getRawBody(req);\n"
+               "  const sig = req.headers['stripe-signature'];\n"
+               "  let event;\n"
+               "  try {\n"
+               "    if (!sig || !process.env.WHSEC) {\n      return;\n    }\n"
+               "    event = stripe.webhooks.constructEvent(rawBody, sig, process.env.WHSEC);\n"
+               "  } catch (err) {\n"
+               "    return res.status(400).json({ error: { message: err.message } });\n"
+               "  }\n"
+               "  switch (event.type) {\n"
+               "    case 'customer.subscription.created':\n      await handleCreated(event);\n      break;\n"
+               "  }\n"
+               "  return res.status(200).json({ received: true });\n}\n"
+               "async function handleCreated(event) {\n"
+               "  await prisma.subscription.create({ data: { id: event.data.object.id } });\n}\n"
+               "async function getRawBody(req) {\n  return '';\n}\n")
+
+    def test_a_webhook_a_get_cannot_sign(self):
+        """A pages-router webhook answers every method, but its changes come after Stripe's signature check, which a
+        GET from a browser, a preview or a crawler cannot pass."""
+        self.assertEqual(self.check({"pages/api/webhooks/stripe.ts": self.WEBHOOK})["outcome"], "passed")
+        still = {
+            "the failure swallowed": self.WEBHOOK.replace("    return res.status(400).json({ error: { message: "
+                                                          "err.message } });\n", "    console.error(err);\n"),
+            "a change before the check": self.WEBHOOK.replace("  let event;\n", "  let event;\n  await "
+                                                              "prisma.log.create({ data: {} });\n"),
+            "checked on some paths only": self.WEBHOOK.replace(
+                "    event = stripe.webhooks.constructEvent(rawBody, sig, process.env.WHSEC);\n",
+                "    if (process.env.VERIFY) {\n      event = stripe.webhooks.constructEvent(rawBody, sig, "
+                "process.env.WHSEC);\n    } else {\n      event = JSON.parse(rawBody);\n    }\n"),
+            "no check": self.WEBHOOK.replace("stripe.webhooks.constructEvent(rawBody, sig, process.env.WHSEC)",
+                                             "JSON.parse(rawBody)"),
+        }
+        for name, route in still.items():
+            with self.subTest(name):
+                self.assertEqual(self.check({"pages/api/webhooks/stripe.ts": route})["outcome"], "failed")
+        app = ("import stripe\nfrom fastapi import FastAPI, Request\n\napp = FastAPI()\n\n\n"
+               '@app.api_route("/hook", methods=["GET", "POST"])\nasync def hook(request: Request):\n'
+               "    payload = await request.body()\n"
+               '    event = stripe.Webhook.construct_event(payload, request.headers["stripe-signature"], "whsec")\n'
+               '    client.table("subs").insert({"id": event["id"]}).execute()\n    return {}\n')
+        files = {"requirements.txt": "fastapi\nstripe\n", "app/main.py": app}
+        self.assertEqual(self.check(files)["outcome"], "passed")
+        files["app/main.py"] = app.replace("    event = stripe.Webhook.construct_event", "    try:\n        event = "
+                                           "stripe.Webhook.construct_event").replace(
+            '    client.table', "    except Exception:\n        event = {}\n    client.table")
+        self.assertEqual(self.check(files)["outcome"], "failed", "a failure swallowed does not stop the change")
+
+    CALLBACK = ("import { NextResponse } from 'next/server';\n"
+                "import { createClient } from '@/utils/supabase/server';\n"
+                "import { db } from '@/utils/db/db';\n"
+                "import { usersTable } from '@/utils/db/schema';\n"
+                "export async function GET(request: Request) {\n"
+                "  const { searchParams, origin } = new URL(request.url);\n"
+                "  const code = searchParams.get('code');\n"
+                "  if (code) {\n"
+                "    const supabase = createClient();\n"
+                "    const { error } = await supabase.auth.exchangeCodeForSession(code);\n"
+                "    if (!error) {\n"
+                "      const { data: { user } } = await supabase.auth.getUser();\n"
+                "      await db.insert(usersTable).values({ id: user!.id, plan: 'none' });\n"
+                "      return NextResponse.redirect(`${origin}/`);\n"
+                "    }\n"
+                "  }\n"
+                "  return NextResponse.redirect(`${origin}/auth/auth-code-error`);\n}\n")
+
+    def test_first_sign_in_after_a_code_exchange(self):
+        """Supabase's sign-in callback must be a GET, and its change comes after the single-use code is exchanged with
+        the verifier the same browser stored: a GET from elsewhere carries neither."""
+        self.assertEqual(self.check({"app/auth/callback/route.ts": self.CALLBACK})["outcome"], "passed")
+        guard = self.CALLBACK.replace("    if (!error) {\n", "    if (error) {\n      return "
+                                      "NextResponse.redirect(`${origin}/error`);\n    }\n    {\n")
+        self.assertEqual(self.check({"app/auth/callback/route.ts": guard})["outcome"], "passed")
+        still = {
+            "the result ignored": self.CALLBACK.replace("const { error } = await", "await")
+                                               .replace("    if (!error) {\n", "    {\n"),
+            "only logged": self.CALLBACK.replace("    if (!error) {\n", "    if (error) console.error(error);\n"
+                                                 "    {\n"),
+            "a change before it": self.CALLBACK.replace("    const supabase = createClient();\n",
+                                                        "    const supabase = createClient();\n    await "
+                                                        "db.insert(usersTable).values({ id: code });\n"),
+            "another client's method": self.CALLBACK.replace("supabase.auth.exchangeCodeForSession",
+                                                             "supabase.exchangeCodeForSession"),
+        }
+        for name, route in still.items():
+            with self.subTest(name):
+                self.assertEqual(self.check({"app/auth/callback/route.ts": route})["outcome"], "failed")
+
+    OPTIONS = ("import { NextAuthOptions } from 'next-auth';\n"
+               "import { prisma } from '@/lib/prisma';\n"
+               "export const getAuthOptions = (req, res) => {\n"
+               "  const authOptions: NextAuthOptions = {\n"
+               "    providers: [],\n"
+               "    callbacks: {\n"
+               "      async signIn({ user, account }) {\n"
+               "        const existing = await prisma.user.findUnique({ where: { email: user.email } });\n"
+               "        if (!existing) {\n"
+               "          await prisma.user.create({ data: { email: user.email } });\n"
+               "        }\n"
+               "        return true;\n"
+               "      },\n"
+               "      async session({ session }) {\n        return session;\n      },\n"
+               "    },\n"
+               "  };\n"
+               "  return authOptions;\n"
+               "};\n")
+    AUTH_ROUTE = ("import NextAuth from 'next-auth';\nimport { getAuthOptions } from '@/lib/nextAuth';\n"
+                  "export default async function auth(req, res) {\n"
+                  "  return await NextAuth(req, res, getAuthOptions(req, res));\n}\n")
+
+    def test_first_sign_in_in_nextauths_sign_in_callback(self):
+        """NextAuth runs the signIn callback only while a sign-in completes, after it has checked the state it stored
+        when the sign-in began."""
+        files = {"pages/api/auth/[...nextauth].ts": self.AUTH_ROUTE, "lib/nextAuth.ts": self.OPTIONS}
+        self.assertEqual(self.check(files)["outcome"], "passed")
+        arrow = self.OPTIONS.replace("      async signIn({ user, account }) {\n",
+                                     "      signIn: async ({ user, account }): Promise<boolean> => {\n")
+        self.assertEqual(self.check(dict(files, **{"lib/nextAuth.ts": arrow}))["outcome"], "passed")
+        for name, head in (("typed", "      async signIn({ user, account }): Promise<boolean> {\n"),
+                           ("one parameter", "      signIn: params => {\n        const { user } = params;\n"),
+                           ("a name for its type", "      signIn: async (params): boolean => {\n"),
+                           ("a function", "      signIn: async function signIn({ user }) {\n")):
+            with self.subTest(name):
+                options = self.OPTIONS.replace("      async signIn({ user, account }) {\n", head)
+                self.assertEqual(self.check(dict(files, **{"lib/nextAuth.ts": options}))["outcome"], "passed")
+        still = {
+            "the session callback, run on every session read": self.OPTIONS.replace(
+                "      async session({ session }) {\n",
+                "      async session({ session }) {\n        await prisma.visit.create({ data: {} });\n"),
+            "a signIn that is not NextAuth's callback": self.OPTIONS.replace("    callbacks: {\n", "    hooks: {\n"),
+            "a file that does not use NextAuth": self.OPTIONS.replace("import { NextAuthOptions } from 'next-auth';\n",
+                                                                      "import { NextAuthOptions } from './types';\n"),
+        }
+        for name, options in still.items():
+            with self.subTest(name):
+                self.assertEqual(self.check(dict(files, **{"lib/nextAuth.ts": options}))["outcome"], "failed")
+
+    def test_imports_through_tsconfig_paths_and_base_url(self):
+        """A helper imported through tsconfig's baseUrl ("models/passwordReset") was judged by its name, and
+        getPasswordReset, a findUnique, read as a write for the word reset."""
+        model = ("import { prisma } from '@/lib/prisma';\n"
+                 "export const getPasswordReset = async (token: string) => {\n"
+                 "  return await prisma.passwordReset.findUnique({ where: { token } });\n};\n"
+                 "export const deletePasswordReset = async (token: string) => {\n"
+                 "  return await prisma.passwordReset.delete({ where: { token } });\n};\n")
+        route = ("import { %s } from 'models/passwordReset';\n"
+                 "export async function GET(req: Request) {\n  const row = await %s('t');\n"
+                 "  return Response.json(row);\n}\n")
+        config = '{\n  // comments and trailing commas, as tsconfig allows\n  "compilerOptions": {\n' \
+                 '    "baseUrl": ".",\n    "paths": { "@/lib/*": ["lib/*"], },\n  },\n}\n'
+        files = {"tsconfig.json": config, "models/passwordReset.ts": model,
+                 "app/api/reset/route.ts": route % ("getPasswordReset", "getPasswordReset")}
+        self.assertEqual(self.check(files)["outcome"], "passed")
+        files["app/api/reset/route.ts"] = route % ("deletePasswordReset", "deletePasswordReset")
+        found = self.check(files)["findings"]
+        self.assertEqual(where({"findings": found}), [("models/passwordReset.ts", 6)])
+        self.assertIn("a Prisma delete on passwordReset", found[0]["actually"], "read in its code, not by its name")
 
 
 class ExpressTest(unittest.TestCase):

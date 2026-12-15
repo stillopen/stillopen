@@ -10,9 +10,17 @@
   from an error's message, details, hint or stack counts: the shape of a database error
   passed straight through.
   A stack trace is reported wherever it is sent. A message is not reported when the status
-  is a 4xx, which is how validation errors are answered. Neither is reported when it is only
-  sent outside production: a ternary's or conditional expression's arm, or what follows && or
-  `and`, whose condition reads the environment (NODE_ENV, isDev, settings.DEBUG), or a response
+  is a 4xx, which is how validation errors are answered: a number, a three-digit string, a
+  named code, a const that can only hold 4xx codes, or a `res.status(400);` standing before
+  the response in its block. Under `if (err instanceof Error)` a 4xx does not count, since
+  every error, a database one too, is an Error. Under `if (err instanceof AppError)`, for a
+  class the project declares (`class AppError extends ...`), the message is the app's own
+  and is not reported whatever the status. An error's message used only as the key of a
+  table (CODES[err.message]) is not sent. A failed Stripe signature check's message still
+  counts: since stripe-node 23.2.0 it can name the length and last four characters of the
+  signing secret. Neither a stack nor a message is reported when it is only sent outside
+  production: a ternary's or conditional expression's arm, or what follows && or `and`,
+  whose condition reads the environment (NODE_ENV, isDev, settings.DEBUG), or a response
   under an if that holds only outside production (or after one that returns in production).
 - debug:
   - Django DEBUG = True in a settings module that is not for development or tests, unless a
@@ -51,11 +59,12 @@ _LOOK_FOR = r"(?i)debug|traceback|except"
 
 def run(ctx, spec):
     findings = []
+    classes = project_classes(ctx)
     for rel in events.js_files(ctx):
         tokens = ctx.tokens(rel)
         if jslex.has_directive(tokens, "use client") or _client_path(rel):
             continue
-        findings.extend(_findings(ctx, spec, rel, "message", _js_leaks(tokens)))
+        findings.extend(_findings(ctx, spec, rel, "message", _js_leaks(tokens, classes | _framework_classes(tokens))))
     overridden = debug_overridden(ctx)
     for rel in events.py_files(ctx):
         tree = ctx.py_ast(rel)
@@ -131,14 +140,72 @@ def status_name(name):
 
 
 def _code_in(tokens):
-    """"5xx" or "4xx" for the status a run of tokens names (a number or a named code), a 5xx winning, else ""."""
-    codes = [t.value for t in tokens if t.kind == "num" and len(t.value) == 3]
+    """"5xx" or "4xx" for the status a run of tokens names (a number, a three-digit string such as res.status('402'),
+    which Express 4 and Node send as that number, or a named code), a 5xx winning, else ""."""
+    codes = [t.value for t in tokens if t.kind in ("num", "str") and len(t.value) == 3 and t.value.isdigit()]
     codes += [status_name(t.value) for t in tokens if t.kind == "name" and status_name(t.value)]
     if any(code.startswith("5") for code in codes):
         return "5xx"
     if any(code.startswith("4") for code in codes):
         return "4xx"
     return ""
+
+
+def _arm_codes(tokens, match, a, b):
+    """The codes tokens[a:b] can take: one for a literal or a named code, each arm's for a ternary (its condition
+    left aside), and "" for anything else, such as a value read from the error."""
+    while a < b and jslex.is_punct(tokens[a], "(") and match.get(a) == b - 1:
+        a, b = a + 1, b - 1
+    tops = list(_js_tops(tokens, match, a, b))
+    question = next((k for k in tops if jslex.is_punct(tokens[k], "?")), None)
+    if question is not None:
+        depth = 0
+        for k in tops:
+            if k <= question:
+                continue
+            if jslex.is_punct(tokens[k], "?"):
+                depth += 1
+            elif jslex.is_punct(tokens[k], ":"):
+                if not depth:
+                    return _arm_codes(tokens, match, question + 1, k) + _arm_codes(tokens, match, k + 1, b)
+                depth -= 1
+        return [""]
+    if b - a == 1 and tokens[a].kind in ("num", "str") and len(tokens[a].value) == 3 and tokens[a].value.isdigit():
+        return [tokens[a].value]
+    if b > a and all(t.kind == "name" or jslex.is_punct(t, ".") for t in tokens[a:b]) and tokens[b - 1].kind == "name":
+        return [status_name(tokens[b - 1].value)]
+    return [""]
+
+
+def js_const_value(tokens, match, name, before):
+    """(index of the name, value start, value end) of the nearest `const name = value` before tokens[before] in a
+    block around it, else None. A const holds that value wherever it is seen."""
+    for k in range(before - 3, -1, -1):
+        if not (tokens[k].kind == "name" and tokens[k].value == "const" and tokens[k + 1].value == name
+                and tokens[k + 1].kind == "name" and jslex.is_punct(tokens[k + 2], "=")):
+            continue
+        block = events.enclosing(tokens, match, k)
+        if block is not None and not block < before < match.get(block, -1):
+            continue
+        end = events.statement_end(tokens, match, k + 3)
+        if end > k + 3 and jslex.is_punct(tokens[end - 1], ";"):
+            end -= 1
+        return k + 1, k + 3, end
+    return None
+
+
+def _const_status(tokens, match, name, before):
+    """"5xx" or "4xx" when name is a const (js_const_value) that can only hold codes of that class
+    (const status = err.code === "UNAUTHORIZED" ? 401 : 400), else ""."""
+    value = js_const_value(tokens, match, name, before)
+    if value is None:
+        return ""
+    codes = _arm_codes(tokens, match, value[1], value[2])
+    if any(not code for code in codes):
+        return ""
+    if any(code.startswith("5") for code in codes):
+        return "5xx"
+    return "4xx" if all(code.startswith("4") for code in codes) else ""
 
 
 def _catches(tokens, match):
@@ -187,11 +254,24 @@ def _responder(tokens, match, i):
 
 def _status(tokens, match, i, paren):
     """"5xx", "4xx" or "" for the status a response call sets: a status key, a later positional code
-    (Hono's c.json(body, 400)) or a .status(...) before it."""
+    (Hono's c.json(body, 400)), a .status(...) before it, or a statement before it in the same block that sets the
+    status of the same response (res.status(400); or res.statusCode = 400;). A status given as a const's name, a
+    `status:` value or shorthand ({ status }), is read from the const (_const_status)."""
     for start, stop in jslex.split_args(tokens, paren):
-        for k in range(start, stop - 2):
-            if tokens[k].value in ("status", "statusCode") and jslex.is_punct(tokens[k + 1], ":"):
-                code = _code_in(tokens[k + 2:jslex.scan_to_comma(tokens, k + 2, stop)])
+        for k in range(start, stop):
+            if tokens[k].value not in ("status", "statusCode") or tokens[k].kind != "name":
+                continue
+            if k + 2 < stop and jslex.is_punct(tokens[k + 1], ":"):
+                end = jslex.scan_to_comma(tokens, k + 2, stop)
+                code = _code_in(tokens[k + 2:end])
+                if not code and end - k == 3 and tokens[k + 2].kind == "name":
+                    code = _const_status(tokens, match, tokens[k + 2].value, i)
+                if code:
+                    return code
+            elif jslex.is_punct(tokens[k - 1], "{", ",") and k + 1 < len(tokens) \
+                    and jslex.is_punct(tokens[k + 1], "}", ",") \
+                    and jslex.is_punct(tokens[events.enclosing(tokens, match, k) or 0], "{"):
+                code = _const_status(tokens, match, tokens[k].value, i)
                 if code:
                     return code
     for start, stop in jslex.split_args(tokens, paren)[1:]:
@@ -202,8 +282,37 @@ def _status(tokens, match, i, paren):
     if i >= 3 and jslex.is_punct(tokens[i - 2], ")") and (i - 2) in match:
         opener = match[i - 2]
         if tokens[opener - 1].value == "status":
-            return _code_in(tokens[opener + 1:i - 2])
+            inside = tokens[opener + 1:i - 2]
+            code = _code_in(inside)
+            if not code and len(inside) == 1 and inside[0].kind == "name":
+                code = _const_status(tokens, match, inside[0].value, i)
+            return code
+    if i >= 2 and tokens[i - 2].kind == "name" and jslex.is_punct(tokens[i - 1], "."):
+        return _status_set_before(tokens, match, i - 2)
     return ""
+
+
+def _status_set_before(tokens, match, at):
+    """The status the last statement before tokens[at] in its block sets on the same response (`res.status(400);`
+    or `res.statusCode = 400;` standing alone), else ""."""
+    receiver = tokens[at].value
+    block = events.enclosing(tokens, match, at)
+    start = block + 1 if block is not None else 0
+    code = ""
+    for k in _js_tops(tokens, match, start, at):
+        if tokens[k].kind != "name" or tokens[k].value != receiver or k + 3 >= at \
+                or not jslex.is_punct(tokens[k + 1], ".") or (k > start and not (
+                    jslex.is_punct(tokens[k - 1], ";", "{", "}") or tokens[k - 1].line < tokens[k].line)):
+            continue
+        if tokens[k + 2].value == "status" and jslex.is_punct(tokens[k + 3], "(") and (k + 3) in match:
+            after = match[k + 3] + 1
+            if after <= at and (jslex.is_punct(tokens[after], ";") or tokens[after].line > tokens[after - 1].line):
+                inside = tokens[k + 4:match[k + 3]]
+                code = _code_in(inside) or (_const_status(tokens, match, inside[0].value, at)
+                                            if len(inside) == 1 and inside[0].kind == "name" else "")
+        elif tokens[k + 2].value == "statusCode" and jslex.is_punct(tokens[k + 3], "="):
+            code = _code_in(tokens[k + 4:events.statement_end(tokens, match, k + 4)])
+    return code
 
 
 def _plain(args):
@@ -214,8 +323,9 @@ def _plain(args):
         token = args[k]
         if token.kind == "name" and token.value == "as" and out:
             k += 1
-            while k < len(args) and (args[k].kind == "name" or jslex.is_punct(args[k], ".", "<", ">", "[", "]")):
-                k += 1
+            while k < len(args) and (args[k].kind == "name" or jslex.is_punct(args[k], ".", "<", ">") or (
+                    jslex.is_punct(args[k], "[") and k + 1 < len(args) and jslex.is_punct(args[k + 1], "]"))):
+                k += 2 if jslex.is_punct(args[k], "[") else 1     # string[] is a type; the ] of CODES[x as K] is not
             continue
         out.append(token)
         k += 1
@@ -407,6 +517,9 @@ def _js_branch_gated(tokens, match, i):
         level = events.enclosing(tokens, match, level)
 
 
+js_branch_gated = _js_branch_gated      # SEC-004 reads the same gates for log lines
+
+
 def _js_if_before(tokens, match, at):
     """The condition range of the if whose statement ends just before the else at tokens[at], else None."""
     j = at - 1
@@ -433,7 +546,77 @@ def _js_exits(tokens, match, start, end):
     return False
 
 
-def _js_leaks(tokens):
+def js_if_conditions(tokens, match, i):
+    """The condition ranges (start, stop) of the ifs whose statement holds tokens[i], innermost first. An else
+    branch is not its if's statement. match is events.pairs(tokens)."""
+    found = []
+    level = events.enclosing(tokens, match, i)
+    while True:
+        start = level + 1 if level is not None else 0
+        for k in _js_tops(tokens, match, start, i):
+            if tokens[k].kind == "name" and tokens[k].value == "if" and k + 1 < len(tokens) \
+                    and jslex.is_punct(tokens[k + 1], "(") and (k + 1) in match:
+                close = match[k + 1]
+                if close < i < events.statement_end(tokens, match, close + 1):
+                    found.append((k + 2, close))
+        if level is None:
+            return found
+        level = events.enclosing(tokens, match, level)
+
+
+def js_if_terms(tokens, match, i):
+    """The terms that must all hold for tokens[i] to run, as (start, stop) ranges: each top-level && term of the
+    conditions of the ifs whose statement holds it (js_if_conditions), less the brackets around it."""
+    found = []
+    for a, b in js_if_conditions(tokens, match, i):
+        for x, y in _js_split(tokens, match, a, b, "&&"):
+            while x < y and jslex.is_punct(tokens[x], "(") and match.get(x) == y - 1:
+                x, y = x + 1, y - 1
+            found.append((x, y))
+    return found
+
+
+def _instance_tests(tokens, match, i, caught):
+    """The classes the caught error is tested against (`if (err instanceof AppError)`, also as one term of an &&)
+    by the ifs whose statement holds tokens[i]."""
+    found = set()
+    for x, y in js_if_terms(tokens, match, i):
+        if y - x >= 3 and tokens[x].value == caught and tokens[x + 1].value == "instanceof" \
+                and tokens[y - 1].kind == "name" and all(t.kind == "name" or jslex.is_punct(t, ".")
+                                                         for t in tokens[x + 2:y]):
+            found.add(tokens[y - 1].value)
+    return found
+
+
+# Error classes a framework provides for messages the app writes for its users, by the module they come from: Wasp's
+# HttpError (new HttpError(403, "You can't do this!")), whose message Wasp itself sends to the client for 4xx and
+# withholds otherwise "to prevent information leakage" (wasp.sh/docs/features/data/operations/queries, Error Handling).
+_FRAMEWORK_ERRORS = {"wasp/server": ("HttpError",), "wasp/errors": ("HttpError",)}
+
+
+def _framework_classes(tokens):
+    """The local names a file gives the framework error classes it imports (_FRAMEWORK_ERRORS)."""
+    found = set()
+    for module, names in _FRAMEWORK_ERRORS.items():
+        for local, imported in jslex.imports_from(tokens, module).items():
+            if imported in names or (imported in ("default", "*") and local in names):
+                found.add(local)
+    return found
+
+
+def project_classes(ctx):
+    """Names of the classes the project's code declares with `class Name extends ...`: its own error classes."""
+    found = set()
+    for rel in events.js_files(ctx):
+        tokens = ctx.tokens(rel)
+        for k in range(len(tokens) - 2):
+            if tokens[k].kind == "name" and tokens[k].value == "class" and tokens[k + 1].kind == "name" \
+                    and tokens[k + 2].value == "extends" and not (k and jslex.is_punct(tokens[k - 1], ".")):
+                found.add(tokens[k + 1].value)
+    return found
+
+
+def _js_leaks(tokens, classes=frozenset()):
     match = events.pairs(tokens)
     catches = _catches(tokens, match)
     found = []
@@ -447,14 +630,44 @@ def _js_leaks(tokens):
         status = _status(tokens, match, i, paren)
         inside = [(name, start, end) for name, start, end in catches if start < i < end]
         caught, derived = None, {}
+        client = status == "4xx"
         if inside:
             caught, start, end = min(inside, key=lambda c: c[2] - c[1])
             derived = _derived(tokens, match, caught, start, i)
-        what = _js_error_text(args, caught, status, status == "4xx", derived)
+            tested = _instance_tests(tokens, match, i, caught)
+            if tested & set(classes):
+                client = True       # the project's own error class carries the message the app wrote
+            elif "Error" in tested:
+                client = False      # every error is an Error, a database one too: a 4xx says nothing of its text
+        what = _js_error_text(args, caught, status, client, derived)
         if what:
             line = tokens[i - 1].line if tokens[i - 1].value == "new" else tokens[i].line
             found.append((line, what))
     return sorted(set(found))
+
+
+def _lookup_key(args, k):
+    """True when args[k] and the field after it are the whole key of a lookup in a table (CODES[err.message]): the
+    response then carries the table's text, not the error's."""
+    end = k + 3 if k + 2 < len(args) and jslex.is_punct(args[k + 1], ".", "?.") else k + 1
+    table = args[k - 2] if k > 1 else None
+    return jslex.is_punct(args[k - 1], "[") and table is not None and (
+        (table.kind == "name" and table.value not in _NOT_TABLES) or jslex.is_punct(table, ")", "]")) \
+        and end < len(args) and jslex.is_punct(args[end], "]")
+
+
+_NOT_TABLES = frozenset(("return", "typeof", "await", "yield", "in", "of", "case", "new", "void", "delete", "throw"))
+_STATUS_KEYS = frozenset(("status", "statusCode"))
+
+
+def _status_slot(args, k):
+    """True when the name at args[k] is a status: the value of a `status:` key, or a shorthand `{ status }`, whose
+    number is no text even when a local computed it from the message (const status = match(err.message)...)."""
+    if k > 1 and jslex.is_punct(args[k - 1], ":") and args[k - 2].value in _STATUS_KEYS \
+            and args[k - 2].kind == "name" and (k + 1 == len(args) or jslex.is_punct(args[k + 1], ",", "}")):
+        return True
+    return args[k].value in _STATUS_KEYS and k > 0 and jslex.is_punct(args[k - 1], "{", ",") \
+        and k + 1 < len(args) and jslex.is_punct(args[k + 1], "}", ",")
 
 
 def _js_error_text(args, caught, status, client, derived):
@@ -477,6 +690,8 @@ def _js_error_text(args, caught, status, client, derived):
     if client:
         return None
     for k, token, field in fields:
+        if _lookup_key(args, k) or _status_slot(args, k):
+            continue
         if token.value == caught:
             if field in _DETAILS or field == "toString":
                 return "the caught error's %s" % ("text" if field == "toString" else field)
@@ -583,6 +798,9 @@ def _py_gated(parents, node, stop):
                     return True
         child, parent = parent, parents.get(id(parent))
     return False
+
+
+py_gated = _py_gated        # SEC-004 reads the same gates for log lines
 
 
 def _py_error_text(node, caught):

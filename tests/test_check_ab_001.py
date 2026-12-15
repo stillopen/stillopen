@@ -62,8 +62,8 @@ class NextTest(unittest.TestCase):
                   "  return success;\n}\n")
         cases = {
             "in_route": {SIGN_IN_ROUTE: NEXT_SIGN_IN % LIMITED},
-            "helper": {SIGN_IN_ROUTE: NEXT_SIGN_IN % "  if (!(await guard(email))) return new Response(null, "
-                                                     "{ status: 429 });\n",
+            "helper": {SIGN_IN_ROUTE: 'import { guard } from "@/lib/guard";\n' + NEXT_SIGN_IN % (
+                "  if (!(await guard(email))) return new Response(null, { status: 429 });\n"),
                        "lib/guard.ts": helper},
             "named_helper": {SIGN_IN_ROUTE: NEXT_SIGN_IN % "  await checkRateLimit(req);\n"},
             "flexible": {SIGN_IN_ROUTE: NEXT_SIGN_IN % "  await loginLimiter.consume(email);\n"},
@@ -261,6 +261,182 @@ class ExpressTest(unittest.TestCase):
         elsewhere = ('const rateLimit = require("express-rate-limit");\nconst authLimit = rateLimit({ limit: 5 });\n'
                      'app.use("/api/orders", authLimit);\n')
         self.assertEqual(self.check({"server.js": express(elsewhere + route % "")})["outcome"], "failed")
+
+
+
+PAGES_HANDLER = ("export default async function handler(req, res) {\n"
+                 '  if (req.method === "POST") await handlePOST(req, res);\n}\n')
+
+
+class NamesTest(unittest.TestCase):
+    """A real-world false positive: every route file had its own handlePOST, and each was read as the one in
+    forgot-password.ts, so team and billing routes were reported for a reset email they never send."""
+
+    def check(self, files):
+        files = dict(files, **{"package.json": '{"dependencies":{"next":"14.0.0"}}'})
+        with TempProject(files) as root:
+            return run_check(ab_001, root)
+
+    def test_each_file_keeps_its_own_helper(self):
+        forgot = ('import { sendPasswordResetEmail } from "@/lib/email";\n' + PAGES_HANDLER
+                  + "const handlePOST = async (req, res) => {\n  await sendPasswordResetEmail(req.body.email);\n"
+                    "  res.json({});\n};\n")
+        teams = PAGES_HANDLER + ("const handlePOST = async (req, res) => {\n"
+                                 "  res.json({ team: await createTeam(req.body.name) });\n};\n")
+        result = self.check({"pages/api/auth/forgot-password.ts": forgot, "pages/api/teams.ts": teams})
+        self.assertEqual(where(result), [("pages/api/auth/forgot-password.ts", 2)])
+        self.assertIn("calls handlePOST(), which calls sendPasswordResetEmail", result["findings"][0]["actually"])
+
+    def test_a_helper_is_followed_only_where_it_is_imported(self):
+        helper = ('import bcrypt from "bcrypt";\n'
+                  "export async function checkLogin(email, password) {\n"
+                  "  return bcrypt.compare(password, await hashFor(email));\n}\n")
+        route = ("%sexport async function POST(req: Request) {\n  const body = await req.json();\n"
+                 "  return Response.json(await checkLogin(body.email, body.password));\n}\n")
+        imported = {"app/api/session/route.ts": route % 'import { checkLogin } from "../../../lib/auth";\n',
+                    "lib/auth.ts": helper}
+        self.assertEqual(where(self.check(imported)), [("app/api/session/route.ts", 2)])
+        barrel = {"app/api/session/route.ts": route % 'import { checkLogin } from "@/lib";\n',
+                  "lib/index.ts": 'export * from "./auth";\n', "lib/auth.ts": helper}
+        self.assertEqual(where(self.check(barrel)), [("app/api/session/route.ts", 2)])
+        base_url = {"app/api/session/route.ts": route % 'import { checkLogin } from "lib/auth";\n',
+                    "lib/auth.ts": helper}
+        self.assertEqual(where(self.check(base_url)), [("app/api/session/route.ts", 2)])
+        private = helper.replace("export async function", "async function")
+        own = route % "async function checkLogin(email, password) {\n  return lookup(email, password);\n}\n"
+        self.assertEqual(self.check({"app/api/session/route.ts": own, "lib/auth.ts": private})["outcome"], "passed")
+
+    def test_python_helpers_by_import(self):
+        crud = "from app.security import verify_password\n\ndef authenticate(email, password):\n" \
+               "    return verify_password(password, lookup(email))\n"
+        security = "def verify_password(plain, hashed):\n    return plain == hashed\n"
+        route = ("from fastapi import APIRouter\n%s\nrouter = APIRouter()\n\n\n@router.post('/access-token')\n"
+                 "def token(form: dict):\n    return %s(form['username'], form['password'])\n")
+        module = {"app/crud.py": crud, "app/security.py": security,
+                  "app/routes/login.py": route % ("from app import crud", "crud.authenticate")}
+        self.assertEqual(where(self.check(module)), [("app/routes/login.py", 7)])
+        other = {"app/crud.py": crud, "app/security.py": security,
+                 "app/routes/login.py": route % ("from app.tokens import authenticate", "authenticate"),
+                 "app/tokens.py": "def authenticate(username, password):\n    return issue(username)\n"}
+        self.assertEqual(self.check(other)["outcome"], "passed")
+
+
+class ResetTest(unittest.TestCase):
+    """Real-world false positives: the second step of a password reset (a token from the email and a new password)
+    was read as a route that sends emails."""
+
+    def check(self, files):
+        with TempProject(files) as root:
+            return run_check(ab_001, root)
+
+    def test_the_step_that_takes_the_token_is_no_email_route(self):
+        fastapi = ("from fastapi import APIRouter\nfrom pydantic import BaseModel\nrouter = APIRouter()\n\n\n"
+                   "class NewPassword(BaseModel):\n    token: str\n    new_password: str\n\n\n"
+                   "@router.post('/reset-password/')\ndef reset_password(body: NewPassword):\n"
+                   "    email = verify_password_reset_token(token=body.token)\n"
+                   "    user = get_user_by_email(email=email)\n    update_user(user, password=body.new_password)\n")
+        self.assertEqual(self.check({"app/login.py": fastapi})["outcome"], "passed")
+        pages = (PAGES_HANDLER + "const handlePOST = async (req, res) => {\n"
+                 "  const { token, password } = req.body;\n  const reset = await getPasswordReset(token);\n"
+                 "  await updateUser({ where: { email: reset.email }, data: { password: await hashPassword(password) } });\n"
+                 "  res.json({});\n};\n")
+        self.assertEqual(self.check({"pages/api/auth/reset-password.ts": pages})["outcome"], "passed")
+
+    def test_a_reset_route_that_sends_the_email_is_still_reported(self):
+        request = (PAGES_HANDLER + "const handlePOST = async (req, res) => {\n  const { email } = req.body;\n"
+                   "  const token = crypto.randomBytes(32).toString('hex');\n  await savePasswordReset(email, token);\n"
+                   "  await mailer.deliver(email, `reset?token=${token}&password=new`);\n  res.json({});\n};\n")
+        result = self.check({"pages/api/auth/reset-password.ts": request})
+        self.assertEqual(result["findings"][0]["headline"],
+                         "Anyone can make your app send sign-up, sign-in or reset emails nonstop")
+
+    def test_password_recovery_and_sign_up_paths(self):
+        recovery = ("from fastapi import APIRouter\nrouter = APIRouter()\n\n\n"
+                    "@router.post('/password-recovery/{email}')\ndef recover_password(email: str):\n"
+                    "    token = generate_password_reset_token(email=email)\n"
+                    "    send_email(email_to=email, html_content=token)\n")
+        found = self.check({"app/login.py": recovery})["findings"][0]
+        self.assertIn("POST /password-recovery/{email}", found["actually"])
+        html = recovery.replace("/password-recovery/{email}", "/password-recovery-html-content/{email}")
+        self.assertEqual(self.check({"app/login.py": html})["outcome"], "passed")
+        signup = ("from fastapi import APIRouter\nrouter = APIRouter()\n\n\n@router.post('/signup')\n"
+                  "def register_user(user_in: UserRegister):\n    if get_user_by_email(email=user_in.email):\n"
+                  "        raise HTTPException(400)\n    return create_user(user_in)\n")
+        found = self.check({"app/users.py": signup})["findings"][0]
+        self.assertEqual(found["headline"], "Anyone can create accounts on your app as fast as they like")
+        self.assertIn("is a sign-up route", found["actually"])
+
+
+class NestedExpressTest(unittest.TestCase):
+    """A real-world false positive: app.use("/v1", routes) and, in routes, a loop of router.use(r.path, r.route)
+    left the routes without their /v1/auth prefix, so app.use("/v1/auth", authLimiter) was not seen to cover them."""
+
+    APP = ('const express = require("express");\nconst rateLimit = require("express-rate-limit");\n'
+           'const routes = require("./routes");\nconst app = express();\n'
+           "const authLimiter = rateLimit({ windowMs: 900000, max: 20%s });\n"
+           'app.use("/v1/auth", authLimiter);\napp.use("/v1", routes);\nmodule.exports = app;\n')
+    INDEX = ('const express = require("express");\nconst authRoute = require("./auth.route");\n'
+             "const router = express.Router();\n%s\nmodule.exports = router;\n")
+    LOOP = ("const defaultRoutes = [{ path: \"/auth\", route: authRoute }];\n"
+            "defaultRoutes.forEach((route) => {\n  router.use(route.path, route.route);\n});\n")
+    AUTH = ('const express = require("express");\nconst bcrypt = require("bcryptjs");\n'
+            "const router = express.Router();\n"
+            'router.post("/login", async (req, res) => {\n'
+            "  res.json({ ok: bcrypt.compareSync(req.body.password, hashFor(req.body.email)) });\n});\n"
+            'router.post("/forgot-password", async (req, res) => {\n'
+            "  await sendResetPasswordEmail(req.body.email);\n  res.status(204).send();\n});\n"
+            "module.exports = router;\n")
+
+    def check(self, app, index):
+        files = {"src/app.js": app, "src/routes/index.js": self.INDEX % index, "src/routes/auth.route.js": self.AUTH}
+        with TempProject(files) as root:
+            return run_check(ab_001, root)
+
+    def test_nested_and_looped_mounts_take_every_prefix(self):
+        for name, index in (("literal", 'router.use("/auth", authRoute);'), ("loop", self.LOOP),
+                            ("destructured", self.LOOP.replace("(route) =>", "({ path, route }) =>")
+                             .replace("route.path, route.route", "path, route")),
+                            ("for_of", self.LOOP.replace("defaultRoutes.forEach((route) => {", "for (const route of "
+                                                         "defaultRoutes) {").replace("});", "}"))):
+            with self.subTest(name):
+                self.assertEqual(self.check(self.APP % "", index)["outcome"], "passed")
+        elsewhere = (self.APP % "").replace('app.use("/v1/auth", authLimiter)', 'app.use("/v2/auth", authLimiter)')
+        self.assertEqual(len(self.check(elsewhere, self.LOOP)["findings"]), 2)
+
+    def test_a_limiter_that_skips_successful_requests_does_not_limit_emails(self):
+        """express-rate-limit's docs: with skipSuccessfulRequests, a request answered below 400 is not counted, so a
+        sent email (a 204) never counts toward the limit, while a failed sign-in (a 401) does."""
+        result = self.check(self.APP % ", skipSuccessfulRequests: true", self.LOOP)
+        self.assertEqual(where(result), [("src/routes/auth.route.js", 7)])
+        self.assertIn("POST /v1/auth/forgot-password", result["findings"][0]["actually"])
+        imported = {"src/app.js": (self.APP % "").replace(
+            'const authLimiter = rateLimit({ windowMs: 900000, max: 20 });\n',
+            'const { authLimiter } = require("./limits");\n'),
+            "src/limits.js": 'const rateLimit = require("express-rate-limit");\n'
+                             "const authLimiter = rateLimit({ max: 20, skipSuccessfulRequests: true });\n"
+                             "module.exports = { authLimiter };\n",
+            "src/routes/index.js": self.INDEX % self.LOOP, "src/routes/auth.route.js": self.AUTH}
+        with TempProject(imported) as root:
+            self.assertEqual(where(run_check(ab_001, root)), [("src/routes/auth.route.js", 7)])
+
+    def test_controllers_wrapped_in_a_pass_through(self):
+        controller = ('const catchAsync = require("../utils/catchAsync");\n'
+                      "const register = catchAsync(async (req, res) => {\n"
+                      "  res.status(201).send(await createUser(req.body.email, req.body.password));\n});\n"
+                      "module.exports = { register };\n")
+        catch = "const catchAsync = (fn) => (req, res, next) => {\n  Promise.resolve(fn(req, res, next)).catch(next);\n};\n" \
+                "module.exports = catchAsync;\n"
+        route = ('const express = require("express");\nconst authController = require("../controllers/auth");\n'
+                 "const router = express.Router();\nrouter.post(\"/register\", authController.register);\n"
+                 "module.exports = router;\n")
+        files = {"src/controllers/auth.js": controller, "src/utils/catchAsync.js": catch, "src/routes/auth.js": route}
+        with TempProject(files) as root:
+            result = run_check(ab_001, root)
+        self.assertEqual(where(result), [("src/routes/auth.js", 4)])
+        self.assertEqual(result["findings"][0]["headline"], "Anyone can create accounts on your app as fast as they like")
+        logs = dict(files, **{"src/utils/catchAsync.js": catch.replace("fn(req, res, next)", "log(req)")})
+        with TempProject(logs) as root:
+            self.assertEqual(run_check(ab_001, root)["outcome"], "passed")
 
 
 if __name__ == "__main__":

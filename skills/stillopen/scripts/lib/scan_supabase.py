@@ -205,7 +205,8 @@ def left_open(ctx, name):
             return None
         return table.file, table.line, "its row-level security is off"
     for policy in state.policies:
-        if (policy.schema, policy.table) == ("public", name) and "select" in db_001.open_commands(state, policy):
+        if (policy.schema, policy.table) == ("public", name) and "select" in db_001.open_commands(state, policy) \
+                and not db_001.deliberately_public(ctx, state, policy):     # a catalogue DB-001 leaves out
             return policy.file, policy.line, "a policy lets everyone read it"
     return None
 

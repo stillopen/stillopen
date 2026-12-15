@@ -157,5 +157,65 @@ class RuleTest(unittest.TestCase):
         self.assertIn("hook.py did not parse with Python", result["reason"])
 
 
+class EventListTest(unittest.TestCase):
+    """A list of handled events is a filter, not the branch: found on open-source webhooks."""
+
+    ROUTE = """import { onCheckout } from "./checkout";
+const relevantEvents = new Set([
+  "checkout.session.completed",
+  "invoice.paid",
+  "entitlements.active_entitlement_summary.updated",
+]);
+export async function POST(req: Request) {
+  const event = await verify(req);
+  if (!relevantEvents.has(event.type)) return new Response("skip");
+  switch (event.type) {
+    case "checkout.session.completed":
+      await onCheckout(event.data.object);
+      break;
+  }
+  return new Response("ok");
+}
+"""
+    CHECKED = """export async function onCheckout(session) {
+  if (session.payment_status !== "paid") return;
+  await db.workspace.update({ where: { id: session.client_reference_id }, data: { plan: "pro" } });
+}
+"""
+
+    def check(self, files):
+        with TempProject(files) as root:
+            return run_check(pay_002, root)
+
+    def test_the_real_branch_and_its_handler_are_read(self):
+        files = {"app/api/stripe/route.ts": self.ROUTE, "app/api/stripe/checkout.ts": self.CHECKED}
+        self.assertEqual(self.check(files)["outcome"], "passed")
+        typed = self.ROUTE.replace("const relevantEvents = new Set([", "const relevantEvents: Set<string> = new Set([")
+        self.assertEqual(self.check(dict(files, **{"app/api/stripe/route.ts": typed}))["outcome"], "passed")
+        array = self.ROUTE.replace("new Set([", "[").replace("]);\nexport", "];\nexport").replace(".has(", ".includes(")
+        self.assertEqual(self.check(dict(files, **{"app/api/stripe/route.ts": array}))["outcome"], "passed")
+
+    def test_a_handler_that_does_not_check_still_fires_at_the_branch(self):
+        unchecked = self.CHECKED.replace('  if (session.payment_status !== "paid") return;\n', "")
+        found = self.check({"app/api/stripe/route.ts": self.ROUTE, "app/api/stripe/checkout.ts": unchecked})
+        self.assertEqual(where(found), [("app/api/stripe/route.ts", 11)])
+
+    def test_with_no_other_test_the_list_is_read_where_it_is_used(self):
+        route = """const relevantEvents = new Set(["checkout.session.completed", "invoice.paid"]);
+export async function POST(req: Request) {
+  const event = await verify(req);
+  if (!relevantEvents.has(event.type)) return new Response("skip");
+  await grantPro(event.data.object.client_reference_id);
+  return new Response("ok");
+}
+"""
+        self.assertEqual(where(self.check({"route.ts": route})), [("route.ts", 1)])
+        checked = route.replace("  await grantPro", '  if (event.data.object.payment_status !== "paid") return;\n'
+                                                     "  await grantPro")
+        self.assertEqual(self.check({"route.ts": checked})["outcome"], "passed")
+        quiet = route.replace("await grantPro(event.data.object.client_reference_id)", "console.log(event.id)")
+        self.assertEqual(self.check({"route.ts": quiet})["outcome"], "passed", "nothing granted where it is read")
+
+
 if __name__ == "__main__":
     unittest.main()

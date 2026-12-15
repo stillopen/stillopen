@@ -340,5 +340,101 @@ class RuleTest(unittest.TestCase):
         self.assertEqual(self.check(included)["outcome"], "passed")
 
 
+
+class RealWorldTest(unittest.TestCase):
+    """False positives from real projects, and the shapes next to them that stay findings."""
+
+    def check(self, files):
+        with TempProject(files) as root:
+            return run_check(auth_008, root)
+
+    def test_a_dependency_that_takes_an_auth_alias(self):
+        deps = ("from typing import Annotated\nfrom fastapi import Depends, HTTPException\nimport jwt\n\n\n"
+                "def get_current_user(token: str) -> dict:\n    return jwt.decode(token, SECRET, algorithms=['HS256'])\n\n\n"
+                "CurrentUser = Annotated[dict, Depends(get_current_user)]\n\n\n"
+                "def get_active_operator(current_user: CurrentUser) -> dict:\n"
+                "    if not current_user['is_superuser']:\n        raise HTTPException(status_code=403)\n"
+                "    return current_user\n")
+        routes = ("from fastapi import APIRouter, Depends\nfrom app.deps import get_active_operator\n"
+                  "router = APIRouter(prefix='/users')\n\n\n"
+                  "@router.post('/', dependencies=[Depends(get_active_operator)])\ndef create_user(name: str):\n"
+                  "    return crud.create_user(name)\n")
+        self.assertEqual(self.check({"app/deps.py": deps, "app/routes/users.py": routes})["outcome"], "passed")
+        plain = deps.replace("current_user: CurrentUser", "current_user: dict").replace("    if not current_user", "    if current_user")
+        self.assertEqual(where(self.check({"app/deps.py": plain, "app/routes/users.py": routes})),
+                         [("app/routes/users.py", 7)])
+
+    def test_asking_for_a_password_reset_is_public(self):
+        recovery = ("from fastapi import APIRouter\nrouter = APIRouter()\n\n\n@router.post('%s')\n"
+                    "def recover_password(email: str):\n    send_email(email_to=email, html_content='link')\n"
+                    "    db.save_reset(email)\n")
+        for path in ("/password-recovery/{email}", "/forgot-password", "/auth/recover"):
+            with self.subTest(path):
+                self.assertEqual(self.check({"app/login.py": recovery % path})["outcome"], "passed")
+        reset = recovery % "/reset-password"
+        self.assertEqual(where(self.check({"app/login.py": reset})), [("app/login.py", 6)])
+
+    def test_ai_calls_change_no_data(self):
+        route = ('import OpenAI from "openai";\nconst openai = new OpenAI();\n'
+                 "export async function POST(req: Request) {\n  const { prompt } = await req.json();\n%s"
+                 '  return new Response("ok");\n}\n')
+        edge = ('import { Configuration, OpenAIApi } from "openai-edge";\n'
+                "const openai = new OpenAIApi(new Configuration({ apiKey: process.env.KEY }));\n"
+                "export default async function handler(req) {\n  const { prompt } = await req.json();\n"
+                "  await openai.createModeration({ input: prompt });\n"
+                "  const e = await openai.createEmbedding({ model: 'm', input: prompt });\n"
+                "  return new Response(JSON.stringify(e));\n}\n")
+        for name, files in (
+                ("chat", {"app/api/ask/route.ts": route % '  await openai.chat.completions.create({ model: "m", '
+                                                         'messages: [] });\n'}),
+                ("embeddings", {"app/api/ask/route.ts": route % '  await openai.embeddings.create({ model: "m", '
+                                                               "input: prompt });\n"}),
+                ("openai_edge", {"pages/api/vector-search.ts": edge})):
+            with self.subTest(name):
+                self.assertEqual(self.check(files)["outcome"], "passed")
+        stored = route % ('  await openai.chat.completions.create({ model: "m", messages: [] });\n'
+                          '  await db.from("answers").insert({ prompt });\n')
+        self.assertEqual(where(self.check({"app/api/ask/route.ts": stored})), [("app/api/ask/route.ts", 3)])
+        own = route.replace('import OpenAI from "openai";\nconst openai = new OpenAI();\n', "") % (
+            "  await completions.create({ prompt });\n")
+        self.assertEqual(where(self.check({"app/api/ask/route.ts": own})), [("app/api/ask/route.ts", 1)])
+
+    def test_a_saved_key_read_for_any_record_with_full_rights(self):
+        """chatbot-ui's custom model route: it reads any model row by the id in the body, with the service-role
+        key, and calls the model with that row's api_key. It changes no data, but anyone with an id spends its
+        owner's key."""
+        route = ('import { createClient } from "@supabase/supabase-js";\nimport OpenAI from "openai";\n'
+                 "export async function POST(request: Request) {\n  const json = await request.json();\n"
+                 "  const { messages, customModelId } = json as { messages: any[]; customModelId: string };\n%s"
+                 "  const supabaseAdmin = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, "
+                 "process.env.SUPABASE_SERVICE_ROLE_KEY!);\n"
+                 '  const { data: customModel } = await supabaseAdmin.from("models").select("*").eq("id", '
+                 "customModelId).single();\n"
+                 "  const custom = new OpenAI({ apiKey: customModel.%s, baseURL: customModel.base_url });\n"
+                 '  return Response.json(await custom.chat.completions.create({ model: "m", messages }));\n}\n')
+        result = self.check({"app/api/chat/custom/route.ts": route % ("", "api_key")})
+        self.assertEqual(where(result), [("app/api/chat/custom/route.ts", 3)])
+        found = result["findings"][0]
+        self.assertEqual(found["headline"], "Anyone can use keys your users saved, through one of your API routes")
+        self.assertIn("uses a saved key of a record the request picks", found["actually"])
+        guarded = route % ("  const session = await getServerSession();\n", "api_key")
+        self.assertEqual(self.check({"app/api/chat/custom/route.ts": guarded})["outcome"], "passed")
+        public = route % ("", "base_url")
+        self.assertEqual(self.check({"app/api/chat/custom/route.ts": public})["outcome"], "passed")
+        anon = (route % ("", "api_key")).replace("process.env.SUPABASE_SERVICE_ROLE_KEY!", "process.env.ANON_KEY!") \
+            .replace("supabaseAdmin", "supabase")
+        self.assertEqual(self.check({"app/api/chat/custom/route.ts": anon})["outcome"], "passed")
+
+    def test_a_helper_is_followed_only_where_it_is_imported(self):
+        route = ("%sexport async function POST(req: Request) {\n  await keepNote(await req.json());\n"
+                 "  return Response.json({ ok: true });\n}\n")
+        helper = 'export async function keepNote(note) {\n  await db.from("notes").insert(note);\n}\n'
+        imported = {"app/api/notes/route.ts": route % 'import { keepNote } from "@/lib/notes";\n',
+                    "lib/notes.ts": helper}
+        self.assertEqual(where(self.check(imported)), [("app/api/notes/route.ts", 2)])
+        own = route % "async function keepNote(note) {\n  return note;\n}\n"
+        self.assertEqual(self.check({"app/api/notes/route.ts": own, "lib/notes.ts": helper})["outcome"], "passed")
+
+
 if __name__ == "__main__":
     unittest.main()

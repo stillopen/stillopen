@@ -14,8 +14,12 @@ approval, through their own `if:` or a job they need (maintainers, a label added
 a merged pull request, a workflow_run started by a push, an event other than the privileged
 one, an environment); jobs where an actions/github-script step that reads the user's
 permission fails the job (core.setFailed or throw) before the code runs, or in a job they
-need. An `if:` is read as GitHub does: every `||` branch must be an approval, one `&&` term
-is enough, and an `if:` with text around its ${{ }} is always true. A job that needs a gated
+need, and likewise a step of an action made to fail unless the user may write
+(_GATE_ACTIONS: lannonbr/repo-permission-check-action 2.0.1 or later with `permission:
+write` or `admin` and GITHUB_TOKEN in its env; 2.0.0 reads a misspelled input, so its
+`permission` is ignored and everyone passes). An `if:` is read as GitHub does: every `||`
+branch must be an approval, one `&&` term is enough, and an `if:` with text around its
+${{ }} is always true. A job that needs a gated
 job is not gated when its `if:` runs it after a failure (always(), failure(), cancelled()).
 An actor test against a bot (`github.actor == 'dependabot[bot]'`) is no approval: an outsider
 can make Dependabot the actor of their own pull request. Local reusable workflows called
@@ -60,6 +64,16 @@ _STATUS = re.compile(r"\b(?:always|failure|cancelled)\s*\(\s*\)")
 _PERMISSION_READS = frozenset(("getCollaboratorPermissionLevel", "checkCollaborator", "checkMembershipForUser",
                                "getMembershipForUserInOrg", "getMembershipForUser", "author_association"))
 _PERMISSION_WORDS = frozenset(("permission", "role_name", "author_association"))
+# Actions that fail their step unless the user has a permission: {action: (input, values that require write access,
+# first version that reads the input, commits of the releases from it on)}. lannonbr/repo-permission-check-action
+# reads the user's level with getCollaboratorPermissionLevel and exits 1 when it ranks below the input's in
+# none, read, write, admin (its index.js); an input outside that list ranks below all and lets everyone through.
+# 2.0.0 reads the input as "permision", so `permission:` is ignored there; 2.0.1 fixed the name (its CHANGELOG).
+_GATE_ACTIONS = {
+    "lannonbr/repo-permission-check-action": (
+        "permission", frozenset(("write", "admin")), (2, 0, 1),
+        frozenset(("d5bc348fee0106380fb71c560dfe39137f957cd3", "2bb8c89ba8bf115c4bfab344d6a6f442b24c9a1f", "master"))),
+}
 _RUNNERS = frozenset((
     "npm", "npx", "yarn", "pnpm", "pnpx", "bun", "bunx", "node", "deno", "python", "python3", "pip", "pip3", "pipx",
     "poetry", "uv", "uvx", "pytest", "tox", "nox", "make", "cmake", "cargo", "go", "gradle", "mvn", "bundle", "rake",
@@ -375,14 +389,17 @@ def _gate_job(job):
 
 def _permission_gate(step):
     """True when an actions/github-script step reads the user's permission and fails (core.setFailed or throw)
-    under an `if` that tests it. A failed step stops the steps after it, unless they run after a failure; it does
-    not when the step has its own `if:` (it may be skipped) or continue-on-error."""
-    if workflows.uses_ref(step.get("uses").text() if step.get("uses") is not None else "")[0] \
-            != "actions/github-script" or step.get("if") is not None:
+    under an `if` that tests it, or a step uses an action made to fail unless the user may write (_gate_action). A
+    failed step stops the steps after it, unless they run after a failure; it does not when the step has its own
+    `if:` (it may be skipped) or continue-on-error."""
+    name, ref = workflows.uses_ref(step.get("uses").text() if step.get("uses") is not None else "")
+    if (name != "actions/github-script" and name not in _GATE_ACTIONS) or step.get("if") is not None:
         return False
     keep_going = step.get("continue-on-error")
     if keep_going is not None and keep_going.text().strip().lower() != "false":
         return False
+    if name in _GATE_ACTIONS:
+        return _gate_action(step, name, ref)
     with_ = workflows.as_map(step.get("with"))
     script = with_.get("script") if with_ is not None else None
     tokens = jslex.tokenize(script.text() if script is not None else "")
@@ -403,6 +420,19 @@ def _permission_gate(step):
                 and _fails(tokens[end + 1:_statement_end(tokens, end + 1)]):
             return True
     return False
+
+
+def _gate_action(step, name, ref):
+    """True when a step of a permission-check action (_GATE_ACTIONS) requires write access: a version that reads the
+    input, the input set to one of its write levels, and GITHUB_TOKEN in the step's env, which the action reads."""
+    key, levels, first, commits = _GATE_ACTIONS[name]
+    with_ = workflows.as_map(step.get("with"))
+    level = with_.get(key) if with_ is not None else None
+    env = workflows.as_map(step.get("env"))
+    if level is None or level.text().strip() not in levels or env is None or env.get("GITHUB_TOKEN") is None:
+        return False
+    version = re.match(r"^v?(\d+)\.(\d+)\.(\d+)$", ref)
+    return ref in commits or (version is not None and tuple(int(part) for part in version.groups()) >= first)
 
 
 def _at(tokens, index):

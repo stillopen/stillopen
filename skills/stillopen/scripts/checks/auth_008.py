@@ -2,16 +2,20 @@
 
 Next.js route handlers (app and pages routers) and FastAPI routes. A route is reported
 when it is privileged (a path segment such as admin, internal, ops, staff, backoffice or
-cron), or it is a POST, PUT, PATCH or DELETE that writes, and nothing establishes who is
-calling: no auth call in the handler or one step into the functions it calls (a token
+cron), it is a POST, PUT, PATCH or DELETE that writes (an AI model's answer is no write),
+or it reads a row picked by the request with a client that skips row-level security and
+uses a secret the row holds, and nothing establishes who is calling: no auth call in the
+handler or one step into the functions it calls (each followed to the function it is
+bound to, lib.events.resolve; a token
 library's verify counts: jsonwebtoken's jwt.verify, PyJWT's and python-jose's jwt.decode),
-no secret compared, no FastAPI Depends or Security on an auth function or on a class whose
-__call__ checks the caller (at the route or on its router), and no middleware (middleware.ts,
+no secret compared, no FastAPI Depends or Security on an auth function (or one that depends on
+one, in a default or an annotation such as CurrentUser) or on a class whose __call__ checks
+the caller (at the route or on its router), and no middleware (middleware.ts,
 or proxy.ts from Next.js 16) that refuses signed-out requests on the path: protect(), or a
 redirect, rewrite, 401 or 403 under a sign-in test, limited to the paths its conditions and
 early returns name, with a matcher that covers the path. Webhook routes (signature checks, provider
-event types) are WH-001's, and sign-in, callback, health, public form and demo paths are
-left out. Python dict, list and set methods on a local container (`out.update(...)`) are
+event types) are WH-001's, and sign-in, callback, password recovery, health, public form and
+demo paths are left out. Python dict, list and set methods on a local container (`out.update(...)`) are
 not writes.
 """
 import ast
@@ -27,6 +31,9 @@ PUBLIC_ANYWHERE = frozenset(("webhook", "webhooks", "hook", "hooks", "callback",
 PUBLIC_LAST = frozenset(("auth", "login", "logout", "signin", "signout", "signup", "register", "health", "healthz",
                          "ping", "og", "contact", "newsletter", "subscribe", "unsubscribe", "waitlist", "feedback",
                          "track", "analytics", "telemetry", "csp", "verify", "confirm", "sitemap", "robots", "manifest"))
+# Asking for a password reset email is public by design (forgot-password, password-recovery); the step that sets the
+# new password is not, as its token is what proves who is calling.
+_RECOVERY = frozenset(("forgot", "recover", "recovery"))
 WRITES = frozenset(("insert", "update", "upsert", "delete", "create", "remove", "destroy", "save", "write", "refund",
                     "refunds", "cancel", "transfer", "charge", "increment", "decrement", "grant", "revoke", "ban",
                     "publish", "put", "del", "drop", "truncate"))
@@ -39,7 +46,7 @@ _AUTH_VERBS = frozenset(("get", "require", "ensure", "check", "verify", "validat
                          "protect", "guard", "authenticate", "authorize", "has", "can", "must", "load", "fetch"))
 _AUTH_NOUNS = frozenset(("user", "auth", "session", "admin", "login", "token", "claims", "role", "account", "viewer",
                          "member", "staff", "permission", "permissions", "access", "signed", "owner", "principal",
-                         "identity", "jwt"))
+                         "identity", "jwt", "superuser"))
 _KEY_NOUNS = frozenset(("key", "apikey", "secret", "signature"))
 _KEY_VERBS = frozenset(("verify", "check", "validate", "require", "ensure", "authenticate"))
 _CALLER_WORDS = frozenset(("token", "req", "request", "session", "headers", "auth", "authorization", "cookie", "cookies",
@@ -62,6 +69,10 @@ _PLAIN = {
     "write": dict(
         headline="Anyone can change data through one of your API routes",
         risk="An API route that changes data never checks who is calling, so anyone on the internet can use it."),
+    "secret": dict(
+        headline="Anyone can use keys your users saved, through one of your API routes",
+        risk="An API route reads a saved key for whatever record the request names, with full database rights, and "
+             "never checks who is calling, so anyone who has a record's id can use its owner's key."),
 }
 _LOOK_FOR = r"@(?:app|router)\.(?:get|post|put|patch|delete)"
 _MIDDLEWARE_NOTES = {
@@ -81,14 +92,14 @@ def run(ctx, spec):
             continue
         tokens = ctx.tokens(rel)
         for method, line, body in _js_handlers(tokens, route):
-            reason = _js_unguarded(ctx, defs, middleware, tokens, route["path"], method, body)
+            reason = _js_unguarded(ctx, rel, middleware, tokens, route["path"], method, body)
             if reason:
                 findings.append(_finding(ctx, spec, rel, line, method, route["path"], reason, middleware))
     fastapi = _FastApi(ctx, defs)
     for rel, line, method, path, node, protected in _fastapi_routes(ctx, fastapi):
         if protected:
             continue
-        reason = _py_unguarded(ctx, defs, fastapi, path, method, node)
+        reason = _py_unguarded(ctx, rel, fastapi, path, method, node)
         if reason:
             findings.append(_finding(ctx, spec, rel, line, method, path, reason, None))
     if not findings:
@@ -100,7 +111,8 @@ def run(ctx, spec):
 
 def _finding(ctx, spec, rel, line, method, path, reason, middleware):
     here = ctx.location(rel, line)
-    what = "answers %s requests" % method if reason == "privileged" else "changes data on %s requests" % method
+    what = {"privileged": "answers %s requests", "secret": "uses a saved key of a record the request picks, read with "
+            "full database rights, on %s requests"}.get(reason, "changes data on %s requests") % method
     steps = [trace.step("flaw", "%s %s with no check of who is calling" % (path, what), here)]
     actually = "%s %s for %s with no check of who is calling." % (rel, what, path)
     verdict = middleware_verdict(middleware, path)
@@ -131,10 +143,9 @@ def _classify(path, method, writes):
     health and form words only as its last fixed segment, so /api/auth/delete-account
     and /api/orders/[id]/status are still checked.
     """
-    words = set(_segments(path))
-    if words & PRIVILEGED:
+    if set(_segments(path)) & PRIVILEGED:
         return "privileged"
-    if words & PUBLIC_ANYWHERE or _last_static(path) & PUBLIC_LAST:
+    if _public(path):
         return None
     if method in ("POST", "PUT", "PATCH", "DELETE", "ANY") and writes:
         return "write"
@@ -282,16 +293,15 @@ def _js_evidence(tokens, start, end):
     return False, False
 
 
-def _js_unguarded(ctx, defs, middleware, tokens, path, method, body):
+def _js_unguarded(ctx, rel, middleware, tokens, path, method, body):
     start, end = body
-    calls = _js_calls_with_owner(tokens, start, end)
     proven, webhook = _js_evidence(tokens, start, end)
     if webhook or any(token.kind == "str" and events.STRIPE_EVENT.match(token.value)
                       for token, i in events.js_compared(tokens) if start <= i < end):
         return None
-    writes = [call for call in calls if call[1] not in _RESPONSE_OWNERS]
-    for name, _owner, _args in calls:
-        for other, language, other_body in defs.get(name, ()):
+    writes = _js_data_calls(ctx, rel, tokens, start, end)
+    for _name, bodies in events.reached(ctx, rel, body):
+        for other, language, other_body in bodies:
             if language != "js":
                 continue
             other_tokens = ctx.tokens(other)
@@ -299,16 +309,162 @@ def _js_unguarded(ctx, defs, middleware, tokens, path, method, body):
             if hop_webhook:
                 return None
             proven = proven or hop_proven
-            writes += [call for call in _js_calls_with_owner(other_tokens, *other_body)
-                       if call[1] not in _RESPONSE_OWNERS]
+            writes += _js_data_calls(ctx, other, other_tokens, *other_body)
     if proven:
         return None
     reason = _classify(path, method, _writes(writes))
+    if reason is None and not _public(path) and _js_borrowed_secret(ctx, rel, tokens, start, end):
+        reason = "secret"
     if reason is None:
         return None
     if middleware_verdict(middleware, path) == "covered":
         return None
     return reason
+
+
+def _public(path):
+    """True for a path anyone may call: webhook, callback and OAuth words anywhere; sign-in, sign-up, password
+    recovery, health and form words as its last fixed segment."""
+    return bool(set(_segments(path)) & PUBLIC_ANYWHERE or _last_static(path) & (PUBLIC_LAST | _RECOVERY))
+
+
+def _js_data_calls(ctx, rel, tokens, start, end):
+    """The calls in tokens[start:end] that may change data: those on a response or a global left out, and so are calls
+    to an AI model (openai.chat.completions.create, embeddings.create, OpenAIApi's createChatCompletion and
+    createEmbedding), which answer a prompt and change nothing in the app."""
+    ai = _js_ai_calls(ctx, rel, tokens, start, end)
+    found = []
+    for i in range(max(start, 1), min(end, len(tokens))):
+        if jslex.is_punct(tokens[i], "(") and tokens[i - 1].kind == "name" and i not in ai:
+            owner = tokens[i - 3].value if i > 2 and jslex.is_punct(tokens[i - 2], ".", "?.") \
+                and tokens[i - 3].kind == "name" else None
+            if owner in _RESPONSE_OWNERS:
+                continue
+            close = jslex.matching(tokens, i)
+            args = frozenset(word for t in tokens[i + 1:close] if t.kind == "name" for word in events.words(t.value))
+            found.append((tokens[i - 1].value, owner, args))
+    return found
+
+
+# OpenAIApi's methods (openai-edge, and the openai package before version 4) that ask a model for an answer; the
+# README of openai-edge lists them.
+_AI_METHODS = frozenset(("createChatCompletion", "createCompletion", "createEmbedding", "createModeration",
+                         "createImage", "createImageEdit", "createImageVariation", "createEdit", "createTranscription",
+                         "createTranslation", "createAnswer", "createClassification", "createSearch"))
+
+
+def _js_ai_calls(ctx, rel, tokens, start, end):
+    """The indexes of the ( of each call in tokens[start:end] made on an AI model's client (AB-003's chains, on a name
+    bound to the SDK), or of an OpenAIApi method on one."""
+    from checks import ab_003
+    bound = ab_003._bound(ctx, rel)
+    if not bound:
+        return set()
+    match = events.pairs(tokens)
+    clients = set()
+    for module in ab_003._AI_MODULES:
+        clients |= bound.get(module, set())
+    found = set()
+    for k in range(max(start, 1), min(end, len(tokens))):
+        if not jslex.is_punct(tokens[k], "("):
+            continue
+        chain = ab_003._js_chain(tokens, match, k)
+        if not chain:
+            continue
+        if ab_003._matches(chain, bound) == "ai" or (
+                len(chain) >= 2 and chain[-1] in _AI_METHODS and ab_003._rooted(chain, clients)[0] in clients):
+            found.add(k)
+    return found
+
+
+_SECRET_FIELDS = frozenset(("key", "secret", "password", "token", "credentials", "apikey"))
+
+
+def _js_borrowed_secret(ctx, rel, tokens, start, end):
+    """True when the handler reads a row with a database client that skips row-level security (lib.routedata), picked
+    by a value from the request (`.eq("id", customModelId)` with customModelId from the body), and then uses a secret
+    the row holds (`row.api_key`): anyone who knows or guesses an id spends or sees another user's key."""
+    from lib import routedata
+    reads = routedata._js_reads(tokens, start, end)
+    given = set(routedata.bound_names(reads)) | {read.key for read in reads}
+    if not given:
+        return False
+    match = events.pairs(tokens)
+    given |= _carried(tokens, match, start, end, given)
+    rows = set()
+    for k in range(start, min(end, len(tokens)) - 3):
+        if not (tokens[k].value in ("eq", "match", "in") and jslex.is_punct(tokens[k - 1], ".")
+                and jslex.is_punct(tokens[k + 1], "(") and (k + 1) in match):
+            continue
+        args = jslex.split_args(tokens, k + 1)
+        picked = any(tokens[j].kind == "name" and tokens[j].value in given and not jslex.is_punct(tokens[j - 1], ".")
+                     for a, b in args[1:] for j in range(a, b))
+        if not picked:
+            continue
+        chain = _chain(tokens, match, k + 1)
+        if not chain or not routedata.privileged_supabase(ctx, rel, chain[0]):
+            continue
+        row = _assigned_row(tokens, match, k)
+        rows |= row
+    if not rows:
+        return False
+    return any(tokens[k].kind == "name" and tokens[k].value in rows and jslex.is_punct(tokens[k + 1], ".", "?.")
+               and tokens[k + 2].kind == "name" and set(events.words(tokens[k + 2].value)) & _SECRET_FIELDS
+               for k in range(start, min(end, len(tokens)) - 2))
+
+
+def _carried(tokens, match, start, end, given):
+    """The names a declaration in tokens[start:end] binds from a given name: `const { id } = body`, `const id =
+    body.id`, `const id = json.id as string`."""
+    found = set()
+    for _round in range(2):
+        for k in range(start, min(end, len(tokens)) - 2):
+            if tokens[k].value not in ("const", "let", "var"):
+                continue
+            target = k + 1
+            if jslex.is_punct(tokens[target], "{", "[") and target in match:
+                eq = match[target] + 1
+                names = {local for _key, local in jslex.destructured(tokens, target)} \
+                    if jslex.is_punct(tokens[target], "{") else set()
+            else:
+                eq = target + 1
+                names = {tokens[target].value} if tokens[target].kind == "name" else set()
+            if eq >= len(tokens) or not jslex.is_punct(tokens[eq], "="):
+                continue
+            stop = events.statement_end(tokens, match, eq + 1)
+            if any(tokens[j].kind == "name" and tokens[j].value in given | found
+                   and not jslex.is_punct(tokens[j - 1], ".", "?.") for j in range(eq + 1, stop)):
+                found |= names
+    return found
+
+
+def _chain(tokens, match, paren):
+    from checks import ab_003
+    return ab_003._js_chain(tokens, match, paren)
+
+
+def _assigned_row(tokens, match, k):
+    """The names a query's result is bound to, for the query chain holding tokens[k]: `const { data: row } = await
+    ...` gives row, `const row = await ...` gives row."""
+    j = k - 1
+    while j > 0:
+        token = tokens[j]
+        if token.kind == "punct" and token.value in (")", "]") and j in match:
+            j = match[j] - 1
+            continue
+        if jslex.is_punct(token, "="):
+            break
+        if token.kind == "punct" and token.value not in (".", "?.", "!"):
+            return set()
+        j -= 1
+    before = j - 1
+    if j <= 0 or before < 0:
+        return set()
+    if tokens[before].kind == "name":
+        return {tokens[before].value}
+    if jslex.is_punct(tokens[before], "}") and before in match:
+        return {local for key, local in jslex.destructured(tokens, match[before]) if key == "data"}
+    return set()
 
 
 # Middleware
@@ -364,7 +520,7 @@ def _middleware(ctx, defs):
         if not _MIDDLEWARE.match(rel):
             continue
         tokens = ctx.tokens(rel)
-        guards = _guards(ctx, defs, tokens, 0, len(tokens), {}, True)
+        guards = _guards(ctx, defs, tokens, 0, len(tokens), {}, True, rel)
         if _reexports_auth(ctx, tokens):
             guards.append(_ALL)
         matchers, line = _matchers(tokens)
@@ -372,9 +528,9 @@ def _middleware(ctx, defs):
     return None
 
 
-def _guards(ctx, defs, tokens, lo, hi, cache, follow=False):
-    """The guards in tokens[lo:hi]; with follow, also those one step into the functions it calls. cache keeps one
-    reader per file."""
+def _guards(ctx, defs, tokens, lo, hi, cache, follow=False, rel=None):
+    """The guards in tokens[lo:hi]; with follow, also those one step into the functions it calls (in rel, the file of
+    tokens, each resolved where it is called: events.resolve). cache keeps one reader per file."""
     if id(tokens) not in cache:
         cache[id(tokens)] = _PathReader(ctx, defs, tokens)
     reader = cache[id(tokens)]
@@ -390,7 +546,7 @@ def _guards(ctx, defs, tokens, lo, hi, cache, follow=False):
             if identity or (called and reader.to_sign_in(k + 1, lo, hi)):
                 guards.append(guard)
         elif called and follow and token.value not in local and not (k and jslex.is_punct(tokens[k - 1], ".")):
-            for other, language, body in defs.get(token.value, ()):
+            for other, language, body in events.resolve(ctx, rel, token.value, (), k) if rel else ():
                 if language != "js":
                     continue
                 around = reader.scope(k, lo, True)[0]
@@ -909,7 +1065,8 @@ class _FastApi:
     """What the project's FastAPI code says about dependencies: auth aliases, included routers and their prefixes."""
 
     def __init__(self, ctx, defs):
-        self.defs = defs
+        self.ctx, self.defs = ctx, defs
+        self.checked = {}
         self.aliases = set()
         self.modules = {}
         self.local = {}     # {(file, router variable): prefix} for a router included in the file that defines it
@@ -928,13 +1085,15 @@ class _FastApi:
                         and isinstance(node.value, ast.Call) and _name_of(node.value.func) in self.classes:
                     self.instances[node.targets[0].id] = _name_of(node.value.func)
         for _round in range(2):
-            for tree in trees:
+            self.checked = {}       # an alias found in the last round may prove more
+            for rel, tree in files:
                 for node in getattr(tree, "body", []):
                     if isinstance(node, ast.Assign) and len(node.targets) == 1 \
-                            and isinstance(node.targets[0], ast.Name) and self.depends_auth(node.value):
+                            and isinstance(node.targets[0], ast.Name) and self.depends_auth(node.value, rel):
                         self.aliases.add(node.targets[0].id)
+        self.checked = {}
         for rel, tree in files:
-            routers = _router_info(self, tree)
+            routers = _router_info(self, tree, rel)
             imported = {}
             for node in ast.walk(tree):
                 if isinstance(node, ast.ImportFrom):
@@ -954,33 +1113,61 @@ class _FastApi:
                     self.local[(rel, target.id)] = prefix
                     continue
                 protected = any(kw.arg == "dependencies" and isinstance(kw.value, (ast.List, ast.Tuple))
-                                and any(self.depends_auth(item) for item in kw.value.elts) for kw in node.keywords)
+                                and any(self.depends_auth(item, rel) for item in kw.value.elts) for kw in node.keywords)
                 old_prefix, old_protected = self.modules.get(module, ("", False))
                 self.modules[module] = (prefix or old_prefix, protected or old_protected)
 
-    def depends_auth(self, node):
-        """True for Depends(X) or Security(X) on an auth function, Annotated[..., Depends(X)], or an alias of one."""
+    def depends_auth(self, node, rel=None):
+        """True for Depends(X) or Security(X) on an auth function, Annotated[..., Depends(X)], or an alias of one. X is
+        the function the name stands for in rel (events.resolve); without rel, any function of the project so named."""
         if isinstance(node, ast.Call) and _name_of(node.func) in ("Depends", "Security"):
             target = node.args[0] if node.args else next(
                 (kw.value for kw in node.keywords if kw.arg == "dependency"), None)
-            return target is not None and (self._auth_target(_name_of(target)) or self._auth_class(target))
+            return target is not None and (self._auth_target(target, rel) or self._auth_class(target))
         if isinstance(node, ast.Subscript) and _name_of(node.value) == "Annotated":
-            return any(self.depends_auth(child) for child in ast.walk(node.slice) if isinstance(child, ast.Call))
+            return any(self.depends_auth(child, rel) for child in ast.walk(node.slice) if isinstance(child, ast.Call))
         if isinstance(node, (ast.Name, ast.Attribute)):
             return _name_of(node) in self.aliases
         return False
 
-    def _auth_target(self, name):
+    def _auth_target(self, target, rel=None):
+        """True when a dependency checks the caller: an auth name (get_current_user), a function whose body proves who
+        is calling, or one that itself depends on such a function, in a default (`user = Depends(get_current_user)`)
+        or an annotation (`current_user: CurrentUser`, an Annotated alias)."""
+        name = _name_of(target)
         if not name:
             return False
         if auth_call(name):
             return True
-        for _rel, language, body in self.defs.get(name, ()):
-            if language == "py" and (_py_proves([body])[0] or any(
-                    self.depends_auth(default) for default in body.args.defaults)):
+        key = (rel, ast.dump(target))
+        if key in self.checked:
+            return self.checked[key]
+        self.checked[key] = False       # a dependency met again while it is read (a cycle) proves nothing
+        self.checked[key] = self._follows_auth(target, name, rel)
+        return self.checked[key]
+
+    def _follows_auth(self, target, name, rel):
+        if rel is not None:
+            chain = []
+            value = target.value if isinstance(target, ast.Attribute) else None
+            while isinstance(value, ast.Attribute):
+                chain.insert(0, value.attr)
+                value = value.value
+            if isinstance(target, ast.Attribute):
+                chain.insert(0, value.id if isinstance(value, ast.Name) else None)
+            found = events.resolve(self.ctx, rel, name, tuple(chain))
+        else:
+            found = self.defs.get(name, ())
+        for other, language, body in found:
+            if language != "py":
+                continue
+            params = body.args.args + body.args.kwonlyargs
+            if _py_proves([body])[0] or any(
+                    self.depends_auth(default, other) for default in body.args.defaults
+                    + [d for d in body.args.kw_defaults if d is not None]) or any(
+                    param.annotation is not None and self.depends_auth(param.annotation, other) for param in params):
                 return True
         return False
-
 
     def _auth_class(self, target, seen=None):
         """True when Depends is given a class of the project whose call checks the caller: an instance
@@ -1003,14 +1190,16 @@ class _FastApi:
             found = [item for item in node.body if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
                      and item.name == method]
             for body in found:
-                if _py_proves([body])[0] or any(self.depends_auth(default) for default in body.args.defaults):
+                if _py_proves([body])[0] or any(self.depends_auth(default) for default in body.args.defaults) or any(
+                        arg.annotation is not None and self.depends_auth(arg.annotation)
+                        for arg in body.args.args + body.args.kwonlyargs):
                     return True
             if not found and any(self._class_checks(_name_of(base), method, seen) for base in node.bases):
                 return True
         return False
 
 
-def _router_info(fastapi, tree):
+def _router_info(fastapi, tree, rel=None):
     """{router variable: (prefix, protected)} for APIRouter(...) and FastAPI(...) calls in a module."""
     found = {}
     for node in getattr(tree, "body", []):
@@ -1021,7 +1210,7 @@ def _router_info(fastapi, tree):
                 if keyword.arg == "prefix" and isinstance(keyword.value, ast.Constant):
                     prefix = str(keyword.value.value)
                 if keyword.arg == "dependencies" and isinstance(keyword.value, (ast.List, ast.Tuple)):
-                    protected = protected or any(fastapi.depends_auth(item) for item in keyword.value.elts)
+                    protected = protected or any(fastapi.depends_auth(item, rel) for item in keyword.value.elts)
             found[node.targets[0].id] = (prefix, protected)
     return found
 
@@ -1033,7 +1222,7 @@ def _fastapi_routes(ctx, fastapi):
         tree = ctx.py_ast(rel)
         if tree is None:
             continue
-        routers = _router_info(fastapi, tree)
+        routers = _router_info(fastapi, tree, rel)
         module = rel.rsplit("/", 1)[-1][:-3]
         include_prefix, included = fastapi.modules.get(module, ("", False))
         for node in ast.walk(tree):
@@ -1048,7 +1237,7 @@ def _fastapi_routes(ctx, fastapi):
                 prefix, protected = routers.get(owner, ("", False))
                 prefix = fastapi.local.get((rel, owner), "") + prefix
                 protected = protected or included or any(
-                    fastapi.depends_auth(item) for kw in decorator.keywords if kw.arg == "dependencies"
+                    fastapi.depends_auth(item, rel) for kw in decorator.keywords if kw.arg == "dependencies"
                     and isinstance(kw.value, (ast.List, ast.Tuple)) for item in kw.value.elts)
                 method = "ANY" if decorator.func.attr == "api_route" else decorator.func.attr.upper()
                 path = include_prefix + prefix + str(decorator.args[0].value)
@@ -1056,22 +1245,22 @@ def _fastapi_routes(ctx, fastapi):
     return found
 
 
-def _py_unguarded(ctx, defs, fastapi, path, method, node):
+def _py_unguarded(ctx, rel, fastapi, path, method, node):
     if any(_name_of(decorator) == "requires" for decorator in node.decorator_list):
         return None     # Starlette's @requires("authenticated") answers 403 to anyone without the scope
     params = node.args.args + node.args.kwonlyargs
     defaults = list(node.args.defaults) + [d for d in node.args.kw_defaults if d is not None]
-    if any(fastapi.depends_auth(default) for default in defaults) or any(
-            param.annotation is not None and fastapi.depends_auth(param.annotation) for param in params):
+    if any(fastapi.depends_auth(default, rel) for default in defaults) or any(
+            param.annotation is not None and fastapi.depends_auth(param.annotation, rel) for param in params):
         return None
     proven, webhook = _py_proves(node.body)
     if proven or webhook:
         return None
     calls = _py_calls(node.body)
     writes = _not_containers(calls, [node])
-    for name, _owner, _args in calls:
-        for _other, language, body in defs.get(name, ()):
-            if language == "py":
+    for _name, bodies in events.reached(ctx, rel, node):
+        for _other, language, body in bodies:
+            if language == "py" and body is not node:
                 hop_proven, hop_webhook = _py_proves([body])
                 if hop_proven or hop_webhook:
                     return None

@@ -19,7 +19,10 @@ from the condition (lib.routedata._js_value). A check in an unrelated function c
 check whose failure is ignored (a catch that only logs, a result never read or only logged), that
 stops the route on some paths only, or the wrong way round does not count; one whose condition
 cannot be read, or in middleware or a dependency the analysis does not follow, leaves the finding
-with lower confidence, saying so. Reset, recovery, invite and seed code is left out.
+with lower confidence, saying so. Reset, recovery, invite and seed code is left out: a file whose
+path says so, or a function named for a reset that checks the reset token before the set. A
+member call on a module or object of the project (userService.updateUserById) is the project's
+own function, not an admin API.
 """
 import ast
 
@@ -30,6 +33,7 @@ REAUTH = "security_update_password_require_reauthentication"
 CURRENT = "security_update_password_require_current_password"
 _EXEMPT = frozenset(("reset", "recover", "recovery", "forgot", "forgotten", "invite", "invitation", "seed", "seeds",
                      "onboard", "onboarding", "migrate", "migration", "import", "fixture", "fixtures"))
+_RESET = frozenset(("reset", "recover", "recovery", "forgot", "forgotten"))
 _VERIFY_VERBS = frozenset(("verify", "check", "compare", "validate", "confirm", "sign", "signin", "authenticate",
                            "reauthenticate", "matches"))
 _HASHERS = frozenset(("bcrypt", "bcryptjs", "argon2", "scrypt", "pbkdf2", "passlib"))
@@ -52,7 +56,9 @@ def run(ctx, spec):
     for rel in events.js_files(ctx):
         if _exempt(rel):
             continue
-        for index, line in _js_admin_sets(ctx.tokens(rel)):
+        for index, line in _js_admin_sets(ctx, rel, ctx.tokens(rel)):
+            if _js_reset_step(ctx, rel, index):
+                continue
             guard = routedata.guarded(ctx, rel, index, _js_guard, _py_guard, _js_throws)
             if guard.verdict != routedata.ON_PATH:
                 findings.append(_code_finding(ctx, spec, rel, line, guard))
@@ -62,7 +68,7 @@ def run(ctx, spec):
         if tree is None or _exempt(rel):
             continue
         for node in _py_admin_sets(tree):
-            if _drf_validated(ctx, rel, tree, node):
+            if _drf_validated(ctx, rel, tree, node) or _py_reset_step(ctx, rel, node):
                 continue
             guard = routedata.guarded(ctx, rel, node, _js_guard, _py_guard, _js_throws)
             if guard.verdict != routedata.ON_PATH:
@@ -82,7 +88,58 @@ def run(ctx, spec):
 
 
 def _exempt(rel):
+    """True for a file whose path says reset, recovery, invite, seed, migration or fixture code."""
     return bool(_EXEMPT & set(events.words(rel)))
+
+
+def _reset_named(name):
+    return bool(name) and bool(_RESET & set(events.words(name)))
+
+
+def _js_reset_step(ctx, rel, index):
+    """True when the set sits in a function named for a password reset (resetPassword, recoverAccount) that checks
+    the reset token the email carried before it: a call such as verifyToken(token, "resetPassword") or
+    jwt.verify(token, secret). The token, not the old password, proves the caller owns the account."""
+    tokens = ctx.tokens(rel)
+    for name, span, _kind in routedata._js_enclosing(ctx, rel, index):
+        if not _reset_named(name):
+            continue
+        for k in range(span[0], index):
+            if tokens[k].kind == "name" and k + 1 < len(tokens) and jslex.is_punct(tokens[k + 1], "(") \
+                    and _checks_token(tokens[k].value, tokens[k - 2].value if k > 1 and jslex.is_punct(
+                        tokens[k - 1], ".", "?.") else None):
+                return True
+    return False
+
+
+def _py_reset_step(ctx, rel, node):
+    """_js_reset_step for Python: in a function named for a reset, a token check called before the set."""
+    tree = ctx.py_ast(rel)
+    parents = events.py_parents(tree)
+    current = node
+    while id(current) in parents:
+        current = parents[id(current)]
+        if isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef)) and _reset_named(current.name):
+            for call in ast.walk(current):
+                if isinstance(call, ast.Call) and (call.lineno, call.col_offset) < (node.lineno, node.col_offset):
+                    func = call.func
+                    name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+                    owner = func.value.id if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name) \
+                        else None
+                    if _checks_token(name, owner):
+                        return True
+    return False
+
+
+def _checks_token(name, owner):
+    """True for a call that checks a reset token: a verify, validate, check or decode word with a token, code or
+    reset word (verifyToken, verify_password_reset_token, validateResetCode), Supabase's verifyOtp, or a token
+    library's verify or decode (jwt.verify, jwt.decode)."""
+    found = set(events.words(name))
+    if name in ("verifyOtp", "verify_otp") or (owner in ("jwt", "jose", "jsonwebtoken") and name in ("verify", "decode")):
+        return True
+    return bool(found & {"verify", "validate", "check", "decode", "consume"}) \
+        and bool(found & {"token", "code", "otp", "reset"})
 
 
 _DRF_SAVES = ("save", "create", "update")
@@ -181,6 +238,10 @@ def guard_note(ctx, guard, what):
     follow. Only the last two kinds lower the confidence; the check never passes because of them."""
     if guard.verdict == routedata.IGNORED:
         rel, line = guard.place
+        if guard.why == routedata.SOME_PATHS:
+            return ("A %s at %s line %d runs on some paths only: it sits under a condition the rest of the route "
+                    "does not need (a secret or header that may be missing), and the other paths go on without it, "
+                    "so it does not count." % (what, rel, line), ctx.location(rel, line), False)
         if guard.why == routedata.PARTIAL:
             return ("A %s at %s line %d is on its path, but a failed check stops the route on some paths only (a "
                     "return or throw under a further condition), so it does not count." % (what, rel, line),
@@ -225,8 +286,11 @@ def _code_finding(ctx, spec, rel, line, guard):
         **_PLAIN["code"])
 
 
-def _js_admin_sets(tokens):
-    """(token index, line) of updateUserById(id, { password }) or updateUser(uid, { password }) member calls."""
+def _js_admin_sets(ctx, rel, tokens):
+    """(token index, line) of updateUserById(id, { password }) or updateUser(uid, { password }) member calls made on
+    an SDK (Supabase's auth.admin, Firebase Admin's auth()), not on a module or object of the project, whose
+    function of that name is the project's own code (a Mongoose service's updateUserById) and is read where it sets a
+    password, if it does."""
     lines = []
     for i in range(1, len(tokens) - 1):
         token = tokens[i]
@@ -240,6 +304,9 @@ def _js_admin_sets(tokens):
         if any(t.kind in ("name", "str") and t.value == "password" and k + 1 < len(tokens)
                and (jslex.is_punct(tokens[k + 1], ":", ",", "}"))
                for k, t in enumerate(tokens[start:end], start=start)):
+            chain = next((chain for name, chain, k in events.js_call_sites(tokens, i, i + 2) if k == i), ())
+            if events.resolve(ctx, rel, token.value, chain, i, guess=False):
+                continue        # the project's own function: userService.updateUserById(id, { password })
             lines.append((i, token.line))
     return lines
 

@@ -107,6 +107,49 @@ class FunctionsTest(unittest.TestCase):
         self.assertEqual([(rel, language) for rel, language, _body in found["cancelBilling"]], [("lib/billing.ts", "js")])
         self.assertEqual([(rel, language) for rel, language, _body in found["delete_account"]], [("app/views.py", "py")])
 
+    def test_resolve_binds_names_as_the_language_does(self):
+        """A real-world false positive: every route file had its own handlePOST, and each was read as another file's."""
+        files = {
+            "pages/api/a.ts": "export default function h(req, res) { return handlePOST(req, res); }\n"
+                              "const handlePOST = async (req, res) => res.json({});\n",
+            "pages/api/b.ts": 'import { sendReset } from "../../lib/mail";\nimport * as mail from "@/lib/mail";\n'
+                              'import { helper } from "lib/tools";\nimport { shared } from "@acme/shared/util";\n'
+                              'import { compare } from "bcrypt";\n'
+                              "export default function h(req, res) { sendReset(); mail.sendReset(); helper(); shared();"
+                              " compare(); handlePOST(); }\n",
+            "lib/mail.ts": "export async function sendReset() {}\n",
+            "lib/tools.ts": "export function helper() {}\n",
+            "packages/shared/package.json": '{"name": "@acme/shared"}',
+            "packages/shared/util.ts": "export const shared = () => 1;\n",
+            "lib/compare.ts": "export function compare() {}\n",
+            "package.json": '{"dependencies": {"bcrypt": "5.0.0"}}',
+            "app/crud.py": "def authenticate(email):\n    return email\n",
+            "app/routes.py": "from app import crud\nfrom app.crud import authenticate as auth\n\n\ndef login():\n"
+                             "    crud.authenticate('a')\n    auth('a')\n    session.authenticate('a')\n",
+            "app/other.py": "def authenticate(email):\n    return None\n",
+            "app/dotted.py": "import app.crud\n\n\ndef login():\n    app.crud.authenticate('a')\n",
+            "pages/api/c.ts": 'import * as api from "@/lib/api";\nexport default function h() { api.mail.sendReset(); }\n',
+            "lib/api.ts": 'export * as mail from "./mail";\n',
+        }
+        with TempProject(files) as root:
+            ctx = context.Context(root)
+
+            def reached(rel, name, chain=()):
+                return sorted({path for path, _language, _body in events.resolve(ctx, rel, name, chain)})
+            self.assertEqual(reached("pages/api/a.ts", "handlePOST"), ["pages/api/a.ts"])
+            self.assertEqual(reached("pages/api/b.ts", "handlePOST"), [])
+            self.assertEqual(reached("pages/api/b.ts", "sendReset"), ["lib/mail.ts"])
+            self.assertEqual(reached("pages/api/b.ts", "sendReset", ("mail",)), ["lib/mail.ts"])
+            self.assertEqual(reached("pages/api/b.ts", "helper"), ["lib/tools.ts"])
+            self.assertEqual(reached("pages/api/b.ts", "shared"), ["packages/shared/util.ts"])
+            self.assertEqual(reached("pages/api/b.ts", "compare"), [])
+            self.assertEqual(reached("app/routes.py", "authenticate", ("crud",)), ["app/crud.py"])
+            self.assertEqual(reached("app/routes.py", "auth"), ["app/crud.py"])
+            self.assertEqual(reached("app/routes.py", "authenticate"), [])
+            self.assertEqual(reached("app/routes.py", "authenticate", ("session",)), [])
+            self.assertEqual(reached("app/dotted.py", "authenticate", ("app", "crud")), ["app/crud.py"])
+            self.assertEqual(reached("pages/api/c.ts", "sendReset", ("api", "mail")), ["lib/mail.ts"])
+
     def test_words(self):
         self.assertEqual(events.words("isProUser"), ["is", "pro", "user"])
         self.assertEqual(events.words("IS_PRO_USER"), ["is", "pro", "user"])

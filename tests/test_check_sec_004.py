@@ -177,6 +177,105 @@ class RuleTest(unittest.TestCase):
                                       "tokenCount", "cacheKey", "passwordLength") if sec_004.secret_name(n)],
                          ["accessToken", "password", "STRIPE_SECRET_KEY", "SERVICE_KEY", "apiKey"])
 
+    def test_cursors_and_checkout_ids_are_no_secrets(self):
+        """Reported: nextPageToken (a pagination cursor) and Shopify's checkoutToken logged as secrets."""
+        names = ("nextPageToken", "pageToken", "NextToken", "next_page_token", "continuationToken", "checkoutToken",
+                 "accessToken", "pageAccessToken", "checkoutSecret", "nextPassword", "refreshToken")
+        self.assertEqual([n for n in names if sec_004.secret_name(n)],
+                         ["accessToken", "pageAccessToken", "checkoutSecret", "nextPassword", "refreshToken"])
+        cursor = "export async function page(nextPageToken: string, count: number) {\n" \
+                 "  console.log({ count, nextPageToken });\n}\n"
+        pixel = "export async function POST(req: Request) {\n  const { clickId, checkoutToken } = await req.json();\n" \
+                "  console.info(\"pixel event\", { clickId, checkoutToken });\n}\n"
+        for name, source in (("cursor", cursor), ("checkout", pixel)):
+            with self.subTest(name):
+                self.assertEqual(self.check({"a.ts": source})["outcome"], "passed")
+        self.assertEqual(self.check({"a.py": "print('next page', next_page_token)\n"})["outcome"], "passed")
+        self.assertEqual(where(self.check({"a.ts": "console.log({ count, pageAccessToken });\n"})), [("a.ts", 1)])
+
+    def test_logs_written_only_outside_production(self):
+        """Reported: a reset link with its token logged under if (process.env.NODE_ENV === "development")."""
+        log = 'console.info("Password reset URL:", `${APP}/reset/${token}`);'
+        passing = {
+            "development": 'if (process.env.NODE_ENV === "development") {\n  %s\n}\n' % log,
+            "not production": 'if (process.env.NODE_ENV !== "production") %s\n' % log,
+            "a flag": "if (isDev) {\n  %s\n}\n" % log,
+            "after a guard": 'if (process.env.NODE_ENV === "production") return;\n%s\n' % log,
+        }
+        for name, body in passing.items():
+            with self.subTest(name):
+                source = "export async function POST() {\n  const token = randomToken();\n%s}\n" % body
+                self.assertEqual(self.check({"route.ts": source})["outcome"], "passed")
+        failing = {
+            "production": 'if (process.env.NODE_ENV === "production") {\n  %s\n}\n' % log,
+            "a request's flag": "if (req.query.debug) {\n  %s\n}\n" % log,
+            "after the if": 'if (process.env.NODE_ENV === "development") {\n  notify();\n}\n%s\n' % log,
+            "another condition": "if (verbose) {\n  %s\n}\n" % log,
+        }
+        for name, body in failing.items():
+            with self.subTest(name):
+                source = "export async function POST() {\n  const token = randomToken();\n%s}\n" % body
+                self.assertEqual(self.check({"route.ts": source})["outcome"], "failed")
+        python = "def reset(token):\n    if settings.DEBUG:\n        print('reset link', token)\n"
+        self.assertEqual(self.check({"a.py": python})["outcome"], "passed")
+        python = ("def reset(token):\n    if settings.ENVIRONMENT == 'production':\n"
+                  "        print('reset link', token)\n")
+        self.assertEqual(where(self.check({"a.py": python})), [("a.py", 3)])
+
+    def test_failed_response_bodies(self):
+        """Reported: const newToken = await response.json(), logged only under if (!response.ok), where it holds
+        the error the server answered with."""
+        body = ("export async function refresh(url: string) {\n"
+                "  const response = await fetch(url, { method: \"POST\" });\n"
+                "  const newToken = await response.json();\n%s\n  return newToken;\n}\n")
+        cases = {
+            "not ok": ('  if (!response.ok) {\n    console.error("refresh failed", newToken);\n'
+                       '    throw new Error("failed");\n  }', "passed"),
+            "not ok, and more": ('  if (!response.ok && attempt > 2) console.error("refresh failed", newToken);',
+                                 "passed"),
+            "ok": ('  if (response.ok) console.log("refreshed", newToken);', "failed"),
+            "no test": ('  console.log("refreshed", newToken);', "failed"),
+            "another response": ('  if (!other.ok) console.error("refresh failed", newToken);', "failed"),
+            "or": ('  if (!response.ok || retry) console.error("refresh failed", newToken);', "failed"),
+            "the else": ('  if (!response.ok) {\n    throw new Error("failed");\n  } else {\n'
+                         '    console.log("refreshed", newToken);\n  }', "failed"),
+        }
+        for name, (test, expected) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.check({"oauth.ts": body % test})["outcome"], expected)
+        other = body.replace("await response.json()", "await getToken(response)") % (
+            '  if (!response.ok) console.error("refresh failed", newToken);')
+        self.assertEqual(self.check({"oauth.ts": other})["outcome"], "failed")
+
+    def test_names_bound_to_a_literal(self):
+        """Reported: const ADMIN_PASSWORD = "password" in a seed script, then logged."""
+        log = "  console.log(`Admin password: ${ADMIN_PASSWORD}`);\n"
+        seed = 'const ADMIN_PASSWORD = "password";\nexport async function seed() {\n%s}\n'
+        self.assertEqual(self.check({"seed.ts": seed % (
+            "  await create({ password: hashSync(ADMIN_PASSWORD) });\n" + log)})["outcome"], "passed")
+        failing = {
+            "a let": seed.replace("const ADMIN", "let ADMIN") % log,
+            "assigned again": seed % ("  ADMIN_PASSWORD = await vault.read();\n" + log),
+            "a parameter": seed.replace("seed()", "seed(ADMIN_PASSWORD: string)") % log,
+            "an arrow's parameter": seed % "  run((ADMIN_PASSWORD) => console.log(ADMIN_PASSWORD));\n",
+            "destructured": seed % ("  const { ADMIN_PASSWORD } = await load();\n" + log),
+            "a caught error": seed % ("  try { await run(); } catch (ADMIN_PASSWORD) {\n  " + log + "  }\n"),
+            "imported": "import { ADMIN_PASSWORD } from \"./config\";\n" + seed % log,
+            "a template": seed.replace('"password"', "`${prefix}-password`") % log,
+            "from the env": seed.replace('"password"', "process.env.ADMIN_PASSWORD") % log,
+            "in another block": 'function a() {\n  const ADMIN_PASSWORD = "password";\n}\n'
+                                "export async function seed() {\n%s}\n" % log,
+        }
+        for name, source in failing.items():
+            with self.subTest(name):
+                self.assertEqual(self.check({"seed.ts": source})["outcome"], "failed")
+        python = "ADMIN_PASSWORD = 'password'\n\n\ndef seed():\n    print(f'Admin password: {ADMIN_PASSWORD}')\n"
+        self.assertEqual(self.check({"seed.py": python})["outcome"], "passed")
+        rebound = python + "\n\ndef other(ADMIN_PASSWORD):\n    print(ADMIN_PASSWORD)\n"
+        self.assertEqual(where(self.check({"seed.py": rebound})), [("seed.py", 5), ("seed.py", 9)])
+        from_env = python.replace("'password'", "os.environ['ADMIN_PASSWORD']")
+        self.assertEqual(where(self.check({"seed.py": from_env})), [("seed.py", 5)])
+
 
 if __name__ == "__main__":
     unittest.main()
