@@ -848,6 +848,34 @@ class BookkeepingTest(unittest.TestCase):
                     self.assertEqual(run_check(app_003, root)["outcome"], outcome)
 
 
+class TypeScriptHelpersTest(unittest.TestCase):
+    """A helper written with type parameters or a declared type is followed into, not judged by its name."""
+
+    def check(self, helper):
+        files = next_route("  return Response.json(createResult(1));\n", extra={
+            "lib/result.ts": helper, "tsconfig.json": '{"compilerOptions": {"paths": {"@/*": ["./*"]}}}\n'})
+        route = "app/api/thing/route.ts"
+        files[route] = 'import { createResult } from "@/lib/result";\n' + files[route]
+        with TempProject(files) as root:
+            return run_check(app_003, root)
+
+    def test_a_helper_that_only_reads(self):
+        for helper in ("export const createResult = <T>(err: unknown): T[] => {\n  return [err as T];\n};\n",
+                       "export function createResult<T extends object>(x: T): T[] {\n  return [x];\n}\n",
+                       "type Make = (x: number) => number[];\nexport const createResult: Make = (x) => {\n"
+                       "  return [x];\n};\n"):
+            with self.subTest(helper.splitlines()[0]):
+                self.assertEqual(self.check(helper)["outcome"], "passed")
+
+    def test_a_helper_that_writes(self):
+        helper = ('import { supabaseAdmin } from "@/lib/supabaseAdmin";\n'
+                  "export const createResult = async <T>(x: T) => {\n"
+                  '  await supabaseAdmin.from("results").insert({ x });\n};\n')
+        found = self.check(helper)["findings"]
+        self.assertTrue(found and found[0]["actually"].endswith(": a Supabase insert on results."),
+                        found and found[0]["actually"])
+
+
 class ExportListTest(unittest.TestCase):
     """Handlers exported under another name: export { handler as GET, handler as POST } (the NextAuth pattern)."""
 

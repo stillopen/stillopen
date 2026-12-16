@@ -388,7 +388,9 @@ def js_functions(tokens):
     """{name: [(start, end)]}: body token ranges of functions declared in a JavaScript file.
 
     `function NAME(...) {...}`, `const NAME = (...) => {...}` or `=> expr`, `const NAME = function`,
-    and class or object methods `NAME(...) {...}`.
+    and class or object methods `NAME(...) {...}`. TypeScript's type parameters (`function NAME<T>(`,
+    `const NAME = <T,>(`, `NAME<T>(...) {`) and a declared type (`const NAME: Handler = async (...) =>`)
+    are stepped over.
     """
     match = pairs(tokens)
     found = {}
@@ -396,18 +398,19 @@ def js_functions(tokens):
         if token.kind != "name":
             continue
         name, paren = None, None
+        declared = _declared_value(tokens, i, match)
         if token.value == "function" and i + 2 < len(tokens) and tokens[i + 1].kind == "name" \
-                and jslex.is_punct(tokens[i + 2], "("):
-            name, paren = tokens[i + 1].value, i + 2
-        elif i + 2 < len(tokens) and jslex.is_punct(tokens[i + 1], "=") and i \
-                and tokens[i - 1].kind == "name" and tokens[i - 1].value in ("const", "let", "var"):
-            k = i + 2
+                and jslex.is_punct(_past_type_parameters(tokens, i + 2), "("):
+            name, paren = tokens[i + 1].value, _type_parameters_end(tokens, i + 2)
+        elif declared is not None:
+            k = declared
             if tokens[k].kind == "name" and tokens[k].value == "async":
                 k += 1
             if k < len(tokens) and tokens[k].kind == "name" and tokens[k].value == "function":
                 k += 1
                 if k < len(tokens) and tokens[k].kind == "name":
                     k += 1
+            k = _type_parameters_end(tokens, k)
             if k < len(tokens) and jslex.is_punct(tokens[k], "("):
                 name, paren = token.value, k
             elif k + 1 < len(tokens) and tokens[k].kind == "name" and jslex.is_punct(tokens[k + 1], "=>"):
@@ -416,11 +419,13 @@ def js_functions(tokens):
                 if body:
                     found.setdefault(name, []).append(body)
                 continue
-        elif i + 1 < len(tokens) and jslex.is_punct(tokens[i + 1], "(") and i and token.value not in _KEYWORDS \
+        elif i + 1 < len(tokens) and jslex.is_punct(_past_type_parameters(tokens, i + 1), "(") and i \
+                and token.value not in _KEYWORDS \
                 and (jslex.is_punct(tokens[i - 1], "{", "}", ";", ",") or tokens[i - 1].value in _MODIFIERS):
-            close = match.get(i + 1)
+            opener = _type_parameters_end(tokens, i + 1)
+            close = match.get(opener)
             if close is not None and close + 1 < len(tokens) and jslex.is_punct(tokens[close + 1], "{", ":"):
-                name, paren = token.value, i + 1
+                name, paren = token.value, opener
         if name is None or paren is None or paren not in match:
             continue
         k = match[paren] + 1
@@ -436,6 +441,45 @@ def js_functions(tokens):
         if body:
             found.setdefault(name, []).append(body)
     return found
+
+
+def _type_parameters_end(tokens, k):
+    """k, or the index past a TypeScript type parameter list that opens at tokens[k] and is followed by '('."""
+    if k < len(tokens) and jslex.is_punct(tokens[k], "<"):
+        end = jslex.type_arguments_end(tokens, k)
+        if end is not None and end < len(tokens) and jslex.is_punct(tokens[end], "("):
+            return end
+    return k
+
+
+def _past_type_parameters(tokens, k):
+    """The token at k, or the one past a type parameter list that opens there (_type_parameters_end); None at the
+    end of the file."""
+    k = _type_parameters_end(tokens, k)
+    return tokens[k] if k < len(tokens) else None
+
+
+def _declared_value(tokens, i, match):
+    """The index where the value starts when tokens[i] is the name a const, let or var declares (`const NAME = `, or
+    `const NAME: Type = `, its type stepped over to the '=' outside any bracket), else None."""
+    if not i or tokens[i - 1].kind != "name" or tokens[i - 1].value not in ("const", "let", "var") \
+            or i + 2 >= len(tokens):
+        return None
+    if jslex.is_punct(tokens[i + 1], "="):
+        return i + 2
+    if not jslex.is_punct(tokens[i + 1], ":"):
+        return None
+    k = i + 2
+    while k < min(len(tokens), i + 200):
+        if jslex.is_punct(tokens[k], "="):
+            return k + 1 if k + 1 < len(tokens) else None
+        if jslex.is_punct(tokens[k], ";", ")", "]", "}") or (tokens[k].kind == "name" and tokens[k].value in (
+                "const", "let", "var", "function", "return", "export", "import")):
+            return None
+        if jslex.is_punct(tokens[k], "(", "[", "{") and k in match:
+            k = match[k]
+        k += 1
+    return None
 
 
 def _arrow_body(tokens, start, match):

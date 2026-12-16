@@ -1522,6 +1522,10 @@ def r5_ts_express(lines):
 
 
 R5_READING = {
+    "js: a helper written as a generic arrow, its type parameters stepped over": (dict(R5_TS_AUDIT, **{
+        "lib/audit.ts": 'import Audit from "@/models/Audit";\n'
+                        "export const audit = async <T,>(row: T, seen: Map<string, T>) => { await Audit.find({}); };\n",
+        **ts_route("  await audit(1, new Map());", 'import { audit } from "@/lib/audit";\n')}), "GET /api/x"),
     "py: a Path's reads": (r5_py("    p = Path('data') / 'x.json'\n    p.stat()\n    p.exists()\n    p.read_text()\n"
                                  "    p.is_file()\n    p.resolve().read_bytes()", R5_PATH), "GET /y"),
     "py: the files a Path's glob and iterdir give": (r5_py("    for f in Path('d').glob('*.json'):\n        f.read_text()\n"
@@ -1607,6 +1611,10 @@ R5_READING = {
         '  await fetch("https://x.example/u" as Route<"users", "list">, { method: "GET" });'), "GET /api/x"),
 }
 R5_WRITING = {
+    "js: a helper written as a generic arrow, which writes": (dict(R5_TS_AUDIT, **{
+        "lib/audit.ts": 'import Audit from "@/models/Audit";\n'
+                        "export const audit = async <T,>(row: T, seen: Map<string, T>) => { await Audit.create({}); };\n",
+        **ts_route("  await audit(1, new Map());", 'import { audit } from "@/lib/audit";\n')}), "GET /api/x"),
     "py: write_text": (r5_py("    (Path('d') / 'a').write_text('x')", R5_PATH), "GET /y"),
     "py: a Path opened to write": (r5_py("    Path('a').open('w').write('x')", R5_PATH), "GET /y"),
     "py: to_csv(path)": (r5_py("    pd.read_csv('a.csv').to_csv('b.csv')", R5_PD), "GET /y"),
@@ -1923,10 +1931,6 @@ R5_UNKNOWN = {
         "function makeSchema<T>() {\n  const s = new Schema<T>({});\n  s.pre(\"find\", async function () { await "
         "Audit.create({}); });\n  return s;\n}\nexport default model(\"User\", makeSchema<IUser>());\n", hook=""),
         "GET /api/x"),
-    "js: a function written as a generic arrow, which only reads": (dict(R5_TS_AUDIT, **{
-        "lib/audit.ts": 'import Audit from "@/models/Audit";\n'
-                        "export const audit = async <T,>(row: T, seen: Map<string, T>) => { await Audit.find({}); };\n",
-        **ts_route("  await audit(1, new Map());", 'import { audit } from "@/lib/audit";\n')}), "GET /api/x"),
     "js: an object holding model<IUser>(...)": (dict(R5_TS_AUDIT, **dict({
         "models/User.ts": R5_TS_MODEL + R5_TS_HOOK + 'export const db = { User: model<IUser>("User", UserSchema) };\n'},
         **ts_route("  await db.User.find({});", 'import { db } from "@/models/User";\n'))), "GET /api/x"),

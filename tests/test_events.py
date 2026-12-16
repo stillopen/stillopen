@@ -98,6 +98,25 @@ class FunctionsTest(unittest.TestCase):
         start, end = bodies["remove"][0]
         self.assertEqual([token.value for token in tokens[start:end]][:4], ["await", "this", ".", "repo"])
 
+    def test_typescript_type_parameters_and_declared_types(self):
+        source = ("export async function confirm<T extends Row>(rows: T[]): Promise<T[]> { return rows; }\n"
+                  "export const fromError = <T>(err: unknown): Result<T> => { return wrap(err); };\n"
+                  "const tsx = <T,>(x: T) => x;\n"
+                  "const later = async <T>(x: T) => { await save(x); };\n"
+                  "const handler: NextApiHandler = async (req, res) => { res.json(await load(req)); };\n"
+                  "const typed: (x: number) => void = (x) => { go(x); };\n"
+                  "class Store { put<K extends string>(key: K): void { this.map.set(key, 1); } }\n"
+                  "const value: number = a < b ? 1 : 2;\n"
+                  "if (a < b) (c);\n"
+                  "const list: Array<string> = items.map(String);\n")
+        tokens = jslex.tokenize(source)
+        bodies = events.js_functions(tokens)
+        self.assertEqual(sorted(bodies), ["confirm", "fromError", "handler", "later", "put", "tsx", "typed"])
+        start, end = bodies["handler"][0]
+        self.assertEqual([token.value for token in tokens[start:end]][:3], ["res", ".", "json"])
+        start, end = bodies["confirm"][0]
+        self.assertEqual([token.value for token in tokens[start:end]], ["return", "rows", ";"])
+
     def test_definitions_across_files(self):
         files = {"lib/billing.ts": "export async function cancelBilling(id) { await stripe.subscriptions.cancel(id); }\n",
                  "app/views.py": "def delete_account(request):\n    request.user.delete()\n",
