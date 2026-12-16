@@ -839,7 +839,10 @@ _WRITE_WORDS = frozenset(("delete", "remove", "update", "create", "insert", "sav
 _MADE_IN_MEMORY = frozenset(("client", "clients", "hash", "hmac", "context", "element", "router", "app", "server",
                              "logger", "store", "schema", "signer", "cipher", "decipher", "reader", "writer",
                              "stream", "url", "slug", "id", "key", "token", "signature", "instance", "storage",
-                             "browser", "handler", "middleware", "selector", "ref", "memo", "state"))
+                             "browser", "handler", "middleware", "selector", "ref", "memo", "state", "response",
+                             "request", "error", "headers"))
+# Words after which a name says what the thing made is made from or for: createTrpcClientFromCtx makes a client.
+_MADE_FROM = frozenset(("from", "for", "with", "by", "of", "in", "on"))
 _NON_GET = frozenset(("POST", "PUT", "PATCH", "DELETE"))
 DEPTH = 3       # functions of the project followed from a route for its writes
 SAFETY_DEPTH = 8    # and for the live scan's state (dependencies and their helpers take a few steps)
@@ -1263,8 +1266,14 @@ def _through(ctx, language, rel, name, seen, depth, line, at=None):
 
 
 def _says_it_writes(name):
+    """True when a name says it changes data (deleteAccount, sendInvite), unless what it names is made in memory
+    (createClient, createTrpcClientFromCtx, createHealthResponse): the word before from, for, with and the like, or
+    else the last word."""
     parts = events.words(name)
-    return bool(set(parts) & _WRITE_WORDS) and not (parts and parts[-1] in _MADE_IN_MEMORY)
+    if not set(parts) & _WRITE_WORDS:
+        return False
+    made = next((parts[:i] for i in range(1, len(parts)) if parts[i] in _MADE_FROM), parts)
+    return not (made and made[-1] in _MADE_IN_MEMORY)
 
 
 def _imported(ctx, rel, name):

@@ -670,6 +670,9 @@ class MoreFormsTest(unittest.TestCase):
                          "write).")
         self.assertEqual(self.changes("  await deleteAccount(id);\n", 'import { deleteAccount } from "account-kit";\n'),
                          "a call to deleteAccount, whose name says it changes data.")
+        self.assertEqual(self.changes("  await deleteUserFromTeam(id);\n",
+                                      'import { deleteUserFromTeam } from "team-kit";\n'),
+                         "a call to deleteUserFromTeam, whose name says it changes data.")
 
     def test_near_misses(self):
         for name, body, head in (
@@ -680,6 +683,10 @@ class MoreFormsTest(unittest.TestCase):
                 ("a label", "  const label = 'Delete from saved items';\n", ""),
                 ("a client made in memory", "  const supabase = createClient(url, key);\n",
                  'import { createClient } from "@supabase/supabase-js";\n'),
+                ("a client made from a context", "  const api = createTrpcClientFromCtx(ctx);\n",
+                 'import { createTrpcClientFromCtx } from "@acme/trpc";\n'),
+                ("a response made", "  return createHealthResponse();\n",
+                 'import { createHealthResponse } from "@acme/health";\n'),
                 ("a fetch that reads", "  await fetch('https://api.example/x', { method: 'GET' });\n", ""),
                 ("an object made", "  const o = Object.create(null);\n", "")):
             with self.subTest(name):
@@ -933,6 +940,145 @@ class ExportListTest(unittest.TestCase):
 
     def test_a_list_that_exports_from_another_module(self):
         self.assertEqual(self.methods({"app/api/x/route.ts": 'export { GET } from "../shared";\n'}), [])
+
+
+class CommitWithNothingToSaveTest(unittest.TestCase):
+    """A SQLAlchemy commit saves the session's pending changes: one the code the route runs leaves none to (a commit
+    that ends a transaction before a stream, or one after a host's last call was stamped) is left out."""
+
+    APP = ("from datetime import datetime, timezone\nfrom fastapi import FastAPI, Depends\n"
+           "from sqlalchemy.orm import Session\n\napp = FastAPI()\n\n\n"
+           "def get_session():\n    yield SessionLocal()\n\n\n"
+           "def transact(session, work, *args):\n    result = work(session, *args)\n    session.commit()\n"
+           "    return result\n\n\n"
+           "def read_items(session):\n    return session.query(Item).all()\n\n\n"
+           "def stamp(session, name):\n    row = session.get(Host, name)\n    if row is not None:\n"
+           "        row.last_call_at = datetime.now(timezone.utc)\n\n\n"
+           "def rename(session, name):\n    item = session.get(Item, 1)\n    item.name = name\n\n\n"
+           "def tag(session, name):\n    item = session.get(Item, 1)\n    item.tags.append(name)\n\n\n"
+           "class Inbox:\n    def mark_read(self, item):\n        item.read = True\n\n\n"
+           "def opened_item(session: Session = Depends(get_session)):\n    item = session.get(Item, 1)\n"
+           "    item.opened = True\n    return item\n\n\n")
+
+    def outcome(self, route):
+        files = {"requirements.txt": "fastapi\nsqlalchemy\n", "app/main.py": self.APP + route}
+        with TempProject(files) as root:
+            return run_check(app_003, root)["outcome"]
+
+    def test_nothing_to_save(self):
+        cases = {
+            "read-only work handed over": ('@app.get("/items")\ndef items(session: Session = Depends(get_session)):\n'
+                                           "    return transact(session, read_items)\n"),
+            "a host's last call stamped": ('@app.get("/search")\ndef search(session: Session = Depends(get_session)):\n'
+                                           '    transact(session, stamp, "hub")\n    return []\n'),
+            "a transaction ended before a stream": (
+                '@app.get("/file")\ndef file(session: Session = Depends(get_session)):\n'
+                "    item = session.get(Item, 1)\n    path = item.path\n    session.commit()\n"
+                "    return FileResponse(path)\n"),
+        }
+        for name, route in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.outcome(route), "passed")
+
+    def test_a_change_to_save(self):
+        cases = {
+            "a column set in the work handed over": (
+                '@app.get("/rename")\ndef r(session: Session = Depends(get_session)):\n'
+                '    transact(session, rename, "x")\n    return {}\n'),
+            "a collection an attribute holds": ('@app.get("/tag")\ndef t(session: Session = Depends(get_session)):\n'
+                                                '    transact(session, tag, "x")\n    return {}\n'),
+            "a column set in the route": ('@app.get("/seen")\ndef s(session: Session = Depends(get_session)):\n'
+                                          "    item = session.get(Item, 1)\n    item.seen = True\n"
+                                          "    session.commit()\n    return {}\n"),
+            "a method of the project on an object not placed": (
+                '@app.get("/read")\ndef rd(inbox, session: Session = Depends(get_session)):\n'
+                "    inbox.mark_read(session.get(Item, 1))\n    session.commit()\n    return {}\n"),
+            "a dependency that changes a row": (
+                '@app.get("/open")\ndef o(item=Depends(opened_item), session: Session = Depends(get_session)):\n'
+                "    session.commit()\n    return {}\n"),
+            "a use time that is not the time": ('@app.get("/x")\ndef x(session: Session = Depends(get_session)):\n'
+                                                "    row = session.get(Host, 1)\n    row.last_call_at = None\n"
+                                                "    session.commit()\n    return {}\n"),
+            "a session add": ('@app.get("/v")\ndef v(session: Session = Depends(get_session)):\n'
+                              "    session.add(Visit())\n    session.commit()\n    return {}\n"),
+        }
+        for name, route in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.outcome(route), "failed")
+
+
+class MirroredAnswerTest(unittest.TestCase):
+    """An update that only stores what another service just answered (a GET that polls a generation API for a job's
+    state) is left out: made under an if that tests the answer, every value from the answer or a literal."""
+
+    POLL = ("  const res = await fetch(`https://api.example/predictions/${1}`%s);\n"
+            "  if (res.ok) {\n"
+            "    const answer = await res.json();\n"
+            "    const state = answer.status || answer.state;\n"
+            "%s"
+            "  }\n")
+    STORE = ('    if (state === "succeeded") {\n'
+             "      await prisma.job.update({ where: { id: 1 }, data: { status: \"completed\", "
+             "output: answer.outputs?.[0] ?? null%s } });\n"
+             '    } else if (state === "failed") {\n'
+             "      await prisma.job.update({ where: { id: 1 }, data: { status: \"failed\", "
+             "error: answer.error || \"Generation failed\" } });\n"
+             "    }\n")
+
+    def outcome(self, body):
+        with TempProject(next_route(body)) as root:
+            return run_check(app_003, root)["outcome"]
+
+    def test_an_answer_stored(self):
+        cases = {
+            "a job's state": self.POLL % ("", self.STORE % ""),
+            "fetch with method GET": self.POLL % (', { method: "GET", headers: { "x-api-key": key } }',
+                                                  self.STORE % ""),
+            "a value built in steps": self.POLL % ("", (
+                '    let text = "";\n'
+                "    if (answer.output) {\n      text = answer.output.text;\n    }\n"
+                "    if (text) {\n"
+                "      await prisma.job.update({ where: { id: 1 }, data: { result: cleanJson(text.trim()) } });\n"
+                "    }\n")),
+            "a stripe subscription": ("  const sub = await stripe.subscriptions.retrieve(subId);\n"
+                                      "  if (sub.status) {\n"
+                                      "    await prisma.subscription.upsert({ where: { userId: 1 }, "
+                                      "create: { userId: 1, status: sub.status }, "
+                                      "update: { status: sub.status, periodEnd: new Date(sub.current_period_end * 1000) } "
+                                      "});\n  }\n"),
+            "supabase": self.POLL % ("", '    if (state) {\n      await supabaseAdmin.from("jobs").update('
+                                         '{ status: answer.status }).eq("id", 1);\n    }\n'),
+        }
+        for name, body in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.outcome(body), "passed")
+
+    def test_anything_else_is_a_change(self):
+        cases = {
+            "a value from the request": self.POLL % ("", self.STORE % (
+                ', owner: new URL(req.url).searchParams.get("owner")')),
+            "not under a test of the answer": (
+                "  const res = await fetch(`https://api.example/predictions/${1}`);\n"
+                "  const answer = await res.json();\n"
+                "  await prisma.job.update({ where: { id: 1 }, data: { status: answer.status } });\n"),
+            "a literal under a test of something else": (
+                "  const res = await fetch(`https://api.example/predictions/${1}`);\n"
+                "  if (process.env.DONE) {\n"
+                '    await prisma.job.update({ where: { id: 1 }, data: { status: "done" } });\n  }\n'),
+            "a name given the answer and the request": self.POLL % ("", (
+                "    let status = answer.status;\n"
+                '    status = new URL(req.url).searchParams.get("s");\n'
+                "    if (state) {\n"
+                "      await prisma.job.update({ where: { id: 1 }, data: { status: status } });\n    }\n")),
+            "a create": self.POLL % ("", '    if (state) {\n      await prisma.job.create({ data: { status: state } });\n'
+                                         "    }\n"),
+            "a fetch whose options are not known": self.POLL % (", options", self.STORE % ""),
+            "a shorthand": self.POLL % ("", "    if (state) {\n      await prisma.job.update({ where: { id: 1 }, "
+                                            "data: { state } });\n    }\n"),
+        }
+        for name, body in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.outcome(body), "failed")
 
 
 if __name__ == "__main__":

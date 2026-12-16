@@ -26,6 +26,14 @@ current time, as an API key's last use is noted on each request. Opening the lin
 and changes nothing a user acts on. The live scan still counts it as a write and never asks the
 route.
 
+A SQLAlchemy commit with nothing to save is left out (_saves_nothing): the code the route runs (its dependencies, the
+functions it calls and the ones it hands to another, as transact(session, egress.require, host) does) makes no other
+write and changes no object but a use timestamp, as a commit that only ends a transaction before a file streams.
+
+An update that only stores another service's answer is left out (_mirrors_answer): made under an if that tests what a
+fetch() with GET, axios.get() or a Stripe retrieve, list or search gave, every value taken from that answer or a
+literal, as a GET that polls a generation API for a job's state and records it.
+
 A change reached through a logging function of the project is left out too (_through_logging): one
 called log or logger, or whose name starts with the word log (logError, logToSlack), as papermark's
 log() posts each message to a chat webhook. What a logging call does is not a change a user makes by
@@ -55,8 +63,29 @@ _PY_EXCHANGE = "exchange_code_for_session"
 _AUTH_MODULES = ("next-auth", "@auth/")
 # A field that records when something was used, seen or touched: lastUsed, lastSeenAt, last_login_at, updatedAt.
 _USE_FIELD = re.compile(r"^(?:last_?(?:used|seen|accessed|active|activity|login|logged_?in|visit(?:ed)?|request(?:ed)?|"
-                        r"ping(?:ed)?|called|checked)|accessed|used|seen|updated)(?:_?(?:at|on|time|timestamp|date))?$",
+                        r"ping(?:ed)?|call(?:ed)?|checked)|accessed|used|seen|updated)(?:_?(?:at|on|time|timestamp|date))?$",
                         re.I)
+# What a SQLAlchemy commit saves (_saves_nothing): the session's pending changes, which the code the route runs makes
+# with a write routedata finds, a value given to an attribute of an object (a loaded row's column), or a change to a
+# collection or a mapping that an attribute holds (row.tags.append(tag), row.data["k"] = v). The code read: the route,
+# its dependencies, the functions it calls and the functions it hands to another, as the language binds them,
+# _COMMIT_DEPTH steps in, _COMMIT_BODIES functions at most. A method called on an object the analysis cannot place
+# (inbox.mark_read(item)) is read in each of the project's methods of that name when there are _COMMIT_NAMESAKES at
+# most; a name more of them share (get, list) counts as a change when it says it changes data (update, delete).
+_COMMIT_DEPTH = 4
+_COMMIT_BODIES = 80
+_COMMIT_NAMESAKES = 2
+_PY_MUTATORS = frozenset(("append", "extend", "insert", "remove", "pop", "popitem", "clear", "add", "discard",
+                          "update", "setdefault", "sort", "reverse"))
+# The updates _mirrors_answer reads: what they write can be told value by value.
+_JS_MIRRORS = ("a Prisma update on ", "a Prisma updateMany on ", "a Prisma upsert on ", "a Supabase update on ")
+# Reads from another service whose answer a mirror copies: fetch() with no method or GET, axios.get(), and a Stripe
+# retrieve, list or search.
+_STRIPE_READS = frozenset(("retrieve", "list", "search"))
+# Names a value copied from an answer may hold besides the answer's own: literals and what builds a value from them.
+_JS_VALUE_WORDS = frozenset(("null", "undefined", "true", "false", "NaN", "new", "typeof", "instanceof", "in", "await",
+                             "void", "as", "string", "number", "boolean", "any", "unknown", "Date", "String",
+                             "Number", "Boolean", "Math", "JSON", "Array", "Object", "parseInt", "parseFloat"))
 # The updates whose fields _bookkeeping reads, by the text routedata gives them.
 _JS_UPDATES = ("a Prisma update on ", "a Prisma updateMany on ", "a Supabase update on ")
 _PY_UPDATES = ("a Prisma update on ", "a Supabase update on ")
@@ -80,7 +109,8 @@ def run(ctx, spec):
     for handler in handlers.handlers(ctx):
         found = [item for item in routedata.writes_on_get(ctx, handler)
                  if not _behind_a_check(ctx, item, checks) and not _bookkeeping(ctx, item)
-                 and not _through_logging(ctx, item)]
+                 and not _through_logging(ctx, item) and not _saves_nothing(ctx, handler, item)
+                 and not _mirrors_answer(ctx, item)]
         if found:
             findings.append(_finding(ctx, spec, handler, found))
     return finding.from_findings(CHECK_ID, findings, spec["passed_note"])
@@ -382,6 +412,305 @@ def _py_now(node):
     while isinstance(root, ast.Attribute):
         root = root.value
     return isinstance(root, ast.Name) and root.id in _PY_CLOCKS
+
+
+def _saves_nothing(ctx, handler, item):
+    """True for a SQLAlchemy commit that has nothing to save but use timestamps: the code the route runs makes no
+    other write and changes no object (_py_route_changes), as a commit that only ends a transaction before a stream,
+    or one after the route stamped when a host was last called. Unknown (too much code to read): a change."""
+    if item.what != "a SQLAlchemy commit" or handler.language != "py":
+        return False
+    changes = routedata._cached(ctx, ("app003-changes", handler.file, id(handler.body)),
+                                lambda: _py_route_changes(ctx, handler.file, handler.body))
+    return changes is not None and not changes
+
+
+def _py_route_changes(ctx, rel, function):
+    """[(file, line)] of the changes the code a Python route runs can leave in its session, or None when there is
+    more of it than _COMMIT_BODIES functions."""
+    queue, seen, changes = [(rel, function, 0)], set(), []
+    while queue:
+        rel, body, depth = queue.pop(0)
+        if id(body) in seen:
+            continue
+        seen.add(id(body))
+        if len(seen) > _COMMIT_BODIES:
+            return None
+        changes += [(rel, item.line) for item in routedata._py_writes(ctx, rel, [body])
+                    if item.what not in ("a SQLAlchemy commit",)]
+        changes += [(rel, line) for line in _py_object_changes(body)]
+        if depth >= _COMMIT_DEPTH:
+            continue
+        reached = []
+        for name, chain, call in events.py_call_sites([body]):
+            bound = events.resolve(ctx, rel, name, chain, guess=False)
+            if bound:
+                reached += bound
+            elif chain:         # inbox.mark_read(item): a method on an object the analysis cannot place
+                guessed = events.resolve(ctx, rel, name, chain, guess=True)
+                if len(guessed) <= _COMMIT_NAMESAKES:
+                    reached += guessed
+                elif routedata._says_it_writes(name):
+                    changes.append((rel, call.lineno))
+            for argument in list(call.args) + [keyword.value for keyword in call.keywords]:
+                reached += _py_function_named(ctx, rel, argument)
+        for target in routedata._py_own_dependencies(ctx, body) if isinstance(
+                body, (ast.FunctionDef, ast.AsyncFunctionDef)) else ():
+            reached += _py_function_named(ctx, rel, target)
+        queue += [(path, node, depth + 1) for path, language, node in reached if language == "py"]
+    return changes
+
+
+def _py_function_named(ctx, rel, node):
+    """The project's functions a name or a dotted name refers to (egress.require handed to transact(...)), as the
+    language binds it."""
+    chain = []
+    while isinstance(node, ast.Attribute):
+        chain.insert(0, node.attr)
+        node = node.value
+    if not isinstance(node, ast.Name):
+        return []
+    chain.insert(0, node.id)
+    return events.resolve(ctx, rel, chain[-1], tuple(chain[:-1]), guess=False)
+
+
+def _py_object_changes(body):
+    """Lines where a function changes an object it was given or loaded: a value given to an attribute (a use timestamp
+    set to the current time aside), an attribute deleted, setattr(), or a change to a collection or a mapping an
+    attribute holds."""
+    lines = []
+    for node in ast.walk(body):
+        if isinstance(node, (ast.Assign, ast.AugAssign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for target in _py_flat(targets):
+                if isinstance(target, ast.Attribute):
+                    if not (isinstance(node, ast.Assign) and _USE_FIELD.match(target.attr) and _py_now(node.value)):
+                        lines.append(node.lineno)
+                elif isinstance(target, ast.Subscript) and isinstance(target.value, ast.Attribute):
+                    lines.append(node.lineno)
+        elif isinstance(node, ast.Delete):
+            if any(isinstance(target, (ast.Attribute, ast.Subscript)) for target in _py_flat(node.targets)):
+                lines.append(node.lineno)
+        elif isinstance(node, ast.Call):
+            func = node.func
+            if isinstance(func, ast.Name) and func.id in ("setattr", "delattr"):
+                lines.append(node.lineno)
+            elif isinstance(func, ast.Attribute) and func.attr in _PY_MUTATORS and isinstance(func.value, ast.Attribute):
+                lines.append(node.lineno)
+    return lines
+
+
+def _py_flat(targets):
+    for target in targets:
+        if isinstance(target, (ast.Tuple, ast.List)):
+            yield from _py_flat(target.elts)
+        elif isinstance(target, ast.Starred):
+            yield from _py_flat([target.value])
+        else:
+            yield target
+
+
+def _mirrors_answer(ctx, item):
+    """True when an update only stores what another service just answered, as a GET that asks a generation API for a
+    job's state and records it: a Prisma update, updateMany or upsert, or a Supabase update, made under an if whose
+    condition tests the answer, every value it writes taken from the answer or a literal (a value made from both,
+    `answer.error || "failed"`, too). The answer is what a read from another service gives (fetch() with no method
+    or GET, axios.get(), a Stripe retrieve, list or search), and every name declared from it before the update, in
+    the function that holds it. An upsert's create may also repeat what its where looks the row up by."""
+    if item.file.endswith(".py") or not isinstance(item.at, int) or not item.what.startswith(_JS_MIRRORS):
+        return False
+    tokens = ctx.tokens(item.file)
+    match = events.pairs(tokens)
+    top, k = None, item.at
+    while True:
+        opener = events.enclosing(tokens, match, k)
+        if opener is None:
+            break
+        if jslex.is_punct(tokens[opener], "{"):
+            top = opener
+        k = opener
+    if top is None:
+        return False
+    answer = _js_answer_names(tokens, match, top + 1, item.at)
+    if not answer or not _js_under_answer(tokens, match, top, item.at, answer):
+        return False
+    values = _js_written_values(tokens, match, item)
+    return bool(values) and all(_js_from_answer(tokens, match, a, b, answer) for a, b in values)
+
+
+def _js_answer_names(tokens, match, start, end):
+    """The names in tokens[start:end] that hold another service's answer: given a read from another service, or a
+    value made from the answer, and given nothing else (a literal, the name itself, a call on those aside) in every
+    declaration and assignment before end."""
+    given = {}
+    for i in range(start, end):
+        token = tokens[i]
+        if token.kind != "name":
+            continue
+        if token.value in ("const", "let", "var") and i + 1 < end:
+            head = tokens[i + 1]
+            if head.kind == "name":
+                names, k = (head.value,), i + 2
+            elif jslex.is_punct(head, "{") and i + 1 in match:
+                names, k = tuple(local for _key, local in jslex.destructured(tokens, i + 1)), match[i + 1] + 1
+            elif jslex.is_punct(head, "[") and i + 1 in match:
+                names = tuple(t.value for t in tokens[i + 2:match[i + 1]] if t.kind == "name")
+                k = match[i + 1] + 1
+            else:
+                continue
+            while k < end and not jslex.is_punct(tokens[k], "=", ";"):        # const x: Type = ...
+                k = match[k] + 1 if (tokens[k].kind == "punct" and tokens[k].value in jslex.OPEN and k in match) \
+                    else k + 1
+            if k >= end or not jslex.is_punct(tokens[k], "="):
+                continue
+        elif i + 1 < end and jslex.is_punct(tokens[i + 1], "=") and i > start \
+                and not jslex.is_punct(tokens[i - 1], ".", "?.", ",", "(") \
+                and tokens[i - 1].value not in ("const", "let", "var"):
+            names, k = (token.value,), i + 1            # outputText = rawOutput.text
+        else:
+            continue
+        stop = min(jslex.scan_to_comma(tokens, k + 1, end), events.statement_end(tokens, match, k + 1), end)
+        for name in names:
+            given.setdefault(name, []).append((k + 1, stop))
+    answer = set()
+    grown = True
+    while grown:
+        grown = False
+        for name, spans in given.items():
+            if name in answer:
+                continue
+            reads = [_js_reads_another_service(tokens, match, a, b) for a, b in spans]
+            known = answer | {name}
+            if any(reads[n] or any(word in answer for word in _js_free_names(tokens, a, b))
+                   for n, (a, b) in enumerate(spans)) and all(
+                    reads[n] or _js_from_answer(tokens, match, a, b, known) for n, (a, b) in enumerate(spans)):
+                answer.add(name)
+                grown = True
+    return answer
+
+
+def _js_reads_another_service(tokens, match, a, b):
+    """True when tokens[a:b] call fetch() with no method or GET, axios.get(), or a Stripe retrieve, list or search."""
+    for k in range(a, b - 1):
+        token = tokens[k]
+        if token.kind != "name" or not jslex.is_punct(tokens[k + 1], "("):
+            continue
+        before = tokens[k - 1] if k > a else None
+        dotted = before is not None and jslex.is_punct(before, ".", "?.")
+        if token.value == "fetch" and (not dotted or tokens[k - 2].value in ("window", "globalThis")):
+            args = jslex.split_args(tokens, k + 1)
+            if len(args) == 1:
+                return True
+            if len(args) == 2:
+                members = _js_members(tokens, match, *args[1])
+                methods = [span for key, span in members or () if key == "method"]
+                if members is not None and None not in dict(members) and (not methods or (
+                        methods[0] is not None and methods[0][1] - methods[0][0] == 1
+                        and tokens[methods[0][0]].kind == "str" and tokens[methods[0][0]].value.upper() == "GET")):
+                    return True
+        elif dotted and token.value == "get" and tokens[k - 2].value == "axios":
+            return True
+        elif dotted and token.value in _STRIPE_READS:
+            j = k - 2
+            while j >= a and tokens[j].kind == "name":
+                if "stripe" in tokens[j].value.lower():
+                    return True
+                if j - 1 < a or not jslex.is_punct(tokens[j - 1], ".", "?."):
+                    break
+                j -= 2
+    return False
+
+
+def _js_free_names(tokens, a, b):
+    """The names tokens[a:b] read: not a member after . or ?., not an object key."""
+    names = []
+    for k in range(a, b):
+        token = tokens[k]
+        if token.kind != "name":
+            continue
+        if k > 0 and jslex.is_punct(tokens[k - 1], ".", "?."):
+            continue
+        if k + 1 < len(tokens) and jslex.is_punct(tokens[k + 1], ":") and k > 0 and jslex.is_punct(
+                tokens[k - 1], "{", ","):
+            continue
+        names.append(token.value)
+    return names
+
+
+def _js_under_answer(tokens, match, top, at, answer):
+    """True when tokens[at] runs only in the block of an if (or its else) whose condition reads the answer."""
+    k = at
+    while True:
+        opener = events.enclosing(tokens, match, k)
+        if opener is None or opener <= top:
+            return False
+        if jslex.is_punct(tokens[opener], "{"):
+            j = opener - 1
+            if j >= 1 and tokens[j].value == "else" and jslex.is_punct(tokens[j - 1], "}") and j - 1 in match:
+                j = match[j - 1] - 1        # } else {: the condition of the if before
+            if j >= 0 and jslex.is_punct(tokens[j], ")") and j in match and match[j] >= 1 \
+                    and tokens[match[j] - 1].value == "if":
+                if any(name in answer for name in _js_free_names(tokens, match[j] + 1, j)):
+                    return True
+        k = opener
+
+
+def _js_written_values(tokens, match, item):
+    """[(start, end)] of each value the update writes, or [] when they cannot all be told: a spread, a computed key, a
+    data object declared elsewhere."""
+    k = item.at + 1
+    if k >= len(tokens) or not jslex.is_punct(tokens[k], "(") or k not in match:
+        return []
+    args = jslex.split_args(tokens, k)
+    if len(args) != 1:
+        return []
+    members = _js_members(tokens, match, *args[0])
+    if members is None or None in dict(members):
+        return []
+    if item.what.startswith("a Supabase"):
+        spans = [span for _key, span in members]
+        return spans if None not in spans else []
+    parts = dict(members)
+    names = ("create", "update") if item.what.startswith("a Prisma upsert") else ("data",)
+    if any(parts.get(name) is None for name in names):
+        return []
+    where = parts.get("where")
+    looked_up = {}
+    if where is not None:
+        for key, span in _js_members(tokens, match, *where) or ():
+            if key is not None and span is not None:
+                looked_up[key] = tuple(token.value for token in tokens[span[0]:span[1]])
+    values = []
+    for name in names:
+        written = _js_members(tokens, match, *parts[name])
+        if written is None or None in dict(written):
+            return []
+        for key, span in written:
+            if span is None:
+                return []       # a shorthand, { status }: left as a change
+            if name == "create" and looked_up.get(key) == tuple(token.value for token in tokens[span[0]:span[1]]):
+                continue        # the key the row is looked up by
+            values.append(span)
+    return values
+
+
+def _js_from_answer(tokens, match, a, b, answer):
+    """True when the value at tokens[a:b] reads nothing but the answer: its names are the answer's, literals and what
+    builds a value from them (new Date(...), String(...), typeof), or a function called on those
+    (cleanJsonString(outputText))."""
+    for k in range(a, b):
+        token = tokens[k]
+        if token.kind != "name" or token.value in answer or token.value in _JS_VALUE_WORDS:
+            continue
+        if k > 0 and jslex.is_punct(tokens[k - 1], ".", "?."):
+            continue
+        if k + 1 < len(tokens) and jslex.is_punct(tokens[k + 1], ":") and k > 0 and jslex.is_punct(
+                tokens[k - 1], "{", ","):
+            continue
+        if k + 1 < b and jslex.is_punct(tokens[k + 1], "("):
+            continue        # a call: its arguments are read like the rest
+        return False
+    return True
 
 
 def _finding(ctx, spec, handler, found):
