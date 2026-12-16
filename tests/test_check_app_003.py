@@ -776,6 +776,78 @@ class MoreFormsTest(unittest.TestCase):
                                  "passed")
 
 
+class BookkeepingTest(unittest.TestCase):
+    """An update that only records a use (lastUsed, lastSeenAt, updatedAt set to the current time) is left out; any
+    other field, a value that is not the time, a spread, a shorthand, or a create, upsert or insert is a change."""
+
+    def outcome(self, body, extra=None):
+        with TempProject(next_route(body, extra=extra)) as root:
+            return run_check(app_003, root)["outcome"]
+
+    def test_use_times_are_left_out(self):
+        cases = {
+            "prisma": "  await prisma.token.update({ where: { id: 1 }, data: { lastUsed: new Date() } });\n",
+            "prisma, its arguments in a name": ("  const args = { where: { id: 1 }, data: { lastUsedAt: new Date() } };\n"
+                                                "  await prisma.apiKey.update(args);\n"),
+            "prisma updateMany": ("  await prisma.session.updateMany({ where: { id: 1 }, "
+                                  "data: { last_seen_at: new Date().toISOString() } });\n"),
+            "updatedAt alone": "  await prisma.post.update({ where: { id: 1 }, data: { updatedAt: new Date() } });\n",
+            "supabase": ('  await supabaseAdmin.from("profiles").update({ last_seen_at: new Date().toISOString() })'
+                         '.eq("id", 1);\n'),
+            "drizzle": "  await db.update(users).set({ lastActiveAt: sql`now()` }).where(eq(users.id, 1));\n",
+            "Date.now()": "  await prisma.member.update({ where: { id: 1 }, data: { lastLoginAt: Date.now() } });\n",
+        }
+        for name, body in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.outcome(body), "passed")
+
+    def test_through_a_helper_every_route_calls(self):
+        helper = ('export async function withKey(key: string) {\n'
+                  "  const args = { where: { hashedKey: key }, data: { lastUsed: new Date() } };\n"
+                  "  await prisma.token.update(args);\n}\n")
+        body = '  await withKey("k");\n'
+        self.assertEqual(self.outcome('import { withKey } from "@/lib/key";\n' + body,
+                                      {"lib/key.ts": helper, "tsconfig.json": '{"compilerOptions": {"paths": '
+                                                                              '{"@/*": ["./*"]}}}\n'}), "passed")
+
+    def test_anything_else_is_a_change(self):
+        cases = {
+            "another field": ("  await prisma.domain.update({ where: { id: 1 }, "
+                              "data: { verified: false, lastChecked: new Date() } });\n"),
+            "not the time": "  await prisma.token.update({ where: { id: 1 }, data: { lastUsed: req.headers.get('d') } });\n",
+            "a spread": "  await prisma.token.update({ where: { id: 1 }, data: { ...changes, lastUsed: new Date() } });\n",
+            "a shorthand": "  await prisma.token.update({ where: { id: 1 }, data: { lastUsed } });\n",
+            "spread arguments": ("  const args = { ...base, data: { lastUsed: new Date() } };\n"
+                                 "  await prisma.token.update(args);\n"),
+            "arguments from a call": "  await prisma.token.update(build());\n",
+            "a create": "  await prisma.visit.create({ data: { lastSeenAt: new Date() } });\n",
+            "a supabase upsert": ('  await supabaseAdmin.from("profiles").upsert({ last_seen_at: new Date() });\n'),
+            "a drizzle insert": "  await db.insert(visits).values({ lastSeenAt: new Date() });\n",
+            "a name that only starts like one": ("  await prisma.token.update({ where: { id: 1 }, "
+                                                 "data: { lastUsedIp: new Date() } });\n"),
+        }
+        for name, body in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.outcome(body), "failed")
+
+    def test_python_use_times(self):
+        app = "from datetime import datetime, timezone\nfrom fastapi import FastAPI\n\napp = FastAPI()\n\n\n"
+        cases = {
+            ('    client.table("profiles").update({"last_seen_at": datetime.now(timezone.utc).isoformat()})'
+             '.eq("id", 1).execute()\n'): "passed",
+            "    Visit.objects.filter(id=1).update(last_seen=timezone.now())\n": "passed",
+            '    client.table("profiles").update({"seen": True}).eq("id", 1).execute()\n': "failed",
+            '    Visit.objects.filter(id=1).update(last_seen=timezone.now(), plan="pro")\n': "failed",
+            "    Visit.objects.update_or_create(id=1, defaults={})\n": "failed",
+        }
+        for body, outcome in cases.items():
+            with self.subTest(body.strip()):
+                files = {"requirements.txt": "fastapi\n", "app/main.py": app + '@app.get("/a")\ndef a():\n' + body
+                         + "    return {}\n"}
+                with TempProject(files) as root:
+                    self.assertEqual(run_check(app_003, root)["outcome"], outcome)
+
+
 class ExportListTest(unittest.TestCase):
     """Handlers exported under another name: export { handler as GET, handler as POST } (the NextAuth pattern)."""
 

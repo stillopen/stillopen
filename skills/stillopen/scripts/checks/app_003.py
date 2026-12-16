@@ -19,8 +19,15 @@ route: a Stripe webhook's signature check, or Supabase's exchange of a sign-in c
 NextAuth's signIn callback, which runs only while a sign-in completes. One finding per route, at
 its first change: high confidence when the change is in the route's own code, medium when it is in
 a function it calls. The live scan never asks such a route (lib.scan).
+
+A change is also left out when it only records that something was used (_bookkeeping): an update
+that sets nothing but use timestamps (lastUsed, lastSeenAt, last_login_at, updatedAt) to the
+current time, as an API key's last use is noted on each request. Opening the link moves the time
+and changes nothing a user acts on. The live scan still counts it as a write and never asks the
+route.
 """
 import ast
+import re
 
 from lib import events, finding, handlers, jslex, routedata, trace
 
@@ -41,6 +48,20 @@ _PY_EXCHANGE = "exchange_code_for_session"
 # link and on the single-use link itself (next-auth.js.org/configuration/callbacks). The jwt and session callbacks run
 # on ordinary requests too and are not left out.
 _AUTH_MODULES = ("next-auth", "@auth/")
+# A field that records when something was used, seen or touched: lastUsed, lastSeenAt, last_login_at, updatedAt.
+_USE_FIELD = re.compile(r"^(?:last_?(?:used|seen|accessed|active|activity|login|logged_?in|visit(?:ed)?|request(?:ed)?|"
+                        r"ping(?:ed)?|called|checked)|accessed|used|seen|updated)(?:_?(?:at|on|time|timestamp|date))?$",
+                        re.I)
+# The updates whose fields _bookkeeping reads, by the text routedata gives them.
+_JS_UPDATES = ("a Prisma update on ", "a Prisma updateMany on ", "a Supabase update on ")
+_PY_UPDATES = ("a Prisma update on ", "a Supabase update on ")
+# The current time: new Date(), Date.now(), dayjs(), sql`now()`, each maybe turned into text or a number.
+_JS_NOW_CALLS = (("new", "Date", "(", ")"), ("Date", ".", "now", "(", ")"), ("dayjs", "(", ")"), ("moment", "(", ")"),
+                 ("new", "Date", "(", "Date", ".", "now", "(", ")", ")"))
+_JS_NOW_THEN = frozenset(("toISOString", "toJSON", "getTime", "valueOf", "toDate"))
+_SQL_NOW = frozenset(("now()", "current_timestamp", "current_timestamp()", "localtimestamp"))
+_PY_NOW = frozenset(("now", "utcnow", "time"))
+_PY_CLOCKS = frozenset(("datetime", "timezone", "func", "time", "dt", "arrow", "pendulum"))
 
 
 def _and(items):
@@ -52,7 +73,8 @@ def run(ctx, spec):
     findings = []
     checks = _checks_in(ctx)
     for handler in handlers.handlers(ctx):
-        found = [item for item in routedata.writes_on_get(ctx, handler) if not _behind_a_check(ctx, item, checks)]
+        found = [item for item in routedata.writes_on_get(ctx, handler)
+                 if not _behind_a_check(ctx, item, checks) and not _bookkeeping(ctx, item)]
         if found:
             findings.append(_finding(ctx, spec, handler, found))
     return finding.from_findings(CHECK_ID, findings, spec["passed_note"])
@@ -220,6 +242,120 @@ def _in_sign_in_callback(ctx, rel, at):
                 if holder is not None and jslex.is_punct(tokens[holder], "{") and _callbacks_object(tokens, holder):
                     return True
         k = opener
+
+
+def _bookkeeping(ctx, item):
+    """True when the change only records a use: an update (Prisma's update or updateMany with its data, Supabase's
+    update, Drizzle's update(...).set, Django's update) whose every field is a use timestamp (_USE_FIELD) set to the
+    current time. A field of another name, a value that is not the time, a spread or a shorthand: a change."""
+    if item.file.endswith(".py"):
+        return isinstance(item.at, ast.Call) and (item.what.startswith(_PY_UPDATES)
+                                                  or item.what == "a Django ORM update") and _py_bookkeeping(item)
+    if not isinstance(item.at, int) or not (item.what.startswith(_JS_UPDATES) or item.what == "a Drizzle update"):
+        return False
+    tokens = ctx.tokens(item.file)
+    match = events.pairs(tokens)
+    k = item.at + 1
+    if k >= len(tokens) or not jslex.is_punct(tokens[k], "(") or k not in match:
+        return False
+    if item.what.startswith("a Drizzle"):
+        after = match[k] + 1        # db.update(table).set({...})
+        if not (after + 2 < len(tokens) and jslex.is_punct(tokens[after], ".") and tokens[after + 1].value == "set"
+                and jslex.is_punct(tokens[after + 2], "(")):
+            return False
+        k = after + 2
+    args = jslex.split_args(tokens, k)
+    if len(args) != 1:
+        return False
+    if not item.what.startswith("a Prisma"):
+        return _js_use_times(tokens, match, *args[0])
+    rel, (a, b) = item.file, args[0]
+    if b - a == 1 and tokens[a].kind == "name":      # update(prismaArgs), its object declared before
+        declared = routedata._js_declared_value(ctx, item.file, tokens[a].value, a)
+        if declared is None:
+            return False
+        rel, (a, b) = declared
+        tokens = ctx.tokens(rel)
+        match = events.pairs(tokens)
+    members = _js_members(tokens, match, a, b)
+    data = [span for key, span in members or () if key == "data"]
+    return bool(data) and None not in dict(members) and _js_use_times(tokens, match, *data[0])
+
+
+def _js_members(tokens, match, a, b):
+    """[(key, (start, end))] of the object literal at tokens[a:b] (parentheses and casts stripped); a spread, a
+    computed key or a method gives the key None, a shorthand the span None. None when it is not an object literal."""
+    a, b = routedata._js_strip(tokens, match, a, b)
+    if a >= b or not jslex.is_punct(tokens[a], "{") or match.get(a) != b - 1:
+        return None
+    members = []
+    k = a + 1
+    while k < b - 1:
+        stop = jslex.scan_to_comma(tokens, k, b - 1)
+        token = tokens[k]
+        if token.kind in ("name", "str") and k + 1 < stop and jslex.is_punct(tokens[k + 1], ":"):
+            members.append((token.value, (k + 2, stop)))
+        elif token.kind == "name" and k + 1 == stop:
+            members.append((token.value, None))
+        elif stop > k:
+            members.append((None, None))
+        k = stop + 1
+    return members
+
+
+def _js_use_times(tokens, match, a, b):
+    """True when the object literal at tokens[a:b] sets one or more fields, every one a use timestamp given the
+    current time."""
+    members = _js_members(tokens, match, a, b)
+    return bool(members) and all(key is not None and span is not None and _USE_FIELD.match(key)
+                                 and _js_now(tokens, match, *span) for key, span in members)
+
+
+def _js_now(tokens, match, a, b):
+    a, b = routedata._js_strip(tokens, match, a, b)
+    values = tuple(token.value for token in tokens[a:b])
+    if len(values) == 2 and values[0] == "sql" and tokens[a + 1].kind == "str":
+        return values[1].strip().lower() in _SQL_NOW
+    for call in _JS_NOW_CALLS:
+        if values[:len(call)] == call:
+            rest = values[len(call):]
+            return not rest or (len(rest) == 4 and rest[0] == "." and rest[1] in _JS_NOW_THEN
+                                and rest[2:] == ("(", ")"))
+    return False
+
+
+def _py_bookkeeping(item):
+    call = item.at
+    if item.what.startswith("a Django"):       # Model.objects.filter(...).update(last_seen=timezone.now())
+        return not call.args and _py_use_times([(kw.arg, kw.value) for kw in call.keywords])
+    if item.what.startswith("a Prisma"):       # prisma.token.update(where=..., data={...})
+        data = [kw.value for kw in call.keywords if kw.arg == "data"]
+        return len(data) == 1 and isinstance(data[0], ast.Dict) and _py_use_times(_py_items(data[0]))
+    return len(call.args) == 1 and not call.keywords and isinstance(call.args[0], ast.Dict) \
+        and _py_use_times(_py_items(call.args[0]))
+
+
+def _py_items(node):
+    return [(key.value if isinstance(key, ast.Constant) and isinstance(key.value, str) else None, value)
+            for key, value in zip(node.keys, node.values)]
+
+
+def _py_use_times(items):
+    return bool(items) and all(key is not None and _USE_FIELD.match(key) and _py_now(value) for key, value in items)
+
+
+def _py_now(node):
+    """True for the current time: datetime.now(...), datetime.utcnow(), timezone.now(), func.now(), time.time(),
+    maybe followed by .isoformat() or .timestamp()."""
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and not node.args \
+            and node.func.attr in ("isoformat", "timestamp"):
+        node = node.func.value
+    if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in _PY_NOW):
+        return False
+    root = node.func.value
+    while isinstance(root, ast.Attribute):
+        root = root.value
+    return isinstance(root, ast.Name) and root.id in _PY_CLOCKS
 
 
 def _finding(ctx, spec, handler, found):
