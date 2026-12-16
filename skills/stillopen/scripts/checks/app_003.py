@@ -25,6 +25,11 @@ that sets nothing but use timestamps (lastUsed, lastSeenAt, last_login_at, updat
 current time, as an API key's last use is noted on each request. Opening the link moves the time
 and changes nothing a user acts on. The live scan still counts it as a write and never asks the
 route.
+
+A change reached through a logging function of the project is left out too (_through_logging): one
+called log or logger, or whose name starts with the word log (logError, logToSlack), as papermark's
+log() posts each message to a chat webhook. What a logging call does is not a change a user makes by
+opening a link. The live scan still counts what it reaches, and does not ask the route.
 """
 import ast
 import re
@@ -74,7 +79,8 @@ def run(ctx, spec):
     checks = _checks_in(ctx)
     for handler in handlers.handlers(ctx):
         found = [item for item in routedata.writes_on_get(ctx, handler)
-                 if not _behind_a_check(ctx, item, checks) and not _bookkeeping(ctx, item)]
+                 if not _behind_a_check(ctx, item, checks) and not _bookkeeping(ctx, item)
+                 and not _through_logging(ctx, item)]
         if found:
             findings.append(_finding(ctx, spec, handler, found))
     return finding.from_findings(CHECK_ID, findings, spec["passed_note"])
@@ -242,6 +248,26 @@ def _in_sign_in_callback(ctx, rel, at):
                 if holder is not None and jslex.is_punct(tokens[holder], "{") and _callbacks_object(tokens, holder):
                     return True
         k = opener
+
+
+def _logging_name(name):
+    """True for a logging function's name: log, logger, logging, or one whose first word is log (logError,
+    logToSlack). login and logout are words of their own."""
+    words = events.words(name or "")
+    return bool(words) and (words[0] in ("log", "logger", "logging"))
+
+
+def _through_logging(ctx, item):
+    """True when a change is reached through a call of a logging function: the route's own call or one between."""
+    for rel, site in item.trail:
+        if rel.endswith(".py"):
+            name = site.func.id if isinstance(site, ast.Call) and isinstance(site.func, ast.Name) else None
+        else:
+            tokens = ctx.tokens(rel)
+            name = tokens[site].value if isinstance(site, int) and 0 <= site < len(tokens) else None
+        if _logging_name(name):
+            return True
+    return False
 
 
 def _bookkeeping(ctx, item):

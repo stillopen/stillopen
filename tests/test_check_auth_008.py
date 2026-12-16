@@ -339,6 +339,56 @@ class RuleTest(unittest.TestCase):
                                "dependencies=[Depends(require_admin)])\n"}
         self.assertEqual(self.check(included)["outcome"], "passed")
 
+    def test_a_project_helper_is_judged_by_its_body_not_its_name(self):
+        stub = ('export function createMethodNotAllowedHandler(allowed: string[]) {\n'
+                '  return function methodNotAllowed() {\n'
+                '    return Response.json({ error: "Method not allowed" }, { status: 405 });\n  };\n}\n')
+        route = ('import { createMethodNotAllowedHandler } from "../../../lib/errors";\n'
+                 'export const POST = createMethodNotAllowedHandler(["GET"]);\n')
+        self.assertEqual(self.check({"lib/errors.ts": stub, "app/api/rules/route.ts": route})["outcome"], "passed")
+        quiet = ('export async function tidy(id: string) {\n  await prisma.note.delete({ where: { id } });\n}\n')
+        calls = ('import { tidy } from "../../../lib/notes";\nexport async function POST(req: Request) {\n'
+                 '  await tidy((await req.json()).id);\n  return Response.json({ ok: true });\n}\n')
+        self.assertEqual(where(self.check({"lib/notes.ts": quiet, "app/api/notes/route.ts": calls})),
+                         [("app/api/notes/route.ts", 2)], "a mild name, a body that deletes")
+        unseen = ('import { deleteNote } from "notes-sdk";\nexport async function POST(req: Request) {\n'
+                  '  await deleteNote((await req.json()).id);\n  return Response.json({ ok: true });\n}\n')
+        self.assertEqual(where(self.check({"app/api/notes/route.ts": unseen})), [("app/api/notes/route.ts", 2)],
+                         "a package's function the analysis cannot read is still judged by its name")
+
+    def test_routers_are_bound_by_their_file_not_their_name(self):
+        """Many modules call their router `router` in files of one name (endpoints.py): each include is bound to the
+        module its import names, a parent router's own prefix joins its children's paths, and one include's
+        dependencies protect only the router it includes."""
+        endpoints = ("from fastapi import APIRouter\nrouter = APIRouter(prefix='/%s')\n\n@router.post('/%s')\n"
+                     "def act(x: str):\n    db.insert_rows(x)\n")
+        api = ("from fastapi import APIRouter, Depends\nfrom polar.auth.endpoints import router as auth_router\n"
+               "from polar.support.endpoints import router as support_router\n"
+               "router = APIRouter(prefix='/v1')\nrouter.include_router(auth_router)\n"
+               "router.include_router(support_router, prefix='/cases', dependencies=[Depends(get_current_user)])\n")
+        app = "from fastapi import FastAPI\nfrom polar.api import router\napp = FastAPI()\napp.include_router(router)\n"
+        files = {"server/polar/auth/endpoints.py": endpoints % ("auth", "totp"),
+                 "server/polar/support/endpoints.py": endpoints % ("support", "reply"),
+                 "server/polar/api.py": api, "server/polar/app.py": app}
+        result = self.check(files)
+        self.assertEqual(where(result), [("server/polar/auth/endpoints.py", 5)],
+                         "the support include's dependency protects the support router only")
+        self.assertIn("/v1/auth/totp", result["findings"][0]["actually"])
+        with TempProject(files) as root:
+            from lib import context, handlers
+            paths = sorted((h.file, h.path) for h in handlers.handlers(context.Context(root)))
+        self.assertEqual(paths, [("server/polar/auth/endpoints.py", "/v1/auth/totp"),
+                                 ("server/polar/support/endpoints.py", "/v1/cases/support/reply")])
+
+    def test_a_router_reached_two_ways_is_protected_only_if_both_are(self):
+        admin = ("from fastapi import APIRouter\nrouter = APIRouter()\n\n@router.post('/refunds')\n"
+                 "def refund(payment: str):\n    stripe.Refund.create(payment_intent=payment)\n")
+        main = ("from .routers import admin\napp.include_router(admin.router, prefix='/admin', "
+                "dependencies=[Depends(get_token_header)])\napp.include_router(admin.router, prefix='/legacy')\n")
+        result = self.check({"app/routers/admin.py": admin, "app/main.py": main})
+        self.assertEqual(where(result), [("app/routers/admin.py", 5)])
+        self.assertIn("/legacy/refunds", result["findings"][0]["actually"])
+
 
 
 class RealWorldTest(unittest.TestCase):

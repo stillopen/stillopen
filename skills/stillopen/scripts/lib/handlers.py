@@ -86,6 +86,12 @@ def handlers(ctx):
     return _cached(ctx, "handlers", lambda: _handlers(ctx))
 
 
+def fastapi_routers(ctx):
+    """The project's FastAPI routers and how they are included (checks.auth_008._FastApi), read once a project."""
+    from checks import auth_008
+    return _cached(ctx, "fastapi_routers", lambda: auth_008._FastApi(ctx, events.definitions(ctx)))
+
+
 def _handlers(ctx):
     from checks import auth_008  # the route readers live with the check that introduced them
     found = []
@@ -102,7 +108,7 @@ def _handlers(ctx):
         for method, line, body, source, wrappers in listed:
             found.append(Handler("nextjs", rel, line, method, route["path"], "js", body, source=source,
                                  wrappers=wrappers, app=route["app"]))
-    fastapi = auth_008._FastApi(ctx, events.definitions(ctx))
+    fastapi = fastapi_routers(ctx)
     for rel, line, method, path, node, _protected in auth_008._fastapi_routes(ctx, fastapi):
         found.append(Handler("fastapi", rel, line, method, path, "py", node, owner=_py_owner(node)))
     found.extend(_express_routes(ctx))
@@ -904,20 +910,15 @@ def global_limits(ctx):
 
 
 def _global_limits(ctx):
-    found = {"fastapi_folders": [], "fastapi_routers": set(), "fastapi_modules": [], "express": [],
+    found = {"fastapi_folders": [], "fastapi_routers": set(), "fastapi_edges": set(), "express": [],
              "middleware": {}}
+    fastapi = fastapi_routers(ctx)
     defaults, middleware = [], []
     for rel in events.py_files(ctx):
         tree = ctx.py_ast(rel)
         if tree is None:
             continue
         assigned = _assigned(ctx, rel)
-        imports = {}
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom) and node.module:
-                for alias in node.names:
-                    imports[alias.asname or alias.name] = node.module.split(".")[-1] if alias.name == "router" \
-                        else alias.name
         for node in ast.walk(tree):
             if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
                 call = node.value
@@ -935,16 +936,12 @@ def _global_limits(ctx):
             if name == "add_middleware" and node.args and _name(node.args[0]) in (
                     "SlowAPIMiddleware", "SlowAPIASGIMiddleware"):
                 middleware.append(posixpath.dirname(rel))
-            if name == "include_router" and node.args and any(
+            if name == "include_router" and node.args and isinstance(node.func, ast.Attribute) and any(
                     kw.arg == "dependencies" and _py_limit_calls([kw.value], assigned) for kw in node.keywords):
-                target = node.args[0]
-                if isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name):
-                    stem = target.value.id
-                else:
-                    stem = imports.get(_name(target), "")
-                    found["fastapi_routers"].add((rel, _name(target)))
-                if stem:
-                    found["fastapi_modules"].append((posixpath.dirname(rel), stem))
+                child = fastapi.router_key(rel, node.args[0])       # bound by file, as auth_008 binds it
+                parent = fastapi.router_key(rel, node.func.value, defined=False)
+                if child is not None and parent is not None:
+                    found["fastapi_edges"].add((child, parent))
     for folder in middleware:
         if any(_under(other + "/x", folder) or _under(folder + "/x", other) for other in defaults):
             found["fastapi_folders"].append(folder)
@@ -1009,12 +1006,7 @@ def limited(ctx, handler, globals_=None, successes=False):
     if handler.framework == "fastapi":
         if any(_under(handler.file, folder) for folder in limits["fastapi_folders"]):
             return True
-        if (handler.file, handler.owner) in limits["fastapi_routers"]:
-            return True
-        stem = posixpath.splitext(posixpath.basename(handler.file))[0]
-        if stem == "__init__":
-            stem = posixpath.basename(posixpath.dirname(handler.file))
-        if any(stem == module and _under(handler.file, folder) for folder, module in limits["fastapi_modules"]):
+        if _fastapi_limited(ctx, (handler.file, handler.owner), limits):
             return True
     if handler.framework == "express":
         chain = getattr(handler, "chain", None) or [(handler.file, handler.owner)]
@@ -1036,6 +1028,18 @@ def limited(ctx, handler, globals_=None, successes=False):
                 not middleware["prefixes"] or any(handler.path.startswith(p) for p in middleware["prefixes"])):
             return True
     return _body_limited(ctx, handler, successes)
+
+
+def _fastapi_limited(ctx, key, limits, seen=()):
+    """True when every way the app reaches a router passes a rate limit: the router's own dependencies, or those of
+    an include_router on the way (an edge from the router included to the one it is included in)."""
+    if key in limits["fastapi_routers"]:
+        return True
+    parents = fastapi_routers(ctx).parents.get(key)
+    if not parents or key in seen or len(seen) > 8:
+        return False
+    return all((key, parent) in limits["fastapi_edges"] or _fastapi_limited(ctx, parent, limits, seen + (key,))
+               for parent, _prefix, _protected in parents)
 
 
 def _mounted_prefix(ctx, use):

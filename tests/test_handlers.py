@@ -132,6 +132,22 @@ class LimitsTest(unittest.TestCase):
                                                                            "    return {}\n"
         self.assertEqual(coverage({"api/main.py": whole}), {("POST", "/login"): True})
 
+    def test_an_included_routers_limit_covers_that_router_only(self):
+        """Two modules both named endpoints.py, each with a router called `router`: the limiter on one include covers
+        that module's routes, and the other module, bound by its own import, stays uncovered."""
+        limit = "dependencies=[Depends(RateLimiter(times=5, seconds=60))]"
+        module = ("from fastapi import APIRouter\nrouter = APIRouter(prefix='/%s')\n\n\n@router.post('/send')\n"
+                  "def send():\n    return {}\n")
+        main = (FASTAPI_HEAD + "from fastapi_limiter.depends import RateLimiter\n"
+                "from app.auth.endpoints import router as auth_router\n"
+                "from app.mail.endpoints import router as mail_router\n"
+                "app.include_router(auth_router, %s)\napp.include_router(mail_router)\n" % limit)
+        files = {"app/auth/endpoints.py": module % "auth", "app/mail/endpoints.py": module % "mail", "app/main.py": main}
+        self.assertEqual(coverage(files), {("POST", "/auth/send"): True, ("POST", "/mail/send"): False})
+        through = dict(files, **{"app/main.py": main.replace("app.include_router(mail_router)\n",
+                                                             "app.include_router(mail_router, %s)\n" % limit)})
+        self.assertEqual(coverage(through), {("POST", "/auth/send"): True, ("POST", "/mail/send"): True})
+
     def test_express_router_mounted_under_a_prefix(self):
         server = ('const express = require("express");\nconst rateLimit = require("express-rate-limit");\n'
                   'const authRouter = require("./routes/auth");\nconst app = express();\n'

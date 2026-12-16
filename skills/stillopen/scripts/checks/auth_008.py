@@ -299,17 +299,22 @@ def _js_unguarded(ctx, rel, middleware, tokens, path, method, body):
     if webhook or any(token.kind == "str" and events.STRIPE_EVENT.match(token.value)
                       for token, i in events.js_compared(tokens) if start <= i < end):
         return None
-    writes = _js_data_calls(ctx, rel, tokens, start, end)
-    for _name, bodies in events.reached(ctx, rel, body):
+    writes, followed = [], set()
+    for name, bodies in events.reached(ctx, rel, body):
         for other, language, other_body in bodies:
             if language != "js":
                 continue
+            followed.add(name)
             other_tokens = ctx.tokens(other)
             hop_proven, hop_webhook = _js_evidence(other_tokens, *other_body)
             if hop_webhook:
                 return None
             proven = proven or hop_proven
             writes += _js_data_calls(ctx, other, other_tokens, *other_body)
+    # A call into one of the project's functions is judged by what that function does (followed above), not by its
+    # name: a factory named createMethodNotAllowedHandler only builds a 405 answer. A name stands in only for code
+    # the analysis cannot read.
+    writes += [call for call in _js_data_calls(ctx, rel, tokens, start, end) if call[0] not in followed]
     if proven:
         return None
     reason = _classify(path, method, _writes(writes))
@@ -1071,8 +1076,8 @@ class _FastApi:
         self.ctx, self.defs = ctx, defs
         self.checked = {}
         self.aliases = set()
-        self.modules = {}
-        self.local = {}     # {(file, router variable): prefix} for a router included in the file that defines it
+        self.routers = {}   # {(file, router variable): (its own prefix, its own dependencies check the caller)}
+        self.parents = {}   # {(file, router variable): [(the router including it, include prefix, protected)]}
         self.classes = {}   # {class name: [ClassDef]}, for a class or its instance given to Depends
         self.instances = {}     # {module-level name: class name} for `checker = JWTBearer()`
         files = [(rel, ctx.py_ast(rel)) for rel in events.py_files(ctx)]
@@ -1095,30 +1100,72 @@ class _FastApi:
                             and isinstance(node.targets[0], ast.Name) and self.depends_auth(node.value, rel):
                         self.aliases.add(node.targets[0].id)
         self.checked = {}
+        # Routers by the file and variable that define them, and each include_router call as an edge from the router
+        # it is called on to the one it includes, bound as Python binds the names (a module's own router, or the
+        # one its import names), never by a file's stem: many modules call theirs `router` in files of one name.
         for rel, tree in files:
-            routers = _router_info(self, tree, rel)
-            imported = {}
+            for variable, info in _router_info(self, tree, rel).items():
+                self.routers[(rel, variable)] = info
+        for rel, tree in files:
             for node in ast.walk(tree):
-                if isinstance(node, ast.ImportFrom):
-                    for alias in node.names:
-                        # `from .admin import router as admin` names module admin; `from .routers import admin` too.
-                        module = node.module.split(".")[-1] if alias.name == "router" and node.module else alias.name
-                        imported[alias.asname or alias.name] = module
-            for node in ast.walk(tree):
-                if not (isinstance(node, ast.Call) and _name_of(node.func) == "include_router" and node.args):
+                if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                        and node.func.attr == "include_router" and node.args):
                     continue
-                target = node.args[0]
-                base = target.value if isinstance(target, ast.Attribute) else target
-                module = imported.get(_name_of(base), _name_of(base))
+                child = self.router_key(rel, node.args[0])
+                parent = self.router_key(rel, node.func.value, defined=False)
+                if child is None or parent is None:
+                    continue
                 prefix = next((str(kw.value.value) for kw in node.keywords if kw.arg == "prefix"
                                and isinstance(kw.value, ast.Constant)), "")
-                if isinstance(target, ast.Name) and target.id in routers and target.id not in imported:
-                    self.local[(rel, target.id)] = prefix
-                    continue
                 protected = any(kw.arg == "dependencies" and isinstance(kw.value, (ast.List, ast.Tuple))
                                 and any(self.depends_auth(item, rel) for item in kw.value.elts) for kw in node.keywords)
-                old_prefix, old_protected = self.modules.get(module, ("", False))
-                self.modules[module] = (prefix or old_prefix, protected or old_protected)
+                self.parents.setdefault(child, []).append((parent, prefix, protected))
+
+    def router_key(self, rel, node, defined=True, depth=0):
+        """(file, variable) of the router an expression names in rel: a router the file defines, one it imports
+        (`from .admin import router as admin_router`, through a re-export too) or a module's attribute
+        (`admin.router` after `from . import admin`). defined: only a router the project defines with APIRouter(...)
+        or FastAPI(...); otherwise any name (an app made by a factory is still the parent of what it includes)."""
+        from lib import routedata
+        if depth > 4:
+            return None
+        if isinstance(node, ast.Name):
+            if (rel, node.id) in self.routers:
+                return rel, node.id
+            imported = routedata._py_imports(self.ctx, rel).get(node.id)
+            if imported is not None and imported[1] is not None:
+                module, original, level = imported
+                target = routedata._py_project_module(self.ctx, rel, module, level)
+                if target is not None and target != rel:
+                    found = self.router_key(target, ast.Name(id=original), defined, depth + 1)
+                    if found is not None:
+                        return found
+            return None if defined else (rel, node.id)
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+            imported = routedata._py_imports(self.ctx, rel).get(node.value.id)
+            if imported is not None:
+                module, original, level = imported
+                path = module if original is None else ((module + ".") if module else "") + original
+                target = routedata._py_project_module(self.ctx, rel, path, level)
+                if target is not None and target != rel:
+                    return self.router_key(target, ast.Name(id=node.attr), defined, depth + 1)
+        return None
+
+    def chains(self, key, seen=()):
+        """[(prefix, protected)] for each way the app reaches a router: the prefixes of the routers and includes
+        above it, joined as FastAPI joins them (a router adds its own prefix to every route it is given, its own and
+        those it includes), and whether a dependency on one of them checks the caller."""
+        parents = self.parents.get(key)
+        if not parents or key in seen or len(seen) > 8:
+            return [("", False)]
+        found = []
+        for parent, prefix, protected in parents:
+            own_prefix, own_protected = self.routers.get(parent, ("", False))
+            for before, guarded in self.chains(parent, seen + (key,)):
+                found.append((before + own_prefix + prefix, guarded or own_protected or protected))
+                if len(found) >= 32:
+                    return found
+        return found
 
     def depends_auth(self, node, rel=None):
         """True for Depends(X) or Security(X) on an auth function, Annotated[..., Depends(X)], or an alias of one. X is
@@ -1225,9 +1272,6 @@ def _fastapi_routes(ctx, fastapi):
         tree = ctx.py_ast(rel)
         if tree is None:
             continue
-        routers = _router_info(fastapi, tree, rel)
-        module = rel.rsplit("/", 1)[-1][:-3]
-        include_prefix, included = fastapi.modules.get(module, ("", False))
         for node in ast.walk(tree):
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
@@ -1236,14 +1280,16 @@ def _fastapi_routes(ctx, fastapi):
                         and decorator.func.attr in ("get", "post", "put", "patch", "delete", "api_route")
                         and decorator.args and isinstance(decorator.args[0], ast.Constant)):
                     continue
-                owner = _name_of(decorator.func.value)
-                prefix, protected = routers.get(owner, ("", False))
-                prefix = fastapi.local.get((rel, owner), "") + prefix
-                protected = protected or included or any(
+                key = (rel, _name_of(decorator.func.value))
+                prefix, protected = fastapi.routers.get(key, ("", False))
+                chains = fastapi.chains(key)
+                open_chains = [chain for chain in chains if not chain[1]]
+                before = (open_chains or chains)[0][0]      # a way in that no include protects, when there is one
+                protected = protected or not open_chains or any(
                     fastapi.depends_auth(item, rel) for kw in decorator.keywords if kw.arg == "dependencies"
                     and isinstance(kw.value, (ast.List, ast.Tuple)) for item in kw.value.elts)
                 method = "ANY" if decorator.func.attr == "api_route" else decorator.func.attr.upper()
-                path = include_prefix + prefix + str(decorator.args[0].value)
+                path = before + prefix + str(decorator.args[0].value)
                 found.append((rel, node.lineno, method, path, node, protected))
     return found
 

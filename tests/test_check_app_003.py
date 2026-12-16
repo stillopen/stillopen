@@ -848,6 +848,33 @@ class BookkeepingTest(unittest.TestCase):
                     self.assertEqual(run_check(app_003, root)["outcome"], outcome)
 
 
+class LoggingHelperTest(unittest.TestCase):
+    """What a logging function of the project does is left out: papermark's log() posts each message to Slack."""
+
+    def check(self, name, body):
+        helper = ("export async function %s(message: string) {\n"
+                  "  await fetch(process.env.SLACK_WEBHOOK_URL!, { method: 'POST', body: JSON.stringify({ text: message }) });\n"
+                  "}\n" % name)
+        files = next_route(body % name, extra={"lib/utils.ts": helper,
+                                               "tsconfig.json": '{"compilerOptions": {"paths": {"@/*": ["./*"]}}}\n'})
+        route = "app/api/thing/route.ts"
+        files[route] = 'import { %s } from "@/lib/utils";\n' % name + files[route]
+        with TempProject(files) as root:
+            return run_check(app_003, root)
+
+    def test_a_logging_helper_is_left_out(self):
+        for name in ("log", "logError", "logToSlack"):
+            with self.subTest(name):
+                self.assertEqual(self.check(name, '  await %s("viewed");\n')["outcome"], "passed")
+
+    def test_other_helpers_and_real_writes_still_count(self):
+        found = self.check("notify", '  await %s("viewed");\n')["findings"]
+        self.assertTrue(found and "POST request to another service" in found[0]["actually"], found)
+        both = self.check("log", '  await %s("viewed");\n  await supabaseAdmin.from("views").insert({ at: 1 });\n')
+        self.assertTrue(both["findings"] and "a Supabase insert on views" in both["findings"][0]["actually"],
+                        both["findings"])
+
+
 class TypeScriptHelpersTest(unittest.TestCase):
     """A helper written with type parameters or a declared type is followed into, not judged by its name."""
 
