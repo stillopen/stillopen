@@ -176,6 +176,9 @@ class ScoreTest(BenchCase):
             record = json.loads(handle.read().splitlines()[-1])
         self.assertEqual(record["sets"]["tuning"]["precision"], 0.5)
         self.assertEqual((record["labels"], record["confirmed"], record["problems"]), (4, 1, 0))
+        self.assertEqual(record["checks"], {
+            "tuning": {"AUTH-003": {"findings": 3, "true": 1, "false": 1, "unlabelled": 1}},
+            "held-out": {"AUTH-003": {"findings": 1, "true": 1, "false": 0, "unlabelled": 0}}})
 
     def test_a_lost_true_positive_or_a_failed_repository_fails_the_score(self):
         self.corpus(repo(), repo("acme__blog", BLOG))

@@ -12,7 +12,7 @@ A benchmark folder, kept outside this repository, holds:
                     that call one helper
     repos/<name>/   the clones, made by fetch
     runs/*.json     what each run found, written by run
-    history.jsonl   one line for each run scored with --record
+    history.jsonl   one line for each run scored with --record: counts by set and by check
 
 Keep the folder out of this repository: the labels describe flaws in other people's code that may not be fixed yet.
 
@@ -450,12 +450,20 @@ def score(bench, run_path=None, record=False, todo=None, out=print, now=None):
         out("")
         out("Wrote the unlabelled findings to %s: give each a verdict, then move the file into labels/" % todo)
     if record:
+        by_check = {}
+        for kind in SETS:
+            inside = {name for name in scanned if sets[name] == kind}
+            for check in sorted({finding["check"] for finding in findings if finding["repo"] in inside}):
+                counts = tally([pair for pair in pairs if pair[0]["repo"] in inside and pair[0]["check"] == check],
+                               [], [])
+                by_check.setdefault(kind, {})[check] = {key: counts[key] for key in
+                                                        ("findings", "true", "false", "unlabelled")}
         now = now or datetime.datetime.now(datetime.timezone.utc)
         os.makedirs(bench, exist_ok=True)
         with open(os.path.join(bench, "history.jsonl"), "a", encoding="utf-8", newline="\n") as handle:
             handle.write(json.dumps({"scored": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "run": os.path.basename(run_path),
-                                     "stillopen": state, "sets": summary, "problems": len(problems),
-                                     "labels": len(labels), "confirmed": confirmed},
+                                     "stillopen": state, "sets": summary, "checks": by_check,
+                                     "problems": len(problems), "labels": len(labels), "confirmed": confirmed},
                                     sort_keys=True) + "\n")
     return 1 if lost or problems else 0
 
