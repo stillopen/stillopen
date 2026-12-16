@@ -99,7 +99,7 @@ python3 tools/bench_checks.py --bench ../stillopen-bench score --todo ../stillop
 - **Keep the folder outside this repository.** The labels describe flaws in other people's code that may not be fixed yet; the tool refuses a folder inside it.
 - **Nothing in a clone runs.** Repositories are fetched over HTTPS at their commit with hooks, submodules, LFS downloads and symbolic links off, and only read.
 - **Sets.** Fix false positives against the `tuning` set. Label `held-out` repositories before changing any check and never tune against them, so their precision stays an honest estimate.
-- **Labels.** `score --todo` writes the unlabelled findings ready to label. A label drafted by Claude stays a draft until a person checks it and sets `"confirmed": true`; `score` says how many are.
+- **Labels.** `score --todo` writes the unlabelled findings ready to label. A label matches the finding at its repository, check, file and line; two findings at one place, such as two routes that call one helper, need the finding's `id` in their labels. A label drafted by Claude stays a draft until a person checks it and sets `"confirmed": true`; `score` says how many are.
 - **Regressions.** `score` exits 1 when a labelled true positive is no longer reported. A change to a check should keep every one, and say which false positives it removes.
 
 ## Releasing

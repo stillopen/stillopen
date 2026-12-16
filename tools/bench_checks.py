@@ -7,7 +7,9 @@ A benchmark folder, kept outside this repository, holds:
                                 "commit": "<40 hex digits>", "set": "tuning"}]}
     labels/*.json   verdicts on findings, each file a list of
                     {"repo", "check", "path", "line", "verdict": "TP" or "FP", "reason", "cause", "confirmed"}
-                    where "confirmed": true says a person checked the verdict, not only drafted it
+                    where "confirmed": true says a person checked the verdict, not only drafted it, and an "id"
+                    (the finding's own, from the run) tells apart findings at one place, such as two routes
+                    that call one helper
     repos/<name>/   the clones, made by fetch
     runs/*.json     what each run found, written by run
     history.jsonl   one line for each run scored with --record
@@ -128,7 +130,9 @@ def load_labels(bench, names):
                 raise BenchError("%s: the verdict must be TP or FP, not %r" % (where, label.get("verdict")))
             if not isinstance(label.get("confirmed", False), bool):
                 raise BenchError("%s: confirmed must be true or false" % where)
-            key = (label["repo"], label["check"], label["path"], line)
+            if label.get("id") is not None and (not isinstance(label["id"], str) or not label["id"]):
+                raise BenchError("%s: the id must be a finding's id from a run" % where)
+            key = _label_key(label)
             if key in seen:
                 raise BenchError("%s labels the same finding as %s" % (where, seen[key]))
             seen[key] = where
@@ -252,7 +256,8 @@ def summarise(fragment):
             errors.append("%s: %s" % (check.get("id"), check.get("reason") or "error"))
         for finding in check.get("findings") or []:
             place = (finding.get("files") or [{}])[0]
-            findings.append({"check": finding.get("check_id"), "path": place.get("path"), "line": place.get("line"),
+            findings.append({"id": finding.get("id"), "check": finding.get("check_id"), "path": place.get("path"),
+                             "line": place.get("line"),
                              "severity": finding.get("severity"), "confidence": finding.get("confidence"),
                              "title": finding.get("title"), "actually": finding.get("actually")})
     return findings, errors
@@ -309,21 +314,32 @@ def run(bench, repos, names=(), runner=subprocess.run, out=print, now=None):
 
 # Scoring ----------------------------------------------------------------------------------------------------------
 
+def _label_key(label):
+    """What a label names: a finding's id when it has one, else its repository, check, file and line."""
+    if label.get("id"):
+        return label["repo"], "id", label["id"]
+    return label["repo"], label["check"], label["path"], label.get("line")
+
+
 def match(findings, labels):
-    """Pair each finding with the label for its repository, check, file and line. The repositories are pinned, so
-    a line moves only when a check changes what it cites, and such a finding is shown to be labelled again rather
-    than paired with a guess.
+    """Pair each finding with its label: the one with its id, else the one for its repository, check, file and line
+    (which pairs with one finding only, so two findings at one place need labels with ids). The repositories are
+    pinned, so a line moves only when a check changes what it cites, and such a finding is shown to be labelled
+    again rather than paired with a guess.
 
     Returns (pairs, lost, gone): (finding, label or None) for every finding; the labelled true positives no finding
     matched, each with "near", the lines where the same check now reports in that file; and the labelled false
     positives no finding matched."""
-    by_key = {(label["repo"], label["check"], label["path"], label.get("line")): label for label in labels}
+    by_key = {_label_key(label): label for label in labels}
     pairs, used = [], set()
     for finding in findings:
-        key = (finding["repo"], finding["check"], finding["path"], finding.get("line"))
-        label = by_key.get(key) if key not in used else None
-        if label:
-            used.add(key)
+        label = None
+        for key in ((finding["repo"], "id", finding.get("id")),
+                    (finding["repo"], finding["check"], finding["path"], finding.get("line"))):
+            if key[-1] is not None and key in by_key and key not in used:
+                label = by_key[key]
+                used.add(key)
+                break
         pairs.append((finding, label))
     lost, gone = [], []
     for key, label in by_key.items():
@@ -333,7 +349,8 @@ def match(findings, labels):
             gone.append(label)
             continue
         near = sorted(finding.get("line") or 0 for finding, paired in pairs if paired is None
-                      and (finding["repo"], finding["check"], finding["path"]) == key[:3])
+                      and (finding["repo"], finding["check"], finding["path"]) == (label["repo"], label["check"],
+                                                                                   label["path"]))
         lost.append(dict(label, near=near))
     return pairs, lost, gone
 
@@ -424,7 +441,8 @@ def score(bench, run_path=None, record=False, todo=None, out=print, now=None):
                 out("  " + line)
 
     if todo:
-        write_json(todo, [{"repo": finding["repo"], "check": finding["check"], "path": finding["path"],
+        write_json(todo, [{"id": finding.get("id"), "repo": finding["repo"], "check": finding["check"],
+                           "path": finding["path"],
                            "line": finding.get("line"), "verdict": "", "reason": "", "cause": "",
                            "title": finding.get("title"), "confidence": finding.get("confidence"),
                            "actually": finding.get("actually")}

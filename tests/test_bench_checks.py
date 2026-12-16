@@ -135,6 +135,18 @@ class MatchTest(unittest.TestCase):
         self.assertEqual([item["line"] for item in gone], [14], "line 13 is another finding, not the FP at 14")
 
 
+    def test_two_findings_at_one_place_are_told_apart_by_their_ids(self):
+        first = dict(finding(line=22), id="APP-003-aaaa1111")
+        second = dict(finding(line=22), id="APP-003-bbbb2222")
+        pairs, lost, gone = bench_checks.match([first, second], [label(line=22)])
+        self.assertEqual([paired is not None for _item, paired in pairs], [True, False],
+                         "a label by place pairs with one finding only")
+        labels = [label(line=22, id="APP-003-bbbb2222", verdict="FP"), label(line=22, id="APP-003-aaaa1111")]
+        pairs, lost, gone = bench_checks.match([first, second], labels)
+        self.assertEqual([(item["id"], paired["verdict"]) for item, paired in pairs],
+                         [("APP-003-aaaa1111", "TP"), ("APP-003-bbbb2222", "FP")])
+        self.assertEqual((lost, gone), ([], []))
+
 class ScoreTest(BenchCase):
     def run_file(self, repos):
         self.write("runs/20261215T000000Z-abc1234.json", {
@@ -261,8 +273,8 @@ class RunTest(BenchCase):
         shop = data["repos"]["acme__shop"]
         self.assertEqual((shop["status"], shop["clean"], shop["errors"]), ("ok", True, []))
         self.assertGreater(len(shop["findings"]), 20)
-        self.assertEqual(set(shop["findings"][0]), {"check", "path", "line", "severity", "confidence", "title",
-                                                    "actually"})
+        self.assertEqual(set(shop["findings"][0]), {"id", "check", "path", "line", "severity", "confidence",
+                                                    "title", "actually"})
         self.assertEqual(data["repos"]["acme__blog"]["status"], "missing: fetch it first")
         self.assertEqual(data["stillopen"]["commit"], "f" * 40)
         with self.assertRaisesRegex(bench_checks.BenchError, "not in corpus.json: acme__nope"):
