@@ -89,6 +89,11 @@ class CodeTest(unittest.TestCase):
                           "where id = auth.uid()));\n",
             "select_only": PROFILES + "create policy p on public.profiles for select to authenticated using (true);\n",
             "service_role": PROFILES + "create policy p on public.profiles for update to service_role using (true);\n",
+            "a service role condition": PROFILES + "create policy p on public.profiles for all\n"
+                                        "  using (auth.role() = 'service_role');\n",
+            "a service role condition in a select": PROFILES + "create policy p on public.profiles for update\n"
+                                                    "  using ((select auth.role()) = 'service_role')\n"
+                                                    "  with check ((select auth.role()) = 'service_role');\n",
             "no_entitlement": "create table public.notes (id int primary key, body text);\n"
                               "create policy p on public.notes for update to authenticated using (true);\n",
             "dropped": PROFILES + OWN_ROW + "drop policy \"Own profile\" on public.profiles;\n",
@@ -96,6 +101,12 @@ class CodeTest(unittest.TestCase):
         for name, sql in cases.items():
             with self.subTest(name):
                 self.assertEqual(self.outcome({INIT: sql}), "passed")
+
+    def test_a_service_role_condition_beside_another_still_opens(self):
+        for using in ("auth.role() = 'service_role' or auth.uid() = id", "auth.uid() = id"):
+            with self.subTest(using):
+                sql = PROFILES + "create policy p on public.profiles for update\n  using (%s);\n" % using
+                self.assertEqual(self.outcome({INIT: sql}), "failed")
 
     def test_across_files(self):
         files = {INIT: PROFILES + OWN_ROW,

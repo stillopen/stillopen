@@ -120,6 +120,17 @@ class OneFileTest(unittest.TestCase):
                                         "apps/b/supabase/schema.sql": "create table public.b (id int);"})[0],
                          ["apps/a/supabase/schema.sql"], "one file, the first in name order, never both")
 
+    def test_an_archive_inside_supabase_migrations_is_not_read(self):
+        """Found on a held-out repository: supabase/migrations/old_migrations/ held the pre-consolidation files, which
+        sort after the schema and turned row-level security back off. The Supabase CLI applies only the files
+        directly in supabase/migrations; Prisma's folder per migration is still read."""
+        found, _state = self.files_of({
+            "supabase/migrations/00000000000000_schema.sql": "create table public.a (id int);",
+            "supabase/migrations/old_migrations/20250101000000_init.sql": "alter table public.a disable row level security;",
+            "prisma/migrations/20250101000000_init/migration.sql": "create table public.b (id int);"})
+        self.assertEqual(found, ["prisma/migrations/20250101000000_init/migration.sql",
+                                 "supabase/migrations/00000000000000_schema.sql"])
+
     def test_a_stale_dump_does_not_mask_a_later_migration(self):
         """Found in review: a schema dump beside the folder was replayed after it and turned row-level security back
         on, which a later migration had turned off. Only the folder is read."""

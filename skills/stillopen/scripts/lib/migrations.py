@@ -1,6 +1,7 @@
 """SQL migrations read in order, as the database checks need them.
 
-files() finds them, from exactly one source: the SQL files of any migrations/ folder; else, for
+files() finds them, from exactly one source: the SQL files of any migrations/ folder (an archive
+folder inside supabase/migrations aside, which the Supabase CLI never applies); else, for
 a project that keeps its migrations in one file, supabase/migrations.sql; else
 supabase/schema.sql. Loose SQL files are never combined, so their names cannot change what is
 read. Recon and every check read the same list.
@@ -20,7 +21,8 @@ changes nothing); UPDATE grants and revokes; BEFORE UPDATE triggers and the func
 run (dropped, replaced, disabled and enabled again); functions with their bodies and EXECUTE
 held by anon, authenticated and public, each overload apart (definitions holds every one, told
 apart by signature(): their input types), through grants and revokes on one, a list or all
-functions in a schema, drops, renames and moves to another schema; extensions and storage
+functions in a schema (a DO block's loop that revokes from each function a query of pg_proc
+finds counts as one, _loop_revokes), drops, renames and moves to another schema; extensions and storage
 buckets. Default privileges are kept as PostgreSQL keeps them, a global layer and one per
 schema added together, for postgres, the role the migrations run as: PostgreSQL grants EXECUTE
 to public globally, and Supabase grants anon and authenticated per schema. A statement naming
@@ -141,7 +143,8 @@ def files(ctx):
     the SQL files under a migrations folder, in name order; else supabase/migrations.sql; else supabase/schema.sql
     (the first in name order when several supabase/ folders hold one). Loose SQL files are never combined, so a stale
     dump beside the folder cannot undo a later migration, and name order cannot decide what runs first; a seed file
-    or a file of policies alone is not a migration."""
+    or a file of policies alone is not a migration. A folder inside supabase/migrations is an archive the Supabase CLI
+    never applies, and is left out."""
     try:
         cached = _FILES.get(ctx)
     except TypeError:
@@ -149,7 +152,7 @@ def files(ctx):
     if cached is not None:
         return list(cached)
     found = sorted(rel for rel in ctx.files if rel.endswith(".sql") and "migrations/" in "/" + rel
-                   and not events.is_test(rel))
+                   and not events.is_test(rel) and not _below_supabase_migrations(rel))
     for name in SINGLE_FILES if not found else ():
         single = sorted(rel for rel in ctx.files if ("/" + rel).endswith("/supabase/" + name)
                         and not events.is_test(rel))
@@ -161,6 +164,14 @@ def files(ctx):
     except TypeError:
         pass
     return list(found)
+
+
+def _below_supabase_migrations(rel):
+    """True for a file in a folder inside supabase/migrations (supabase/migrations/old_migrations/x.sql): the Supabase
+    CLI applies only the files directly in supabase/migrations, so an archive kept below it never runs."""
+    path = "/" + rel
+    at = path.rfind("/supabase/migrations/")
+    return at >= 0 and "/" in path[at + len("/supabase/migrations/"):]
 
 
 def version(rel):
@@ -376,6 +387,23 @@ _DEFAULTS = re.compile(r"^\s*alter\s+default\s+privileges\s+(?:for\s+(?:role|use
                        r"(tables|functions|routines|sequences|types|schemas|large\s+objects)\s+(?:to|from)\s+(.+)$",
                        re.I | re.S)
 _GRANT_OPTION = re.compile(r"^\s*grant\s+option\s+for\b", re.I)
+# A DO block that revokes EXECUTE from the functions of a schema one by one, as a lockdown migration does:
+#   FOR f IN SELECT p.oid::regprocedure FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND ... LOOP
+#     EXECUTE format('REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC, anon, authenticated', f);
+#   END LOOP;
+# read as a revoke on all functions in that schema (_loop_revoke), when the loop holds that statement alone and the
+# query's conditions only pick which of them it touches in ways that leave none callable (_LOOP_CONDITIONS).
+_DO = re.compile(r"^\s*do\b", re.I)
+_LOOP = re.compile(r"\bfor\s+(\w+)\s+in\s+select\s+(.+?)\s+loop\b(.+?)\bend\s+loop\b", re.I | re.S)
+_LOOP_QUERY = re.compile(r"^(\w+)\s*\.\s*oid\s*::\s*regprocedure(?:\s*::\s*text)?(?:\s+(?:as\s+)?(\w+))?\s+from\s+"
+                         r"(?:pg_catalog\s*\.\s*)?pg_proc\s+(?:as\s+)?(\w+)"
+                         r"(?:\s+join\s+(?:pg_catalog\s*\.\s*)?pg_namespace\s+(?:as\s+)?(\w+)\s+on\s+\S+\s*=\s*\S+)?"
+                         r"(?:\s+where\s+(.+?))?\s*$", re.I | re.S)
+_LOOP_EXECUTE = re.compile(r"^\s*execute\s+format\s*\(\s*'(revoke\s+(?:execute|all(?:\s+privileges)?)\s+on\s+"
+                           r"(?:function|routine)\s+%s\s+from\s+([^']+?))'\s*,\s*(\w+)(?:\s*\.\s*(\w+))?\s*\)\s*;?\s*$",
+                           re.I | re.S)
+_HAS_PRIVILEGE = re.compile(r"^has_function_privilege\s*\(\s*'(?:anon|authenticated|public)'\s*,\s*\w+\s*\.\s*oid\s*,"
+                            r"\s*'execute'\s*\)$", re.I)
 _IF_NOT_EXISTS = re.compile(r"\bif\s+not\s+exists\b", re.I)
 _TRIGGER = re.compile(r"^\s*create\s+(?:or\s+replace\s+)?(?:constraint\s+)?trigger\s+(" + NAME
                       + r")\s+(before|after|instead\s+of)\s+(.+?)\s+on\s+" + QUALIFIED + r"(.*)$", re.I | re.S)
@@ -694,6 +722,16 @@ def _statement(state, rel, raw, blank, lines, start, end):
                         for role in grantees(roles_of(match.group(4))):
                             function.executable[role] = match.group(1).lower() == "grant"
         return
+    if _DO.match(text):
+        body = dollar_body(original)
+        if body is not None:
+            for schemas, spared, roles in _loop_revokes(blank_sql(original[body[0]:body[1]], comments_only=True)):
+                for held in state.definitions.values():
+                    for function in held.values():
+                        if (schemas is None or function.schema in schemas) and function.name not in spared:
+                            for role in grantees(roles):
+                                function.executable[role] = False
+        return
     match = _ALL_TABLES.match(text)
     if match:
         schemas = {ident(part) for part in split_top(match.group(3))}
@@ -955,6 +993,86 @@ def privilege_commands(text, columns=False):
 def grantees(roles):
     """The grantees (anon, authenticated, public) a role list names; each holds its own grants."""
     return [role for role in GRANTEES if role in roles]
+
+
+def _loop_revokes(body):
+    """[(schemas or None for every schema, names it spares, roles)] for each loop in a DO block's body that revokes
+    EXECUTE from the functions its query finds, one by one (_LOOP). The loop must hold that one statement, and the
+    query read pg_proc (joined to pg_namespace or not) with conditions that only say which functions it touches:
+    their schema, their kind, whether they are security definer, whether a role can still run them, that an
+    extension owns them, and names it leaves out (proname not in (...), proname <> '...'). Any other condition, or
+    anything else in the loop, and the loop is not read: it may revoke from fewer functions than it seems to."""
+    found = []
+    for loop in _LOOP.finditer(body):
+        name, query, inside = loop.group(1).lower(), loop.group(2), loop.group(3)
+        execute = _LOOP_EXECUTE.match(inside)
+        head = _LOOP_QUERY.match(query.strip())
+        if not execute or not head or execute.group(3).lower() != name:
+            continue
+        if execute.group(4) and execute.group(4).lower() != (head.group(2) or "").lower():
+            continue        # r.sig must be the column the query names sig
+        if not execute.group(4) and head.group(2):
+            continue        # a record named, not its column
+        schemas, spared, known = None, set(), True
+        for condition in _split_word(head.group(5) or "", "and"):
+            condition = _unwrap(condition)
+            schema = re.match(r"^(?:\w+\s*\.\s*)?(?:nspname\s*=\s*'([^']+)'|pronamespace\s*=\s*'([^']+)'\s*::\s*"
+                              r"regnamespace(?:\s*::\s*oid)?)$", condition, re.I)
+            excluded = re.match(r"^(?:\w+\s*\.\s*)?proname\s*(?:not\s+in\s*\(([^)]*)\)|(?:<>|!=)\s*('[^']*'))$",
+                                condition, re.I)
+            if schema:
+                named = {(schema.group(1) or schema.group(2)).lower()}
+                schemas = named if schemas is None else schemas & named
+            elif excluded:
+                spared |= {part.strip().strip("'").lower() for part in (excluded.group(1) or excluded.group(2)).split(",")
+                           if part.strip()}
+            elif re.match(r"^(?:\w+\s*\.\s*)?prokind\s*(?:=\s*'[fp]'|in\s*\(\s*'[fp]'(?:\s*,\s*'[fp]')*\s*\))$",
+                          condition, re.I):
+                continue
+            elif re.match(r"^(?:\w+\s*\.\s*)?prosecdef(?:\s*(?:=|is)\s*true)?$", condition, re.I):
+                continue
+            elif all(_HAS_PRIVILEGE.match(_unwrap(part)) for part in _split_word(condition, "or")):
+                continue
+            elif re.match(r"^not\s+exists\s*\(\s*select\b.+\bfrom\s+(?:pg_catalog\s*\.\s*)?pg_depend\b.+\bdeptype\s*=\s*"
+                          r"'e'.*\)$", condition, re.I | re.S):
+                continue
+            else:
+                known = False
+                break
+        if known:
+            found.append((schemas, spared, roles_of(execute.group(2))))
+    return found
+
+
+def _split_word(text, word):
+    """Parts of text split at a word (and, or) outside parentheses and quotes."""
+    parts, depth, start, quote, k = [], 0, 0, False, 0
+    pattern = re.compile(r"\b%s\b" % word, re.I)
+    while k < len(text):
+        ch = text[k]
+        if ch == "'":
+            quote = not quote
+        elif not quote and ch == "(":
+            depth += 1
+        elif not quote and ch == ")":
+            depth -= 1
+        elif not quote and depth == 0:
+            match = pattern.match(text, k)
+            if match and (k == 0 or not (text[k - 1].isalnum() or text[k - 1] == "_")):
+                parts.append(text[start:k])
+                start = k = match.end()
+                continue
+        k += 1
+    parts.append(text[start:])
+    return [part.strip() for part in parts if part.strip()]
+
+
+def _unwrap(text):
+    """text without parentheses around the whole of it."""
+    text = text.strip()
+    while text.startswith("(") and text.endswith(")") and _paren_end(text, 0) == len(text) - 1:
+        text = text[1:-1].strip()
+    return text
 
 
 def _table_privileges(table, privileges, roles, granting):

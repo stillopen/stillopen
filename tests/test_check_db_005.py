@@ -192,6 +192,63 @@ class CodeTest(unittest.TestCase):
                       self.check({INIT: dropped})["findings"][0]["actually"])
 
 
+class RevokeLoopTest(unittest.TestCase):
+    """A DO block that revokes EXECUTE from the functions of a schema one by one closes them, when its query only
+    picks which functions it touches in ways that leave none callable."""
+
+    LOOP = ("do $$\ndeclare\n  f regprocedure;\nbegin\n  for f in\n    select p.oid::regprocedure from pg_proc p\n"
+            "    where %s\n  loop\n    execute format('revoke execute on function %%s from %s', f);\n"
+            "  end loop;\nend $$;\n")
+    WHERE = ("p.pronamespace = 'public'::regnamespace\n      and p.prokind in ('f', 'p')\n"
+             "      and (has_function_privilege('anon', p.oid, 'EXECUTE')\n"
+             "           or has_function_privilege('authenticated', p.oid, 'EXECUTE'))")
+    ROLES = "PUBLIC, anon, authenticated"
+
+    def outcome(self, lock, first=None):
+        with TempProject({INIT: first or CodeTest.PINNED + CodeTest.RESET, LATER: lock}) as root:
+            return run_check(db_005, root)
+
+    def test_a_lockdown_loop_closes_them(self):
+        cases = {
+            "by its schema's oid": self.LOOP % (self.WHERE, self.ROLES),
+            "joined to pg_namespace": self.LOOP.replace("from pg_proc p\n", "from pg_proc p join pg_namespace n on "
+                                                        "n.oid = p.pronamespace\n") % (
+                "n.nspname = 'public' and p.prosecdef", self.ROLES),
+            "extensions left out": self.LOOP % (self.WHERE + " and not exists (select 1 from pg_depend d where "
+                                                "d.objid = p.oid and d.deptype = 'e')", self.ROLES),
+            "a record's column": self.LOOP.replace("f regprocedure", "r record").replace(
+                "select p.oid::regprocedure from", "select p.oid::regprocedure as sig from").replace(
+                "', f);", "', r.sig);").replace("for f in", "for r in") % (self.WHERE, self.ROLES),
+        }
+        for name, lock in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.outcome(lock)["outcome"], "passed")
+
+    def test_what_a_loop_leaves_open(self):
+        spared = self.outcome(self.LOOP % (self.WHERE + " and p.proname not in ('reset_usage')", self.ROLES))
+        self.assertEqual(len(spared["findings"]), 1)
+        self.assertIn("reset_usage", spared["findings"][0]["actually"])
+        cases = {
+            "public alone": self.LOOP % (self.WHERE, "PUBLIC"),
+            "a condition not read": self.LOOP % (self.WHERE + " and p.proname like 'admin_%'", self.ROLES),
+            "another schema": self.LOOP % ("p.pronamespace = 'private'::regnamespace", self.ROLES),
+            "more in the loop": self.LOOP.replace("', f);", "', f);\n    raise notice 'x';") % (self.WHERE, self.ROLES),
+            "another variable": self.LOOP.replace("', f);", "', g);") % (self.WHERE, self.ROLES),
+            "a grant": self.LOOP.replace("revoke execute on function %%s from", "grant execute on function %%s to")
+                       % (self.WHERE, self.ROLES),
+            "in a comment": "-- " + (self.LOOP % (self.WHERE, self.ROLES)).replace("\n", "\n-- "),
+        }
+        for name, lock in cases.items():
+            with self.subTest(name):
+                self.assertEqual(len(self.outcome(lock)["findings"]), 2)
+
+    def test_a_function_made_after_the_loop_stays_open(self):
+        later = (self.LOOP % (self.WHERE, self.ROLES)) + CodeTest.RESET
+        result = self.outcome(later, first=CodeTest.PINNED)
+        self.assertEqual(len(result["findings"]), 1)
+        self.assertIn("reset_usage", result["findings"][0]["actually"])
+
+
 class PolicyHelperTest(unittest.TestCase):
     """Found on a real chat app: read-only yes or no helpers that storage policies call were reported high, with a fix
     (revoke EXECUTE) that would break those policies, which run with the querying role's rights. They are reported

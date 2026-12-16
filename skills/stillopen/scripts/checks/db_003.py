@@ -36,6 +36,18 @@ _ROLES = ("authenticated", "public", "anon")
 _ADMIN_ONLY = re.compile(r"'(?:admin|admins|owner|owners|staff|superadmin|super_admin|moderator)'"
                          r"|\bis_(?:admin|staff|owner|super_?admin|moderator)\s*\(|\bhas_role\s*\(|\bauthorize\s*\(",
                          re.I)
+# A condition only the service role meets: auth.role() = 'service_role', also as (select auth.role()). The service role
+# bypasses row-level security anyway, so such a policy lets no anon or signed-in request update anything.
+_SERVICE_ONLY = re.compile(r"^\(*\s*(?:\(\s*select\s+)?auth\s*\.\s*role\s*\(\s*\)\s*\)?\s*=\s*'service_role'\s*\)*$",
+                           re.I)
+
+
+def _service_only(using, with_check):
+    """True when every condition a policy has is the service role's own: a policy written for the server."""
+    present = [text for text in (using, with_check) if text and text.strip()]
+    return bool(present) and all(_SERVICE_ONLY.match(text.strip()) for text in present)
+
+
 _PLAIN = dict(
     headline="Users can give themselves a paid plan or admin rights",
     risk="Your database lets signed-in users update their own row, including the columns that decide their plan or "
@@ -96,7 +108,8 @@ def run(ctx, spec):
                 or not set(policy.roles) & set(_ROLES):
             continue
         decided.add(key)
-        if _ADMIN_ONLY.search((policy.using or "") + " " + (policy.with_check or "")):
+        if _ADMIN_ONLY.search((policy.using or "") + " " + (policy.with_check or "")) \
+                or _service_only(policy.using, policy.with_check):
             continue
         open_columns, triggers = _open_columns(state, key, table, policy)
         if open_columns and key not in reported:
@@ -189,7 +202,8 @@ def _live(spec, database, decided):
         if key in decided or command not in _UPDATING or not set(roles) & set(_ROLES) \
                 or str(policy.get("permissive") or "").upper() == "RESTRICTIVE":
             continue
-        if _ADMIN_ONLY.search(str(policy.get("using") or "") + " " + str(policy.get("with_check") or "")):
+        if _ADMIN_ONLY.search(str(policy.get("using") or "") + " " + str(policy.get("with_check") or "")) \
+                or _service_only(str(policy.get("using") or ""), str(policy.get("with_check") or "")):
             continue
         targets = ("authenticated", "anon") if "public" in roles else [r for r in roles if r in _ROLES]
         columns = []
