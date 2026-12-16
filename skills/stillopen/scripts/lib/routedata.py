@@ -14,7 +14,7 @@
   `without`). TypeScript annotations, `as` casts, `cookies()` and `headers()` stores, and
   destructuring from a stored body are followed.
 - tables(ctx): {table: columns} from the Supabase migrations, and {"prisma:" + accessor:
-  fields} for the models in prisma/schema.prisma.
+  fields} for the models of the Prisma schema (prisma_files: one schema.prisma, or a folder of .prisma files).
 - privileged_supabase(ctx, rel, name) and prisma_client(ctx, rel, name): whether a name used in
   a file is a database client that skips row-level security: a Supabase client built in that
   file or the module it is imported from with the service role or a secret key (directly,
@@ -511,14 +511,19 @@ def _tables(ctx):
     for (schema, name), table in state.tables.items():
         if schema == "public":
             found[name] = list(table.columns)
-    for rel in ctx.files:
-        if rel.endswith("schema.prisma") and not events.is_test(rel):
-            for match in _PRISMA_MODEL.finditer(ctx.read(rel)):
-                model, body = match.group(1), match.group(2)
-                fields = [line.split()[0] for line in body.splitlines()
-                          if line.strip() and not line.strip().startswith(("//", "@@")) and len(line.split()) > 1]
-                found["prisma:" + model[0].lower() + model[1:]] = fields
+    for rel in prisma_files(ctx):
+        for match in _PRISMA_MODEL.finditer(ctx.read(rel)):
+            model, body = match.group(1), match.group(2)
+            fields = [line.split()[0] for line in body.splitlines()
+                      if line.strip() and not line.strip().startswith(("//", "@@")) and len(line.split()) > 1]
+            found["prisma:" + model[0].lower() + model[1:]] = fields
     return found
+
+
+def prisma_files(ctx):
+    """The project's Prisma schema files: every .prisma file outside tests. A schema may be one schema.prisma or, with
+    Prisma's multi-file schema, a folder of them (prisma/schema/team.prisma, link.prisma, ...), whose models add up."""
+    return [rel for rel in ctx.files if rel.endswith(".prisma") and not events.is_test(rel)]
 
 
 def _clients(ctx):

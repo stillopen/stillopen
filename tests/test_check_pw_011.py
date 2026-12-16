@@ -200,6 +200,34 @@ class PrismaRelationTest(unittest.TestCase):
         found = self.check("{ AND: [{ id }, { name: 'x' }] }")["findings"][0]
         self.assertIn("reads a row of project by id through Prisma", found["actually"], "not by AND")
 
+    def test_a_team_the_route_confirmed_is_the_users_own(self):
+        """papermark's shape: one pages-router handler, a PATCH branch that looks the team up with the user as a member
+        and stops when none is found, then acts on a record by id and that team; and a PUT branch that does not."""
+        schema = (self.SCHEMA + "model Agreement {\n  id     String @id\n  teamId String\n"
+                  "  team   Team   @relation(fields: [teamId], references: [id])\n}\n")
+        handler = ('import { prisma } from "@/lib/prisma";\nimport { getServerSession } from "next-auth/next";\n'
+                   "export default async function handler(req, res) {\n"
+                   "  const session = await getServerSession(req, res, authOptions);\n"
+                   "  if (!session) return res.status(401).end();\n"
+                   "  const userId = session.user.id;\n  const { teamId, agreementId } = req.query;\n"
+                   '  if (req.method === "PATCH") {\n'
+                   "    const team = await prisma.team.findUnique({ where: { id: teamId, members: { some: { userId } } } });\n"
+                   "    if (!team) {\n      return res.status(401).end();\n    }\n"
+                   "    const found = await prisma.agreement.findFirst({ where: { id: agreementId, teamId } });\n"
+                   "    return res.json(found);\n"
+                   '  } else if (req.method === "PUT") {\n'
+                   "    await prisma.agreement.update({ where: { id: agreementId, teamId }, data: { deletedAt: new Date() } });\n"
+                   "    return res.json({ ok: true });\n  }\n}\n")
+        rel = "pages/api/teams/[teamId]/agreements/[agreementId].ts"
+        with TempProject({"prisma/schema.prisma": schema, rel: handler}) as root:
+            result = run_check(pw_011, root)
+        self.assertEqual(where(result), [(rel, 16)], "the PATCH branch is covered; the PUT branch is not")
+        self.assertIn("changes a row of agreement", result["findings"][0]["actually"])
+        unchecked = handler.replace("    if (!team) {\n      return res.status(401).end();\n    }\n", "")
+        with TempProject({"prisma/schema.prisma": schema, rel: unchecked}) as root:
+            self.assertEqual(where(run_check(pw_011, root)), [(rel, 10), (rel, 13)],
+                             "a lookup whose result is never checked vouches for nothing")
+
     def test_relations_that_tie_the_row_to_the_user(self):
         for clause in ("{ id, owner: { is: { email: session.user.email } } }",
                        "{ id, members: { some: { user: { id: %s } } } }" % self.ME,

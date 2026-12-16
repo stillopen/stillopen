@@ -356,6 +356,37 @@ class RuleTest(unittest.TestCase):
         self.assertEqual(where(self.check({"app/api/notes/route.ts": unseen})), [("app/api/notes/route.ts", 2)],
                          "a package's function the analysis cannot read is still judged by its name")
 
+    def test_a_wrapper_chain_that_checks_the_caller_further_in(self):
+        """inbox-zero's shape: withEmailProvider hands emailProviderMiddleware to withMiddleware, which calls it, and it
+        calls authMiddleware, which answers 401 with no session."""
+        middleware = ('import { auth } from "./auth";\n'
+                      "async function authMiddleware(req) {\n  const session = await auth();\n"
+                      '  if (!session?.user) return Response.json({ error: "Unauthorized" }, { status: 401 });\n'
+                      "  return req;\n}\n"
+                      "async function emailProviderMiddleware(req) {\n  const authed = await authMiddleware(req);\n"
+                      "  return authed;\n}\n"
+                      "function withMiddleware(handler, middleware) {\n  return async (req) => {\n"
+                      "    const result = await middleware(req);\n    if (result instanceof Response) return result;\n"
+                      "    return handler(result);\n  };\n}\n"
+                      "export function withEmailProvider(handler) {\n"
+                      "  return withMiddleware(handler, emailProviderMiddleware);\n}\n")
+        route = ('import { withEmailProvider } from "../../../utils/middleware";\n'
+                 "export const POST = withEmailProvider(async (request) => {\n"
+                 "  await db.insert_label((await request.json()).name);\n  return Response.json({ ok: true });\n});\n")
+        files = {"utils/middleware.ts": middleware, "utils/auth.ts": "export async function auth() { return null; }\n",
+                 "app/api/labels/route.ts": route}
+        self.assertEqual(self.check(files)["outcome"], "passed")
+        no_check = dict(files, **{"utils/middleware.ts": middleware.replace(
+            "  const session = await auth();\n"
+            '  if (!session?.user) return Response.json({ error: "Unauthorized" }, { status: 401 });\n',
+            "  console.info(req.url);\n")})
+        self.assertEqual(where(self.check(no_check)), [("app/api/labels/route.ts", 2)], "a chain that never checks")
+        elsewhere = dict(no_check, **{"utils/session.ts": 'import { auth } from "./auth";\n'
+                                                          "export async function requireUser() {\n"
+                                                          "  return await auth();\n}\n"})
+        self.assertEqual(where(self.check(elsewhere)), [("app/api/labels/route.ts", 2)],
+                         "a check somewhere else in the project, off the wrapper's chain, does not count")
+
     def test_routers_are_bound_by_their_file_not_their_name(self):
         """Many modules call their router `router` in files of one name (endpoints.py): each include is bound to the
         module its import names, a parent router's own prefix joins its children's paths, and one include's

@@ -743,14 +743,12 @@ def _js_effects(ctx, rel, span, depth, caller, walk):
 
 def _prisma_unique(ctx):
     """{Prisma Client accessor: unique fields}: the fields marked @id or @unique in each model of the project's
-    schema.prisma files."""
+    Prisma schema files (routedata.prisma_files: one schema.prisma, or a folder of .prisma files)."""
     cached = _UNIQUE_CACHE.get(ctx)
     if cached is not None:
         return cached
     found = {}
-    for rel in ctx.files:
-        if not rel.endswith("schema.prisma") or events.is_test(rel):
-            continue
+    for rel in routedata.prisma_files(ctx):
         for model in _PRISMA_MODEL.finditer(ctx.read(rel)):
             fields = set()
             for row in model.group(2).splitlines():

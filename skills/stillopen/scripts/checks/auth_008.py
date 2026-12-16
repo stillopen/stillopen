@@ -315,6 +315,8 @@ def _js_unguarded(ctx, rel, middleware, tokens, path, method, body):
     # name: a factory named createMethodNotAllowedHandler only builds a 405 answer. A name stands in only for code
     # the analysis cannot read.
     writes += [call for call in _js_data_calls(ctx, rel, tokens, start, end) if call[0] not in followed]
+    if not proven:
+        proven = _js_wrapper_proves(ctx, rel, tokens, body)
     if proven:
         return None
     reason = _classify(path, method, _writes(writes))
@@ -325,6 +327,44 @@ def _js_unguarded(ctx, rel, middleware, tokens, path, method, body):
     if middleware_verdict(middleware, path) == "covered":
         return None
     return reason
+
+
+_WRAPPER_DEPTH = 4         # functions a wrapper's check may sit behind, the wrapper itself first
+_WRAPPER_BODIES = 40
+
+
+def _js_wrapper_proves(ctx, rel, tokens, body):
+    """True when the function a route's handler is wrapped in establishes the caller, however far along its own
+    chain: `export const POST = withEmailProvider(async (req) => {...})`, where withEmailProvider hands
+    emailProviderMiddleware to withMiddleware, which calls it, and it calls authMiddleware, which answers 401 with no
+    session. From the wrapper (the call the export's value is) only, up to _WRAPPER_DEPTH functions deep: the calls
+    each makes and the functions it is handed as arguments, each bound as the language binds it (events.resolve,
+    no guess by name). Calls in the handler's own code are followed one step, as before."""
+    start, end = body
+    if not (start + 1 < end and tokens[start].kind == "name" and jslex.is_punct(tokens[start + 1], "(")):
+        return False
+    queue, seen = [(rel, tokens[start].value, start, 0)], set()
+    while queue:
+        file, name, at, depth = queue.pop(0)
+        for other, language, other_body in events.resolve(ctx, file, name, (), at, guess=False):
+            mark = (other, tuple(other_body) if not isinstance(other_body, tuple) else other_body)
+            if language != "js" or mark in seen:
+                continue
+            seen.add(mark)
+            other_tokens = ctx.tokens(other)
+            if _js_evidence(other_tokens, *other_body)[0]:
+                return True
+            if depth + 1 >= _WRAPPER_DEPTH or len(seen) >= _WRAPPER_BODIES:
+                continue
+            for inner, chain, k in events.js_call_sites(other_tokens, *other_body):
+                if not chain:
+                    queue.append((other, inner, k, depth + 1))
+            for k in range(other_body[0] + 1, min(other_body[1], len(other_tokens)) - 1):
+                token = other_tokens[k]
+                if token.kind == "name" and jslex.is_punct(other_tokens[k - 1], "(", ",") \
+                        and jslex.is_punct(other_tokens[k + 1], ",", ")"):
+                    queue.append((other, token.value, k, depth + 1))    # a function handed to another one
+    return False
 
 
 def _public(path):

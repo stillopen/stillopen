@@ -107,6 +107,18 @@ class TablesAndClientsTest(unittest.TestCase):
             found = routedata.tables(context.Context(root))
         self.assertEqual(found, {"notes": ["id", "user_id"], "prisma:invoice": ["id", "userId"]})
 
+    def test_a_multi_file_prisma_schema_adds_up(self):
+        """Prisma's multi-file schema: a folder of .prisma files whose models add up (papermark's prisma/schema/)."""
+        files = {"prisma/schema/schema.prisma": 'datasource db {\n  provider = "postgresql"\n}\n',
+                 "prisma/schema/team.prisma": "model Team {\n  id    String     @id\n  users UserTeam[]\n}\n"
+                                              "model UserTeam {\n  userId String\n  teamId String\n}\n",
+                 "prisma/schema/link.prisma": "model Link {\n  id     String @id\n  teamId String\n}\n",
+                 "tests/fixtures/old.prisma": "model Ghost {\n  id String @id\n}\n"}
+        with TempProject(files) as root:
+            found = routedata.tables(context.Context(root))
+        self.assertEqual(found, {"prisma:team": ["id", "users"], "prisma:userTeam": ["userId", "teamId"],
+                                 "prisma:link": ["id", "teamId"]})
+
     def test_server_clients_per_file(self):
         files = {
             "lib/admin.ts": 'import { createClient } from "@supabase/supabase-js";\n'

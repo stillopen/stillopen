@@ -62,9 +62,10 @@ class Query:
     branch or a relation filter, which can make it a lookup by the visitor's key but tie no row to anyone; proof: for
     Prisma, the where clause as a tree _proves reads (None for Supabase)."""
 
-    def __init__(self, table, line, action, client, filters, loose=(), proof=None):
+    def __init__(self, table, line, action, client, filters, loose=(), proof=None, at=None):
         self.table, self.line, self.action, self.client, self.filters = table, line, action, client, filters
         self.loose, self.proof = list(loose), proof
+        self.at = at        # for Prisma in JavaScript: the index of the method's name token
 
 
 def run(ctx, spec):
@@ -73,8 +74,14 @@ def run(ctx, spec):
     for handler in handlers.handlers(ctx):
         if not routedata.serves_user(ctx, handler) or routedata.admin_only(ctx, handler):
             continue
-        keys = _caller_keys(ctx, handler)
-        for query in _queries(ctx, handler):
+        all_keys = _caller_keys(ctx, handler)
+        queries = _queries(ctx, handler)
+        verified = _verified_keys(ctx, handler, queries, all_keys, tables)
+        for query in queries:
+            # A value the route has already confirmed is the user's own (a team looked up with the user as a member,
+            # the route stopping when none is found) is a value the server holds from there on.
+            keys = all_keys - {name for after, until, names in verified
+                               if query.at is not None and after < query.at < until for name in names}
             columns = tables.get(query.table, ())
             owners = [c for c in columns if c in OWNER_COLUMNS] + [c for c in columns if c in TENANT_COLUMNS]
             if not owners:
@@ -93,6 +100,73 @@ def run(ctx, spec):
                 continue
             findings.append(_finding(ctx, spec, handler, query, keyed[0], owners))
     return finding.from_findings(CHECK_ID, findings, spec["passed_note"])
+
+
+def _verified_keys(ctx, handler, queries, keys, tables):
+    """[(from, to, names)]: caller-controlled names the route confirms are the signed-in user's own, for the queries
+    between from (the check) and to (the end of the block the check sits in, so a check in one branch of a handler,
+    `if (req.method === "PATCH") {...}`, vouches for nothing in another). A Prisma lookup whose where ties its row to the user (_proves: `team.findUnique({ where: { id: teamId, users:
+    { some: { userId } } } })`, or a membership row by userId and teamId) and filters on such a name, its result
+    held in a name that an `if (!result)` then stops on (return or throw): from that check on, the name holds a value
+    the server has vouched for. JavaScript only."""
+    if handler.language == "py":
+        return []
+    tokens = ctx.tokens(handler.source)
+    found = []
+    for query in queries:
+        if query.at is None or query.proof is None:
+            continue
+        columns = tables.get(query.table, ())
+        owners = {c for c in columns if c in OWNER_COLUMNS or c in TENANT_COLUMNS}
+        if not _proves(query.proof, keys, owners):
+            continue
+        names = {chain[0] for _column, chains in query.filters + query.loose for chain in chains
+                 if chain and chain[0] in keys}
+        held = _assigned_to(tokens, query.at)
+        guard = _stops_without(tokens, held, query.at, handler.body[1]) if held else None
+        if names and guard is not None:
+            found.append((guard, _block_end(tokens, guard, handler.body[1]), names))
+    return found
+
+
+def _block_end(tokens, k, limit):
+    """The index of the } that closes the innermost block around tokens[k], or limit when there is none."""
+    match = events.pairs(tokens)
+    opener = events.enclosing(tokens, match, k)
+    while opener is not None and not jslex.is_punct(tokens[opener], "{"):
+        opener = events.enclosing(tokens, match, opener)
+    return match.get(opener, limit) if opener is not None else limit
+
+
+def _assigned_to(tokens, at):
+    """The name a Prisma call's result is put in: `const team = await prisma.team.findUnique(` (at: the method)."""
+    k = at - 4          # the client's name: prisma . team . findUnique
+    if k >= 1 and tokens[k - 1].value == "await":
+        k -= 1
+    if k >= 2 and jslex.is_punct(tokens[k - 1], "=") and tokens[k - 2].kind == "name":
+        return tokens[k - 2].value
+    return None
+
+
+def _stops_without(tokens, name, start, end):
+    """The index of an `if (!name)` (or `!name?.x`, `name === null`, `!name ||`) after start whose statement returns or
+    throws, else None."""
+    for k in range(start, min(end, len(tokens)) - 3):
+        if tokens[k].value != "if" or not jslex.is_punct(tokens[k + 1], "("):
+            continue
+        close = jslex.matching(tokens, k + 1)
+        condition = tokens[k + 2:close]
+        negated = any(jslex.is_punct(condition[i], "!") and condition[i + 1].value == name
+                      for i in range(len(condition) - 1))
+        nulled = any(condition[i].value == name and jslex.is_punct(condition[i + 1], "===", "==")
+                     and condition[i + 2].value in ("null", "undefined") for i in range(len(condition) - 2))
+        if not (negated or nulled):
+            continue
+        after = close + 1
+        stop = jslex.matching(tokens, after) if jslex.is_punct(tokens[after], "{") else min(end, after + 12)
+        if any(token.value in ("return", "throw") for token in tokens[after:stop + 1]):
+            return k
+    return None
 
 
 def owner_evidence(ctx, file, line, filters_only=False):
@@ -248,17 +322,15 @@ def _prisma_query(tokens, k, schema=None):
         return None
     filters, loose, proof = _prisma_where(tokens, *entries["where"], model, schema or {})
     action = {"update": "change", "upsert": "change", "delete": "delete"}.get(tokens[k].value, "read")
-    return Query("prisma:" + model, tokens[k].line, action, "Prisma", filters, loose, proof)
+    return Query("prisma:" + model, tokens[k].line, action, "Prisma", filters, loose, proof, at=k)
 
 
 def _prisma_schema(ctx):
-    """{model: {field: (type, foreign key fields)}} from prisma/schema.prisma, models named as Prisma Client names
+    """{model: {field: (type, foreign key fields)}} from the Prisma schema's files, models named as Prisma Client names
     them (Project -> project)."""
     def build():
         found = {}
-        for rel in ctx.files:
-            if not rel.endswith("schema.prisma") or events.is_test(rel):
-                continue
+        for rel in routedata.prisma_files(ctx):
             for model in _PRISMA_MODELS.finditer(ctx.read(rel)):
                 fields = {}
                 for line in model.group(2).splitlines():
