@@ -5,7 +5,12 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-Version `0.1.0-dev`, the work towards the first release, 0.1.0. It needs Python 3.9 or later and nothing else.
+Nothing yet.
+
+## [0.1.0] - 2026-12-17
+
+Version `0.1.0`, the first release. It needs Python 3.9 or later and nothing else. It is a pre-release: expect
+false positives and gaps.
 
 ### Added
 
@@ -70,3 +75,11 @@ Version `0.1.0-dev`, the work towards the first release, 0.1.0. It needs Python 
 - **Repository.** A demo app with every flaw planted (listed in [demo/PLANTED.md](demo/PLANTED.md)), its fixed twin
   and three days of synthetic logs, the README, SECURITY.md, CONTRIBUTING.md, generated check and detection lists,
   issue forms, and CI on Ubuntu and Windows.
+- **Measurement.** `tools/bench_checks.py` runs the deterministic checks over public repositories, each pinned to a
+  commit, and scores the findings against a private list of verdicts; a fix must keep every labelled true positive.
+  On five held-out sets, 72 repositories the checks were never tuned against, 40% of 1,927 findings were true, and
+  the route checks (AUTH-008, APP-003 and PW-011) about 6%. The verdicts are drafts by Claude, not yet confirmed by
+  a person. The results are at [stillopen.github.io](https://stillopen.github.io).
+
+[Unreleased]: https://github.com/stillopen/stillopen/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/stillopen/stillopen/releases/tag/v0.1.0

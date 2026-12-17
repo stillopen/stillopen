@@ -1,6 +1,6 @@
 {
   "name": "stillopen",
-  "version": "0.1.0-dev",
+  "version": "0.1.0",
   "description": "Audit a SaaS codebase for paywall, payment, webhook, auth, database and CI flaws, hunt its logs for signs of use, and write one offline HTML report.",
   "author": {
     "name": "stillopen maintainers"
