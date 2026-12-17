@@ -22,7 +22,7 @@ stillopen looks for flaws specific to this stack: authorization decided on the c
 | Log hunting | 205 Sigma rules run over Supabase, Vercel, Stripe, GitHub, web server and application logs. |
 | Reporting | `findings.json` and one offline HTML report, with traces, live evidence, remediation and detections. |
 
-**Status: pre-release (0.1.0-dev).** Expect false positives and gaps. Please [report them](https://github.com/stillopen/stillopen/issues/new/choose).
+**Status: pre-release (0.1.0-dev).** Expect false positives and gaps. On public repositories the checks were never tuned against, about 40% of findings have been true so far, and the route checks (AUTH-008, APP-003 and PW-011) about 6%: read their findings as leads. The measurements are at [stillopen.github.io](https://stillopen.github.io). Please [report false positives](https://github.com/stillopen/stillopen/issues/new/choose) you find.
 
 ## Quick start
 
