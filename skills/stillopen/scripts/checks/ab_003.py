@@ -115,9 +115,22 @@ def _costly(ctx, handler):
         hit = _js_costly(ctx, handler.source, *handler.body)
     if hit is not None:
         return hit
-    for _name, bodies in events.reached(ctx, handler.source, handler.body):
-        for other, language, body in bodies:
-            hit = _py_costly(ctx, other, body) if language == "py" else _js_costly(ctx, other, *body)
+    if handler.language == "py":
+        for _name, bodies in events.reached(ctx, handler.source, handler.body):
+            for other, language, body in bodies:
+                hit = _py_costly(ctx, other, body) if language == "py" else _js_costly(ctx, other, *body)
+                if hit is not None:
+                    return hit
+        return None
+    tokens = ctx.tokens(handler.source)
+    for name, chain, k in events.js_call_sites(tokens, *handler.body):
+        for other, language, body in events.resolve(ctx, handler.source, name, chain, k):
+            if language != "js":
+                continue
+            # a branch the call can never reach: checkAuth(callback) leaves isGetMethod at its default of true, so
+            # the emails under `if (... && !isGetMethod)` never go out (routedata.js_dead_branch)
+            hit = _js_costly(ctx, other, *body, skip=lambda site, other=other, body=body, k=k: routedata.js_dead_branch(
+                ctx, handler.source, k, other, body, site))
             if hit is not None:
                 return hit
     return None
@@ -309,7 +322,7 @@ def _js_chain(tokens, match, paren):
     return chain
 
 
-def _js_costly(ctx, rel, start, end):
+def _js_costly(ctx, rel, start, end, skip=None):
     bound = _bound(ctx, rel)
     if not bound:
         return None
@@ -325,7 +338,7 @@ def _js_costly(ctx, rel, start, end):
         if not chain or (k > 1 and tokens[k - 2].kind == "name" and tokens[k - 2].value == "function"):
             continue
         kind = _matches(chain, bound)
-        if kind is not None:
+        if kind is not None and not (skip and skip(k)):
             return kind, ".".join(chain), rel, tokens[k].line
     return None
 

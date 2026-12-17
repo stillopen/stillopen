@@ -36,6 +36,11 @@ An update that only stores another service's answer is left out (_mirrors_answer
 fetch() with GET, axios.get() or a Stripe retrieve, list or search gave, every value taken from that answer or a
 literal, as a GET that polls a generation API for a job's state and records it.
 
+A create that only makes a missing row, from nothing the request chose, is left out (_creates_if_missing): after a
+lookup by the same key and an if that leaves when it found one, or a Prisma upsert with an empty update, or a Supabase
+upsert that ignores duplicates. A change under a branch the call can never reach (an if on a parameter the call leaves
+at a default that fails it) is dropped where routedata follows the call (routedata.js_dead_branch).
+
 A change reached through a logging function of the project is left out too (_through_logging): one
 called log or logger, or whose name starts with the word log (logError, logToSlack), as papermark's
 log() posts each message to a chat webhook. What a logging call does is not a change a user makes by
@@ -112,7 +117,7 @@ def run(ctx, spec):
         found = [item for item in routedata.writes_on_get(ctx, handler)
                  if not _behind_a_check(ctx, item, checks) and not _bookkeeping(ctx, item)
                  and not _through_logging(ctx, item) and not _saves_nothing(ctx, handler, item)
-                 and not _mirrors_answer(ctx, item)]
+                 and not _mirrors_answer(ctx, item) and not _creates_if_missing(ctx, item)]
         if found:
             findings.append(_finding(ctx, spec, handler, found))
     return finding.from_findings(CHECK_ID, findings, spec["passed_note"])
@@ -715,6 +720,214 @@ def _js_from_answer(tokens, match, a, b, answer):
             continue        # a call: its arguments are read like the rest
         return False
     return True
+
+
+_JS_CREATES = ("a Supabase insert on ", "a Supabase upsert on ", "a Prisma create on ", "a Prisma upsert on ")
+# What the request hands a route: a value built from one of these is the caller's to choose.
+_REQUEST_NAMES = frozenset(("req", "request", "body", "query", "params", "searchParams", "formData", "headers",
+                            "cookies", "url", "input", "args"))
+_LOOKUPS = frozenset(("findUnique", "findFirst", "findUniqueOrThrow", "findFirstOrThrow"))
+
+
+def _creates_if_missing(ctx, item):
+    """True when a create only makes a row that is missing, with nothing the request chose: a GET that opens it
+    early makes what the app would make anyway, as resolveAppUser(session.githubId) does for the caller's own users
+    row. One of:
+
+    - a Supabase or Prisma lookup on the same table, by a key, then an if that leaves the function when it found a
+      row (`if (existing) return existing;`), then the create, which writes that key with the same value;
+    - a Prisma upsert whose update is empty (`update: {}`), which changes nothing in a row that exists;
+    - a Supabase upsert with `ignoreDuplicates: true`, which leaves a row that exists alone.
+
+    No value it writes, and no key the lookup uses, may come from the request (req, body, query, params,
+    searchParams and the like), in the function or through a name declared from one before it; and each call on the
+    way from the route must pass nothing from the request either. A follow or a like made only when missing, from an
+    id the request names, stays a change."""
+    if item.file.endswith(".py") or not isinstance(item.at, int) or not item.what.startswith(_JS_CREATES):
+        return False
+    tokens = ctx.tokens(item.file)
+    match = events.pairs(tokens)
+    k = item.at + 1
+    if k >= len(tokens) or not jslex.is_punct(tokens[k], "(") or k not in match:
+        return False
+    args = jslex.split_args(tokens, k)
+    if not args:
+        return False
+    enclosing = routedata._js_enclosing(ctx, item.file, item.at)
+    if not enclosing:
+        return False
+    span = enclosing[0][1]
+    first = _js_members(tokens, match, *args[0])
+    if first is None or None in dict(first):
+        return False
+    if item.what.startswith("a Supabase"):
+        written = [s for _key, s in first]
+        options = dict(_js_members(tokens, match, *args[1]) or ()) if len(args) > 1 else {}
+        idempotent = item.what.startswith("a Supabase upsert") and options.get("ignoreDuplicates") is not None and \
+            tuple(tok.value for tok in tokens[options["ignoreDuplicates"][0]:options["ignoreDuplicates"][1]]) == ("true",)
+        keyed = dict(first)
+    else:
+        parts = dict(first)
+        if item.what.startswith("a Prisma upsert"):
+            create, update = parts.get("create"), parts.get("update")
+            if create is None or update is None:
+                return False
+            members = _js_members(tokens, match, *create)
+            update_members = _js_members(tokens, match, *update)
+            idempotent = update_members == []
+        else:
+            if parts.get("data") is None:
+                return False
+            members = _js_members(tokens, match, *parts["data"])
+            idempotent = False
+        if members is None or None in dict(members):
+            return False
+        written = [s for _key, s in members]
+        keyed = dict(members)
+    if any(s is None for s in written):
+        return False
+    if not idempotent:
+        model = item.what.split(" on ", 1)[1]
+        if not _js_found_then_left(tokens, match, span, item.at, model, keyed):
+            return False
+    lookups = _js_lookup_values(tokens, match, span, item.at, item.what.split(" on ", 1)[1])
+    spans = written + lookups
+    if any(not _js_not_from_request(tokens, match, span, item.at, a, b) for a, b in spans):
+        return False
+    for rel, site in item.trail:          # each call on the way passes nothing from the request
+        if rel.endswith(".py") or not isinstance(site, int):
+            return False
+        caller = ctx.tokens(rel)
+        caller_match = events.pairs(caller)
+        outer = routedata._js_enclosing(ctx, rel, site)
+        if not outer or site + 1 >= len(caller) or not jslex.is_punct(caller[site + 1], "("):
+            return False
+        for a, b in jslex.split_args(caller, site + 1):
+            if not _js_not_from_request(caller, caller_match, outer[0][1], site, a, b):
+                return False
+    return True
+
+
+def _js_path_statements(tokens, match, span, site, lo=None, hi=None):
+    """(start, end) of each statement before tokens[site] on every path to it: in the function, then in the try,
+    block or branch that holds it, in turn."""
+    found = []
+    k, hi = (span[0] if lo is None else lo), (span[1] if hi is None else hi)
+    while k < hi:
+        end = routedata.js_statement_end(tokens, match, k, hi)
+        if k <= site < end:
+            for a, b in routedata._js_blocks(tokens, match, k, end):
+                if a <= site < b:
+                    return found + _js_path_statements(tokens, match, span, site, a, b)
+            return found
+        found.append((k, end))
+        k = end
+    return found
+
+
+def _js_lookup(tokens, match, a, b, model):
+    """{column: value tokens} for a lookup of `model` in tokens[a:b]: Supabase's .from("model")...eq("col", value),
+    or Prisma's model.findUnique({ where: { col: value } }); None when there is none."""
+    keys = None
+    for k in range(a, b - 2):
+        token = tokens[k]
+        if token.value == "from" and jslex.is_punct(tokens[k + 1], "(") and tokens[k + 2].kind == "str" \
+                and tokens[k + 2].value == model:
+            keys = {}
+            for j in range(k, b - 1):
+                if tokens[j].value == "eq" and jslex.is_punct(tokens[j + 1], "(") and (j + 1) in match:
+                    eq_args = jslex.split_args(tokens, j + 1)
+                    if len(eq_args) == 2 and tokens[eq_args[0][0]].kind == "str":
+                        keys[tokens[eq_args[0][0]].value] = eq_args[1]
+            return keys
+        if token.value in _LOOKUPS and k >= 2 and tokens[k - 2].value == model and jslex.is_punct(tokens[k + 1], "("):
+            found = jslex.split_args(tokens, k + 1)
+            members = dict(_js_members(tokens, match, *found[0]) or ()) if found else {}
+            where = members.get("where")
+            keys = {}
+            for key, span in (_js_members(tokens, match, *where) or ()) if where else ():
+                if key is not None:
+                    keys[key] = span
+            return keys
+    return keys
+
+
+def _js_found_then_left(tokens, match, span, site, model, written):
+    """True when, before the create at tokens[site], a lookup of the same table names a row by a key the create
+    writes with the same value, and an if leaves the function when the lookup found one."""
+    looked = []
+    for k, end in _js_path_statements(tokens, match, span, site):
+        token = tokens[k]
+        if token.value in ("const", "let", "var") and k + 1 < end:
+            head = tokens[k + 1]
+            if head.kind == "name":
+                names = {head.value}
+            elif jslex.is_punct(head, "{") and (k + 1) in match:
+                names = {local for _key, local in jslex.destructured(tokens, k + 1)}
+            else:
+                continue
+            keys = _js_lookup(tokens, match, k, end, model)
+            if keys:
+                looked.append((names, keys))
+        elif token.value == "if" and jslex.is_punct(tokens[k + 1], "(") and (k + 1) in match and looked:
+            a, b = k + 2, match[k + 1]
+            if routedata._js_exit(tokens, match, match[k + 1] + 1, span) not in ("return", "throw"):
+                continue
+            if jslex.is_punct(tokens[a], "!"):
+                continue
+            for names, keys in looked:
+                if tokens[a].value in names:
+                    for column, value in keys.items():
+                        mine = written.get(column)
+                        if mine and tuple(t.value for t in tokens[mine[0]:mine[1]]) == \
+                                tuple(t.value for t in tokens[value[0]:value[1]]):
+                            return True
+    return False
+
+
+def _js_lookup_values(tokens, match, span, site, model):
+    values = []
+    for k, end in _js_path_statements(tokens, match, span, site):
+        keys = _js_lookup(tokens, match, k, end, model)
+        if keys:
+            values += [value for value in keys.values() if value is not None]
+    return values
+
+
+def _js_not_from_request(tokens, match, span, before, a, b, depth=0):
+    """True when the value at tokens[a:b] reads nothing the request carries: no name such as req, body or
+    searchParams, and no name declared from one earlier in the function (followed two levels)."""
+    for name in _js_free_names(tokens, a, b):
+        if name in _REQUEST_NAMES:
+            return False
+        if depth < 2:
+            declared = _js_declared_before(tokens, match, span, name, before)
+            if declared and not _js_not_from_request(tokens, match, span, before, *declared, depth=depth + 1):
+                return False
+    return True
+
+
+def _js_declared_before(tokens, match, span, name, before):
+    """(start, end) of the value a name is declared with in the function before tokens[before]: const x = ..., or a
+    destructuring that names it (const { x } = await req.json()), else None."""
+    for k in range(span[0], min(before, span[1])):
+        if tokens[k].value not in ("const", "let", "var") or tokens[k].kind != "name" or k + 1 >= before:
+            continue
+        head = tokens[k + 1]
+        if head.kind == "name":
+            names, after = {head.value}, k + 2
+        elif jslex.is_punct(head, "{", "[") and (k + 1) in match:
+            names = {t.value for t in tokens[k + 2:match[k + 1]] if t.kind == "name"}
+            after = match[k + 1] + 1
+        else:
+            continue
+        if name not in names:
+            continue
+        while after < before and not jslex.is_punct(tokens[after], "=", ";"):
+            after += 1
+        if after < before and jslex.is_punct(tokens[after], "="):
+            return after + 1, routedata._js_statement_end(tokens, match, after + 1, span[1])
+    return None
 
 
 def _finding(ctx, spec, handler, found):

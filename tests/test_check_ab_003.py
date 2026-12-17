@@ -333,5 +333,27 @@ class ImportedClientTest(unittest.TestCase):
         self.assertEqual(self.check(python)["outcome"], "passed")
 
 
+class DeadBranchTest(unittest.TestCase):
+    """An email under an if the call can never reach is not a costly call of the route: checkAuth(callback) leaves
+    isGetMethod at its default of true, so the warnings under `!isGetMethod` never go out."""
+
+    HELPER = ('import { Resend } from "resend";\nconst resend = new Resend(process.env.RESEND_KEY);\n'
+              "export async function checkAuth(callback: Function, isGetMethod = true) {\n"
+              "  const user = await getUser();\n"
+              "  if (user.over && !isGetMethod) {\n"
+              '    await resend.emails.send({ to: user.email, subject: "limit" });\n  }\n'
+              "  return callback(user);\n}\n")
+    ROUTE = ('import { checkAuth } from "../../../lib/auth";\n'
+             "export async function POST(req: Request) {\n  return checkAuth(async (user) => Response.json(user)%s);\n}\n")
+
+    def outcome(self, extra_arg):
+        with TempProject({ROUTE: self.ROUTE % extra_arg, "lib/auth.ts": self.HELPER}) as root:
+            return run_check(ab_003, root)["outcome"]
+
+    def test_the_branch_decides(self):
+        self.assertEqual(self.outcome(""), "passed")
+        self.assertEqual(self.outcome(", false"), "failed")
+
+
 if __name__ == "__main__":
     unittest.main()

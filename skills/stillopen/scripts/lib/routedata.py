@@ -1256,8 +1256,11 @@ def _through(ctx, language, rel, name, seen, depth, line, at=None):
             found += _py_writes(ctx, other, [body])
             called = _py_called(body) if depth < DEPTH else []
         else:
-            found += _js_writes(ctx, other, ctx.tokens(other), *body)
-            called = _js_called(ctx.tokens(other), *body) if depth < DEPTH else []
+            def live(site, other=other, body=body):
+                return not (isinstance(at, int) and isinstance(site, int)
+                            and js_dead_branch(ctx, rel, at, other, body, site))
+            found += [item for item in _js_writes(ctx, other, ctx.tokens(other), *body) if live(item.at)]
+            called = [call for call in (_js_called(ctx.tokens(other), *body) if depth < DEPTH else []) if live(call[1])]
         for inner, inner_site, inner_line in called:
             for item in _through(ctx, language, other, inner, seen, depth + 1, inner_line, inner_site):
                 item.trail.insert(0, (other, inner_site))
@@ -8258,7 +8261,7 @@ def _js_gate_before(ctx, rel, tokens, match, span, site, lo=None, hi=None, resul
     results = set() if results is None else results
     k, hi = (span[0] if lo is None else lo), (span[1] if hi is None else hi)
     while k < hi:
-        end = max(_js_statement_end(tokens, match, k, hi), k + 1)
+        end = js_statement_end(tokens, match, k, hi)
         token = tokens[k]
         if k <= site < end:
             for a, b in _js_blocks(tokens, match, k, end):
@@ -8284,6 +8287,15 @@ def _js_gate_before(ctx, rel, tokens, match, span, site, lo=None, hi=None, resul
                     return True
         k = end
     return False
+
+
+def js_statement_end(tokens, match, k, hi):
+    """Where the statement at tokens[k] ends, before hi, with a call chain that goes on at the start of the next
+    line (`await supabase\n  .from("users")\n  .select("id")`) kept in it."""
+    end = max(_js_statement_end(tokens, match, k, hi), k + 1)
+    while end < hi and jslex.is_punct(tokens[end], ".", "?."):
+        end = max(_js_statement_end(tokens, match, end, hi), end + 1)
+    return end
 
 
 def _js_blocks(tokens, match, k, end):
@@ -8456,3 +8468,78 @@ def _js_wrapper_gates(ctx, rel, tokens, at):
             if _js_secret_check(ctx, other, other_tokens, inner, inner_chain, k)[0]:
                 return True
     return False
+
+def js_dead_branch(ctx, call_rel, call_at, callee_rel, callee_body, site):
+    """True when tokens[site] of callee_rel cannot run for the call at tokens[call_at] of call_rel: it sits under an if,
+    in the called function, whose condition has a term, joined with &&, on a parameter the call leaves out, which that
+    parameter's default makes false. checkAuth(callback, isGetMethod = true) holds its emails under
+    `if (isBasicUsageExceeded && !isGetMethod && user)`, and a route that calls checkAuth(callback) never reaches them.
+    Only a default of true or false is read, and only the terms !name, name, name === true or false and name !==
+    true or false."""
+    defaults = _js_unpassed_defaults(ctx, call_rel, call_at, callee_rel, callee_body)
+    if not defaults:
+        return False
+    tokens = ctx.tokens(callee_rel)
+    match = events.pairs(tokens)
+    k = site
+    while True:
+        opener = events.enclosing(tokens, match, k)
+        if opener is None or opener < callee_body[0]:
+            return False
+        if jslex.is_punct(tokens[opener], "{") and opener >= 1 and jslex.is_punct(tokens[opener - 1], ")") \
+                and (opener - 1) in match and match[opener - 1] >= 1 and tokens[match[opener - 1] - 1].value == "if":
+            a, b = match[opener - 1] + 1, opener - 1
+            for s, e in _js_split_top(tokens, match, a, b, "&&"):
+                if _js_term_value(tokens, match, s, e, defaults) is False:
+                    return True
+        k = opener
+
+
+def _js_unpassed_defaults(ctx, call_rel, call_at, callee_rel, callee_body):
+    """{name: True or False} for the parameters of the function whose body is callee_body that have a true or false
+    default and that the call at tokens[call_at] of call_rel does not pass."""
+    key = ("js_unpassed", call_rel, call_at, callee_rel, tuple(callee_body))
+    return _cached(ctx, key, lambda: _js_unpassed_build(ctx, call_rel, call_at, callee_rel, callee_body))
+
+
+def _js_unpassed_build(ctx, call_rel, call_at, callee_rel, callee_body):
+    call_tokens = ctx.tokens(call_rel)
+    if call_at is None or call_at + 1 >= len(call_tokens) or not jslex.is_punct(call_tokens[call_at + 1], "("):
+        return {}
+    passed = len([arg for arg in jslex.split_args(call_tokens, call_at + 1) if arg[1] > arg[0]])
+    tokens = ctx.tokens(callee_rel)
+    match = events.pairs(tokens)
+    brace = callee_body[0] - 1
+    if brace < 1 or not jslex.is_punct(tokens[brace], "{"):
+        return {}
+    k = brace - 1
+    if jslex.is_punct(tokens[k], "=>"):
+        k -= 1
+    while k >= 0 and not (jslex.is_punct(tokens[k], ")") and k in match):     # past a return type
+        if brace - k > 30:
+            return {}
+        k -= 1
+    if k < 0:
+        return {}
+    found = {}
+    for index, (a, b) in enumerate(jslex.split_args(tokens, match[k])):
+        if index < passed or a >= b or tokens[a].kind != "name":
+            continue
+        equals = [m for m in range(a, b) if jslex.is_punct(tokens[m], "=")]
+        if len(equals) == 1 and equals[0] + 2 == b and tokens[b - 1].value in ("true", "false"):
+            found[tokens[a].value] = tokens[b - 1].value == "true"
+    return found
+
+
+def _js_term_value(tokens, match, s, e, defaults):
+    """The value of one term of a condition when its parameter keeps its default, else None (not known)."""
+    s, e = _js_strip_parens(tokens, match, s, e)
+    if e - s == 1 and tokens[s].value in defaults:
+        return defaults[tokens[s].value]
+    if e - s == 2 and jslex.is_punct(tokens[s], "!") and tokens[s + 1].value in defaults:
+        return not defaults[tokens[s + 1].value]
+    if e - s == 3 and tokens[s].value in defaults and tokens[s + 2].value in ("true", "false") \
+            and jslex.is_punct(tokens[s + 1], "===", "==", "!==", "!="):
+        same = defaults[tokens[s].value] == (tokens[s + 2].value == "true")
+        return same if tokens[s + 1].value in ("===", "==") else not same
+    return None

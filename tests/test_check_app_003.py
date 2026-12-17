@@ -1156,5 +1156,94 @@ class SecretGateTest(unittest.TestCase):
                 self.assertEqual(self.outcome(body), "failed")
 
 
+class CreateIfMissingTest(unittest.TestCase):
+    """A create that only makes a missing row, from nothing the request chose, is left out: a GET that opens it early
+    makes what the app makes anyway (resolveAppUser(session.githubId) creating the caller's own users row)."""
+
+    HELPER = ('import { supabaseAdmin } from "./supabaseAdmin";\n'
+              "export async function resolveUser(githubId: string, login: string) {\n"
+              "  const { data: existing } = await supabaseAdmin\n    .from(\"users\")\n    .select(\"id\")\n"
+              '    .eq("github_id", githubId)\n    .single();\n'
+              "%s"
+              '  const { data } = await supabaseAdmin.from("users").upsert({ github_id: %s, github_login: login, '
+              'updated_at: new Date().toISOString() }, { onConflict: "github_id" }).select("id").single();\n'
+              "  return data;\n}\n")
+    EXIT = "  if (existing) return existing;\n"
+    SESSION = '  const session = await getServerSession();\n'
+
+    def outcome(self, body, helper=None):
+        files = next_route(self.SESSION + body,
+                           extra={"lib/user.ts": helper if helper is not None else self.HELPER % (self.EXIT, "githubId")})
+        files["app/api/thing/route.ts"] = 'import { resolveUser } from "../../../lib/user";\n' + \
+            files["app/api/thing/route.ts"]
+        with TempProject(files) as root:
+            return run_check(app_003, root)["outcome"]
+
+    def test_the_callers_own_row(self):
+        self.assertEqual(self.outcome("  await resolveUser(session.githubId, session.login);\n"), "passed")
+
+    def test_anything_else_is_a_change(self):
+        cases = {
+            "an id the request names": ('  const id = new URL(req.url).searchParams.get("id");\n'
+                                        "  await resolveUser(id, session.login);\n", None),
+            "a row other than the one looked up": ("  await resolveUser(session.githubId, session.login);\n",
+                                                   self.HELPER % (self.EXIT, "session.otherId")),
+            "no leaving when found": ("  await resolveUser(session.githubId, session.login);\n", self.HELPER % ("", "githubId")),
+            "leaving when missing": ("  await resolveUser(session.githubId, session.login);\n",
+                                     self.HELPER % ("  if (!existing) return null;\n", "githubId")),
+        }
+        for name, (body, helper) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.outcome(body, helper), "failed")
+
+    def test_upserts_that_only_fill_a_gap(self):
+        cases = {
+            "a prisma upsert with an empty update": ("  await prisma.preference.upsert({ where: { id: 1 }, "
+                                                     'create: { id: 1, theme: "dark" }, update: {} });\n', "passed"),
+            "a supabase upsert that ignores duplicates": ('  await supabaseAdmin.from("days").upsert({ day: "2026-01-01" }, '
+                                                          "{ ignoreDuplicates: true });\n", "passed"),
+            "the request's value": ("  const body = await req.json();\n"
+                                    '  await supabaseAdmin.from("follows").upsert({ target: body.target }, '
+                                    "{ ignoreDuplicates: true });\n", "failed"),
+            "an update that changes a row": ("  await prisma.preference.upsert({ where: { id: 1 }, "
+                                             'create: { id: 1, theme: "dark" }, update: { theme: "dark" } });\n',
+                                             "failed"),
+        }
+        for name, (body, expected) in cases.items():
+            with self.subTest(name):
+                with TempProject(next_route(body)) as root:
+                    self.assertEqual(run_check(app_003, root)["outcome"], expected)
+
+
+class DeadBranchTest(unittest.TestCase):
+    """A change under an if that a call can never reach is left out: checkAuth(callback) leaves isGetMethod at its
+    default of true, so `if (over && !isGetMethod)` never holds."""
+
+    HELPER = ('import { supabaseAdmin } from "./supabaseAdmin";\n'
+              "export async function checkAuth(callback: Function, isGetMethod = true) {\n"
+              "  const user = await getUser();\n"
+              "  if (user.over && %s) {\n"
+              '    await supabaseAdmin.from("users").update({ warned: true }).eq("id", user.id);\n'
+              "  }\n  return callback(user);\n}\n")
+
+    def outcome(self, call, test="!isGetMethod"):
+        files = next_route("  return %s;\n" % call, extra={"lib/auth.ts": self.HELPER % test})
+        files["app/api/thing/route.ts"] = 'import { checkAuth } from "../../../lib/auth";\n' + \
+            files["app/api/thing/route.ts"]
+        with TempProject(files) as root:
+            return run_check(app_003, root)["outcome"]
+
+    def test_a_branch_the_call_cannot_reach(self):
+        self.assertEqual(self.outcome("checkAuth(async (user) => Response.json(user))"), "passed")
+        self.assertEqual(self.outcome("checkAuth(async (user) => Response.json(user))", "isGetMethod === false"),
+                         "passed")
+
+    def test_branches_a_call_can_reach(self):
+        self.assertEqual(self.outcome("checkAuth(async (user) => Response.json(user), false)"), "failed",
+                         "the call passes false")
+        self.assertEqual(self.outcome("checkAuth(async (user) => Response.json(user))", "isGetMethod"), "failed",
+                         "the default makes the term true")
+
+
 if __name__ == "__main__":
     unittest.main()
