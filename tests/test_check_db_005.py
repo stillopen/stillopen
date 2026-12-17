@@ -248,6 +248,70 @@ class RevokeLoopTest(unittest.TestCase):
         self.assertEqual(len(result["findings"]), 1)
         self.assertIn("reset_usage", result["findings"][0]["actually"])
 
+    def test_a_loop_over_named_functions_closes_those_alone(self):
+        named = self.LOOP % ("p.pronamespace = 'public'::regnamespace and p.prosecdef\n"
+                             "      and p.proname in ('add_credits', 'other_name')", self.ROLES)
+        result = self.outcome(named)
+        self.assertEqual(len(result["findings"]), 1)
+        self.assertIn("reset_usage", result["findings"][0]["actually"])
+        one = self.outcome(self.LOOP % (self.WHERE + " and p.proname = 'reset_usage'", self.ROLES))
+        self.assertEqual(len(one["findings"]), 1)
+        self.assertIn("add_credits", one["findings"][0]["actually"])
+
+    def test_a_grant_to_the_service_role_beside_the_revoke(self):
+        grant = "\n    execute format('grant execute on function %%s to service_role', f);"
+        closed = self.LOOP.replace("', f);", "', f);" + grant, 1) % (self.WHERE, self.ROLES)
+        self.assertEqual(self.outcome(closed)["outcome"], "passed")
+        reopened = self.LOOP.replace("', f);", "', f);" + grant.replace("service_role", "authenticated, service_role"),
+                                     1) % (self.WHERE, self.ROLES)
+        self.assertEqual(len(self.outcome(reopened)["findings"]), 2)
+
+
+class MigrationFoldersTest(unittest.TestCase):
+    """A second migrations folder that locks down what supabase/migrations creates runs after it, whatever the paths'
+    order; a file in supabase/migrations that PostgreSQL refuses makes nothing."""
+
+    LOCK = ("do $$\ndeclare\n  f regprocedure;\nbegin\n  for f in\n    select p.oid::regprocedure from pg_proc p\n"
+            "    where p.pronamespace = 'public'::regnamespace and p.proname in ('add_credits', 'reset_usage')\n"
+            "  loop\n    execute format('revoke execute on function %s from PUBLIC, anon, authenticated', f);\n"
+            "  end loop;\nend $$;\n")
+
+    def check(self, files):
+        with TempProject(files) as root:
+            return run_check(db_005, root)
+
+    def test_a_lockdown_folder_runs_after_the_one_it_names(self):
+        made = {INIT: CodeTest.PINNED + CodeTest.RESET}
+        self.assertEqual(self.check(dict(made, **{"scripts/migrations/003_lock_down.sql": self.LOCK}))["outcome"],
+                         "passed")
+        unrelated = "create table public.notes (id uuid primary key);\n"
+        result = self.check(dict(made, **{"db/migrations/001_notes.sql": unrelated}))
+        self.assertEqual(len(result["findings"]), 2)
+
+    def test_a_folder_named_as_replaced_runs_first(self):
+        current = {INIT: CodeTest.PINNED + CodeTest.RESET + self.LOCK}
+        reopen = "grant execute on function public.add_credits(uuid, int) to anon;\n"
+        self.assertEqual(self.check(dict(current, **{"supabase/legacy-migrations/001_old.sql": reopen}))["outcome"],
+                         "passed")
+        self.assertEqual(len(self.check(dict(current, **{"scripts/migrations/001_open.sql": reopen}))["findings"]), 1)
+
+    def test_a_refused_file_makes_nothing(self):
+        refused = (CodeTest.PINNED + "create function public.make_thing(p_user uuid, p_note text default null, "
+                   "p_steps jsonb) returns void language sql security definer as $$ select 1 $$;\n")
+        self.assertEqual(self.check({INIT: refused})["outcome"], "passed")
+        fine = {
+            "array default": "p_scopes text[] default array['read', 'write']::text[], p_more int default 1",
+            "out after default": "p_note text default null, out p_id uuid",
+            "variadic": "p_note text default null, variadic p_rest int[]",
+        }
+        for name, params in fine.items():
+            with self.subTest(name):
+                sql = CodeTest.PINNED + ("create function public.make_thing(p_user uuid, %s) returns void "
+                                         "language sql security definer as $$ select 1 $$;\n" % params)
+                self.assertEqual(len(self.check({INIT: sql})["findings"]), 2)
+        outside = {"db/migrations/001_init.sql": refused}
+        self.assertEqual(len(self.check(outside)["findings"]), 1)
+
 
 class PolicyHelperTest(unittest.TestCase):
     """Found on a real chat app: read-only yes or no helpers that storage policies call were reported high, with a fix

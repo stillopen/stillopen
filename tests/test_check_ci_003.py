@@ -84,6 +84,28 @@ class UnpinnedTest(unittest.TestCase):
         self.assertIn("some-org/a@v1, other/b@main", result["findings"][0]["actually"])
         self.assertEqual(len(result["findings"][0]["files"]), 2)
 
+    def test_steps_and_jobs_that_never_run(self):
+        off = {
+            "a step": "      - uses: some-org/scan@v1\n        if: false  # turned off until the token works\n",
+            "an expression": "      - uses: some-org/scan@v1\n        if: ${{ false }}\n",
+        }
+        for name, steps in off.items():
+            with self.subTest(name):
+                self.assertEqual(self.check({FLOW: workflow(steps)})["outcome"], "passed")
+        job_off = workflow("      - uses: some-org/scan@v1\n", job_extra="    if: false\n")
+        self.assertEqual(self.check({FLOW: job_off})["outcome"], "passed")
+        runs = {
+            "a condition": "      - uses: some-org/scan@v1\n        if: github.ref == 'refs/heads/main'\n",
+            "false and more": "      - uses: some-org/scan@v1\n        if: false || github.event_name == 'push'\n",
+        }
+        for name, steps in runs.items():
+            with self.subTest(name):
+                self.assertIn("some-org/scan@v1", self.check({FLOW: workflow(steps)})["findings"][0]["actually"])
+        beside = "      - uses: some-org/scan@v1\n        if: false\n      - uses: other/b@main\n"
+        actually = self.check({FLOW: workflow(beside)})["findings"][0]["actually"]
+        self.assertIn("other/b@main", actually)
+        self.assertNotIn("some-org/scan", actually)
+
     def test_reusable_workflows_and_composite_actions(self):
         caller = "name: ci\non: push\njobs:\n  call:\n    uses: some-org/shared/.github/workflows/test.yml@v1\n"
         self.assertEqual(where(self.check({FLOW: caller})), [(FLOW, 5)])

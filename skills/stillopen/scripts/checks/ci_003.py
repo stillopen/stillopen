@@ -264,10 +264,12 @@ def _unpinned(ctx, spec, rel, groups, lock=None, workflow=True, users=()):
     lock = lock or Lockfile()
     found = []
     for _job_id, job in groups:
+        if workflows.never_runs(job.get("if")):
+            continue        # `if: false`: the job, and every step in it, never runs
         steps = workflows.steps(job)
         for node in [job] + steps:
             uses = node.get("uses")
-            if uses is None or not unpinned_ref(uses.text()):
+            if uses is None or not unpinned_ref(uses.text()) or workflows.never_runs(node.get("if")):
                 continue
             # The lockfile locks the actions steps use; it does not pin a job's reusable workflow or an image.
             if node is not job and not uses.text().strip().startswith("docker://") and lock.locks(

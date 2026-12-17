@@ -101,6 +101,12 @@ _JS_NOW_CALLS = (("new", "Date", "(", ")"), ("Date", ".", "now", "(", ")"), ("da
                  ("new", "Date", "(", "Date", ".", "now", "(", ")", ")"))
 _JS_NOW_THEN = frozenset(("toISOString", "toJSON", "getTime", "valueOf", "toDate"))
 _SQL_NOW = frozenset(("now()", "current_timestamp", "current_timestamp()", "localtimestamp"))
+# A count of uses a database function bumps when it records a use: total_requests, request_count, use_count.
+_USE_COUNTER = re.compile(r"^(?:total_?)?(?:requests?|uses?|usage|calls?)(?:_?count)?$|^times_?used$", re.I)
+_SQL_NOW_TOKENS = frozenset((("now", "(", ")"), ("current_timestamp",), ("current_timestamp", "(", ")"),
+                             ("localtimestamp",), ("clock_timestamp", "(", ")"), ("statement_timestamp", "(", ")"),
+                             ("transaction_timestamp", "(", ")")))
+_RPC_WRITE = re.compile(r"^a Supabase call to ([\w.]+), whose body ")
 _PY_NOW = frozenset(("now", "utcnow", "time"))
 _PY_CLOCKS = frozenset(("datetime", "timezone", "func", "time", "dt", "arrow", "pendulum"))
 
@@ -312,7 +318,12 @@ def _through_logging(ctx, item):
 def _bookkeeping(ctx, item):
     """True when the change only records a use: an update (Prisma's update or updateMany with its data, Supabase's
     update, Drizzle's update(...).set, Django's update) whose every field is a use timestamp (_USE_FIELD) set to the
-    current time. A field of another name, a value that is not the time, a spread or a shorthand: a change."""
+    current time, or a database function called by rpc whose body writes nothing else (_sql_bookkeeping). A field of
+    another name, a value that is not the time, a spread or a shorthand: a change."""
+    rpc = _RPC_WRITE.match(item.what)
+    if rpc:
+        what, found = routedata.rpc_writes(ctx, rpc.group(1), skip=_sql_bookkeeping)
+        return found and what is None
     if item.file.endswith(".py"):
         return isinstance(item.at, ast.Call) and (item.what.startswith(_PY_UPDATES)
                                                   or item.what == "a Django ORM update") and _py_bookkeeping(item)
@@ -345,6 +356,50 @@ def _bookkeeping(ctx, item):
     members = _js_members(tokens, match, a, b)
     data = [span for key, span in members or () if key == "data"]
     return bool(data) and None not in dict(members) and _js_use_times(tokens, match, *data[0])
+
+
+def _sql_bookkeeping(tokens):
+    """True for a statement of a database function's body (routedata's SQL tokens, from its first word) that only
+    records a use: an UPDATE whose every SET is a use timestamp (_USE_FIELD) given the current time or a use count
+    (_USE_COUNTER) raised by one (n + 1, coalesce(n, 0) + 1), or a PERFORM of set_config alone, which changes a
+    setting of the session and no stored data."""
+    words = [text for _kind, text in tokens]
+    if words[:1] == ["perform"]:
+        rest = words[1:]
+        if rest[:3] == ["pg_catalog", ".", "set_config"]:
+            rest = rest[2:]
+        return rest[:2] == ["set_config", "("] and rest[-1] == ")" and "(" not in rest[2:-1]
+    if words[:1] != ["update"] or "set" not in words:
+        return False
+    k = words.index("set") + 1
+    assignments, current, depth = [], [], 0
+    for text in words[k:]:
+        if text == "(":
+            depth += 1
+        elif text == ")":
+            depth -= 1
+        if depth == 0 and text in ("where", "from", "returning"):
+            break
+        if depth == 0 and text == ",":
+            assignments.append(current)
+            current = []
+        else:
+            current.append(text)
+    assignments.append(current)
+    return all(_sql_use_assignment(part) for part in assignments)
+
+
+def _sql_use_assignment(words):
+    if "=" not in words:
+        return False
+    at = words.index("=")
+    column, value = words[:at], tuple(words[at + 1:])
+    if len(column) != 1:
+        return False
+    name = column[0]
+    if _USE_FIELD.match(name):
+        return value in _SQL_NOW_TOKENS
+    return bool(_USE_COUNTER.match(name)) and value in ((name, "+", "1"), ("coalesce", "(", name, ",", "0", ")", "+", "1"))
 
 
 def _js_members(tokens, match, a, b):

@@ -913,6 +913,9 @@ _READ_ONLY_CALLS = frozenset((
     "array_length", "array_position", "array_positions", "array_remove", "array_append", "array_prepend",
     "array_cat", "array_dims", "array_lower", "array_upper", "array_ndims", "cardinality", "unnest", "array_replace",
     "array_fill", "generate_series", "generate_subscripts",
+    # pgcrypto's and uuid-ossp's functions, which only compute a value (a hash, a cipher text, random bytes, an id)
+    "digest", "hmac", "crypt", "gen_salt", "gen_random_bytes", "gen_random_uuid", "uuid_generate_v4", "armor",
+    "dearmor", "pgp_sym_encrypt", "pgp_sym_decrypt", "pgp_pub_encrypt", "pgp_pub_decrypt", "encrypt", "decrypt",
     # who is asking
     "auth.uid", "auth.jwt", "auth.role", "auth.email", "current_setting",
     # Supabase Storage's path helpers, which only split the object's name at its slashes (the storage schema's
@@ -1120,9 +1123,11 @@ def _past_compiler_options(tokens):
     return tokens[i:]
 
 
-def body_writes(body, language):
+def body_writes(body, language, skip=None):
     """What a database function's body may change, as text ("runs an UPDATE"), or None when it only reads (the rules
-    above). A PL/pgSQL body's compiler options at its start (#variable_conflict use_variable) are no statements."""
+    above). A PL/pgSQL body's compiler options at its start (#variable_conflict use_variable) are no statements.
+    skip, given a statement's tokens from its first word, says when a writing statement does not count for the
+    caller (APP-003 passes over an UPDATE that only records a use), and such a statement is passed over whole."""
     if language not in ("sql", "plpgsql"):
         return "is written in %s, which is not read here, so it may write" % language
     plpgsql = language == "plpgsql"
@@ -1141,6 +1146,8 @@ def body_writes(body, language):
             continue
         kind, head = rest[0]
         if kind == "word" and head in _WRITE_HEADS:
+            if skip and skip(rest):
+                continue
             return "runs " + _WRITE_HEADS[head]
         if not ((kind == "word" and head in _READ_HEADS) or (plpgsql and _assignment(rest))):
             return "holds a statement it does not read as a read (one beginning %s), so it may write" % (
@@ -1151,16 +1158,16 @@ def body_writes(body, language):
     return None
 
 
-def definition_writes(function):
+def definition_writes(function, skip=None):
     """What one definition of a database function (a migrations.Function) may change, as body_writes says, or None
     when its body only reads; a body that cannot be read may write."""
     body = _function_source(function.body)
     if body is None:
         return "has a body that cannot be read, so it may write"
-    return body_writes(body, _language(function.body))
+    return body_writes(body, _language(function.body), skip)
 
 
-def rpc_writes(ctx, called):
+def rpc_writes(ctx, called, skip=None):
     """(what the body of a database function may change, found): ("runs an UPDATE", True) when a definition of it in
     the migrations may write, (None, True) when every definition (each overload) only reads, (None, False) when none
     is found (a function of another schema is not this one)."""
@@ -1168,7 +1175,7 @@ def rpc_writes(ctx, called):
     key = migrations.qualified(schema or None, name)
     definitions = migrations.read(ctx).definitions.get(key, {})
     for arguments, function in definitions.items():
-        what = definition_writes(function)
+        what = definition_writes(function, skip)
         if what:
             if len(definitions) > 1:
                 what += " (as %s(%s), one of %d definitions)" % (name, arguments, len(definitions))

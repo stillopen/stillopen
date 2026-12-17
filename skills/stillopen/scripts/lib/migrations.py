@@ -1,11 +1,13 @@
 """SQL migrations read in order, as the database checks need them.
 
 files() finds them, from exactly one source: the SQL files of any migrations/ folder (an archive
-folder inside supabase/migrations aside, which the Supabase CLI never applies, and the folders a
-wrangler config gives a Cloudflare D1 database, which are SQLite: d1_folders); else, for
-a project that keeps its migrations in one file, supabase/migrations.sql; else
-supabase/schema.sql. Loose SQL files are never combined, so their names cannot change what is
-read. Recon and every check read the same list.
+folder inside supabase/migrations aside, which the Supabase CLI never applies, the folders a
+wrangler config gives a Cloudflare D1 database, which are SQLite: d1_folders, and a file in
+supabase/migrations PostgreSQL refuses, which the CLI applies in one transaction so that none of
+it is made: _refused), each folder in name order and a folder that builds on another's tables
+or functions after it (_folders_in_order); else, for a project that keeps its migrations in one
+file, supabase/migrations.sql; else supabase/schema.sql. Loose SQL files are never combined, so
+their names cannot change what is read. Recon and every check read the same list.
 
 blank_sql blanks comments, string literals and dollar-quoted bodies, keeping offsets and
 lines, so a statement inside a comment, a string or a function body never counts. read()
@@ -147,7 +149,8 @@ def files(ctx):
     (the first in name order when several supabase/ folders hold one). Loose SQL files are never combined, so a stale
     dump beside the folder cannot undo a later migration, and name order cannot decide what runs first; a seed file
     or a file of policies alone is not a migration. A folder inside supabase/migrations is an archive the Supabase CLI
-    never applies, and is left out."""
+    never applies, and is left out, as is a file there that PostgreSQL refuses. With more than one migrations folder,
+    each keeps its files in name order and a folder that names what only another creates runs after it."""
     try:
         cached = _FILES.get(ctx)
     except TypeError:
@@ -158,6 +161,8 @@ def files(ctx):
                    and not events.is_test(rel) and not _below_supabase_migrations(rel))
     d1 = d1_folders(ctx)
     found = [rel for rel in found if not any(rel.startswith(folder + "/") for folder in d1)]
+    found = [rel for rel in found if not (_in_supabase_migrations(rel) and _refused(_text(ctx, rel)))]
+    found = _folders_in_order(ctx, found)
     for name in SINGLE_FILES if not found else ():
         single = sorted(rel for rel in ctx.files if ("/" + rel).endswith("/supabase/" + name)
                         and not events.is_test(rel))
@@ -169,6 +174,133 @@ def files(ctx):
     except TypeError:
         pass
     return list(found)
+
+
+def _text(ctx, rel):
+    try:
+        return ctx.read(rel)
+    except (OSError, ValueError):
+        return ""
+
+
+def _in_supabase_migrations(rel):
+    """True for a file directly in supabase/migrations, which the Supabase CLI applies one file at a time, each in a
+    single transaction."""
+    path = "/" + rel
+    at = path.rfind("/supabase/migrations/")
+    return at >= 0 and "/" not in path[at + len("/supabase/migrations/"):]
+
+
+_ROUTINE_PARAMS = re.compile(r"\bcreate\s+(?:or\s+replace\s+)?(?:function|procedure)\s+" + QUALIFIED + r"\s*\(", re.I)
+_PARAM_MODE = re.compile(r"^\s*(in|out|inout|variadic)\b", re.I)
+_PARAM_DEFAULT = re.compile(r"\bdefault\b|=", re.I)
+
+
+def _refused(raw):
+    """True when PostgreSQL refuses a statement of this file outright, so that in one transaction nothing in it is
+    made: a function or procedure that lists an input parameter without a default after one with a default (input
+    parameters after one with a default value must also have defaults; _refused_routine)."""
+    blank = blank_sql(raw)
+    return any(_refused_routine(blank, match) for match in _ROUTINE_PARAMS.finditer(blank))
+
+
+def _refused_routine(blank, match):
+    """True when the CREATE FUNCTION or PROCEDURE _ROUTINE_PARAMS matched lists an input parameter without a default
+    after one with a default, which PostgreSQL refuses. Read with comments, literals and bodies blanked; OUT
+    parameters are not inputs and are passed over, and a VARIADIC list is left alone."""
+    close = _close_paren(blank, match.end() - 1)
+    if close is None:
+        return False
+    params = [part for part in _split_params(blank[match.end():close]) if part.strip()]
+    modes = [(_PARAM_MODE.match(part).group(1).lower() if _PARAM_MODE.match(part) else "in") for part in params]
+    if "variadic" in modes:
+        return False
+    defaulted = False
+    for part, mode in zip(params, modes):
+        if mode == "out":
+            continue
+        if _PARAM_DEFAULT.search(part):
+            defaulted = True
+        elif defaulted:
+            return True
+    return False
+
+
+def _split_params(text):
+    """A parameter list split at its top-level commas: none inside parentheses or brackets, so a default such as
+    ARRAY['a', 'b'] or numeric(10, 2) stays whole (literals are blanked already)."""
+    parts, depth, start = [], 0, 0
+    for k, ch in enumerate(text):
+        if ch in "([":
+            depth += 1
+        elif ch in ")]":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            parts.append(text[start:k])
+            start = k + 1
+    parts.append(text[start:])
+    return parts
+
+
+def _close_paren(text, at):
+    """The index of the parenthesis that closes the one at text[at], or None."""
+    depth = 0
+    for k in range(at, len(text)):
+        if text[k] == "(":
+            depth += 1
+        elif text[k] == ")":
+            depth -= 1
+            if depth == 0:
+                return k
+    return None
+
+
+# A migrations folder whose name says it was replaced (legacy-migrations, old_migrations, archived-migrations): it ran
+# before the folders in use, which build on what it left.
+_OLD_FOLDER = re.compile(r"(?i)(?:^|[-_.])(?:legacy|old|archived?|deprecated|backups?|previous)(?:[-_.]|$)")
+_CREATES = re.compile(r"\bcreate\s+(?:or\s+replace\s+)?(?:(?:temp|temporary|unlogged)\s+)?(?:table|function|view"
+                      r"|materialized\s+view|procedure)\s+(?:if\s+not\s+exists\s+)?" + QUALIFIED, re.I)
+_WORD = re.compile(r"[a-z_][a-z0-9_]*")
+
+
+def _folder_of(rel):
+    """The migrations folder a file belongs to: the path to the deepest folder whose name ends in migrations, as
+    files() picks them (prisma/migrations for prisma/migrations/20240101_init/migration.sql, supabase/legacy-migrations
+    for supabase/legacy-migrations/x.sql)."""
+    parts = rel.split("/")[:-1]
+    for index in range(len(parts) - 1, -1, -1):
+        if parts[index].endswith("migrations"):
+            return "/".join(parts[:index + 1])
+    return "/".join(parts)
+
+
+def _folders_in_order(ctx, found):
+    """The files with each migrations folder's files kept together and in name order, and the folders in the order
+    they must run: a folder whose name says it was replaced (_OLD_FOLDER) first, then a folder that names a table,
+    view or function that only another folder creates after it, as a hand-run lockdown script beside
+    supabase/migrations does. Where the names give no order, or a circular one, folders keep their path order. Names are read with comments left out but string literals kept, so a lockdown
+    loop's `proname IN ('create_agent', ...)` counts."""
+    folders = {}
+    for rel in found:
+        folders.setdefault(_folder_of(rel), []).append(rel)
+    if len(folders) < 2:
+        return found
+    created, words = {}, {}
+    for folder, rels in folders.items():
+        created[folder], words[folder] = set(), set()
+        for rel in rels:
+            raw = _text(ctx, rel)
+            created[folder] |= {ident(match.group(2)).lower() for match in _CREATES.finditer(blank_sql(raw))}
+            words[folder] |= set(_WORD.findall(blank_sql(raw, comments_only=True).lower()))
+    after = {folder: {other for other in folders if other != folder
+                      and (created[other] - created[folder]) & words[folder]} for folder in folders}
+    order = sorted(folder for folder in folders if _OLD_FOLDER.search(folder.rsplit("/", 1)[-1]))
+    left = sorted(folder for folder in folders if folder not in order)
+    while left:
+        ready = [folder for folder in left if after[folder] <= set(order)] or left[:1]
+        order.append(ready[0])
+        left.remove(ready[0])
+    return [rel for folder in order for rel in folders[folder]]
 
 
 def _below_supabase_migrations(rel):
@@ -705,6 +837,9 @@ def _statement(state, rel, raw, blank, lines, start, end):
     line = lines.at(offset)
     original = raw[start:end]
 
+    routine = _ROUTINE_PARAMS.match(text, len(text) - len(text.lstrip()))
+    if routine and _refused_routine(text, routine):
+        return      # PostgreSQL refuses it, so the function is never made
     match = _CREATE_TABLE.match(text)
     if match:
         key = qualified(match.group(1), match.group(2))
@@ -800,10 +935,11 @@ def _statement(state, rel, raw, blank, lines, start, end):
     if _DO.match(text):
         body = dollar_body(original)
         if body is not None:
-            for schemas, spared, roles in _loop_revokes(blank_sql(original[body[0]:body[1]], comments_only=True)):
+            for schemas, spared, only, roles in _loop_revokes(blank_sql(original[body[0]:body[1]], comments_only=True)):
                 for held in state.definitions.values():
                     for function in held.values():
-                        if (schemas is None or function.schema in schemas) and function.name not in spared:
+                        if (schemas is None or function.schema in schemas) and function.name not in spared \
+                                and (only is None or function.name in only):
                             for role in grantees(roles):
                                 function.executable[role] = False
         return
@@ -1071,16 +1207,18 @@ def grantees(roles):
 
 
 def _loop_revokes(body):
-    """[(schemas or None for every schema, names it spares, roles)] for each loop in a DO block's body that revokes
-    EXECUTE from the functions its query finds, one by one (_LOOP). The loop must hold that one statement, and the
-    query read pg_proc (joined to pg_namespace or not) with conditions that only say which functions it touches:
-    their schema, their kind, whether they are security definer, whether a role can still run them, that an
-    extension owns them, and names it leaves out (proname not in (...), proname <> '...'). Any other condition, or
-    anything else in the loop, and the loop is not read: it may revoke from fewer functions than it seems to."""
+    """[(schemas or None for every schema, names it spares, the only names it touches or None, roles)] for each loop
+    in a DO block's body that revokes EXECUTE from the functions its query finds, one by one (_LOOP). The loop must
+    hold that one revoke, beside which it may only grant to roles that are not anon, authenticated or public (the
+    service role, say), and the query read pg_proc (joined to pg_namespace or not) with conditions that only say which
+    functions it touches: their schema, their kind, whether they are security definer, whether a role can still run
+    them, that an extension owns them, names it leaves out (proname not in (...), proname <> '...') and the names it
+    is limited to (proname in (...), proname = '...'). Any other condition, or anything else in the loop, and the loop
+    is not read: it may revoke from fewer functions than it seems to."""
     found = []
     for loop in _LOOP.finditer(body):
         name, query, inside = loop.group(1).lower(), loop.group(2), loop.group(3)
-        execute = _LOOP_EXECUTE.match(inside)
+        execute = _loop_revoke(inside, name)
         head = _LOOP_QUERY.match(query.strip())
         if not execute or not head or execute.group(3).lower() != name:
             continue
@@ -1088,16 +1226,21 @@ def _loop_revokes(body):
             continue        # r.sig must be the column the query names sig
         if not execute.group(4) and head.group(2):
             continue        # a record named, not its column
-        schemas, spared, known = None, set(), True
+        schemas, spared, only, known = None, set(), None, True
         for condition in _split_word(head.group(5) or "", "and"):
             condition = _unwrap(condition)
             schema = re.match(r"^(?:\w+\s*\.\s*)?(?:nspname\s*=\s*'([^']+)'|pronamespace\s*=\s*'([^']+)'\s*::\s*"
                               r"regnamespace(?:\s*::\s*oid)?)$", condition, re.I)
             excluded = re.match(r"^(?:\w+\s*\.\s*)?proname\s*(?:not\s+in\s*\(([^)]*)\)|(?:<>|!=)\s*('[^']*'))$",
                                 condition, re.I)
+            limited = re.match(r"^(?:\w+\s*\.\s*)?proname\s*(?:in\s*\(([^)]*)\)|=\s*('[^']*'))$", condition, re.I)
             if schema:
                 named = {(schema.group(1) or schema.group(2)).lower()}
                 schemas = named if schemas is None else schemas & named
+            elif limited:
+                named = {part.strip().strip("'").lower() for part in (limited.group(1) or limited.group(2)).split(",")
+                         if part.strip()}
+                only = named if only is None else only & named
             elif excluded:
                 spared |= {part.strip().strip("'").lower() for part in (excluded.group(1) or excluded.group(2)).split(",")
                            if part.strip()}
@@ -1115,8 +1258,27 @@ def _loop_revokes(body):
                 known = False
                 break
         if known:
-            found.append((schemas, spared, roles_of(execute.group(2))))
+            found.append((schemas, spared, only, roles_of(execute.group(2))))
     return found
+
+
+_LOOP_GRANT = re.compile(r"^\s*execute\s+format\s*\(\s*'grant\s+(?:execute|all(?:\s+privileges)?)\s+on\s+(?:function|routine)"
+                         r"\s+%s\s+to\s+([^']+?)'\s*,\s*(\w+)(?:\s*\.\s*\w+)?\s*\)\s*$", re.I | re.S)
+
+
+def _loop_revoke(inside, name):
+    """The _LOOP_EXECUTE match of the one revoke a loop's body holds, when everything else in it is a grant on the
+    same function to roles that are not anon, authenticated or public; else None."""
+    revoke = None
+    for statement in (part for part in inside.split(";") if part.strip()):
+        execute = _LOOP_EXECUTE.match(statement + ";")
+        if execute and revoke is None:
+            revoke = execute
+            continue
+        grant = _LOOP_GRANT.match(statement)
+        if not grant or grant.group(2).lower() != name or grantees(roles_of(grant.group(1))):
+            return None
+    return revoke
 
 
 def _split_word(text, word):

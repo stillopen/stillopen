@@ -76,12 +76,12 @@ def run(ctx, spec):
     findings = []
     for rel in events.js_files(ctx):
         tokens = ctx.tokens(rel)
-        for line, shape, what in _js_shapes(tokens):
+        for line, shape, what in _one_per_line(_js_shapes(tokens)):
             findings.append(_finding(ctx, spec, rel, line, shape, what))
     for rel in events.py_files(ctx):
         tree = ctx.py_ast(rel)
         if tree is not None:
-            for line, shape, what in _py_shapes(tree):
+            for line, shape, what in _one_per_line(_py_shapes(tree)):
                 findings.append(_finding(ctx, spec, rel, line, shape, what))
     if not findings:
         missed = events.unparsed(ctx, _LOOK_FOR)
@@ -90,14 +90,32 @@ def run(ctx, spec):
     return finding.from_findings(CHECK_ID, findings, spec["passed_note"])
 
 
+def _one_per_line(found):
+    """One (line, shape, what) for each line and shape, naming every secret there: a finding's id comes from its
+    file, line and shape, so two secrets in one address are one finding ("the secrets a and b"), not two with one
+    id."""
+    grouped = {}
+    for line, shape, what in found:
+        grouped.setdefault((line, shape), []).append(what)
+    out = []
+    for (line, shape), whats in sorted(grouped.items()):
+        whats = sorted(set(whats))
+        if len(whats) > 1 and all(what.startswith("the secret ") for what in whats):
+            names = [what[len("the secret "):] for what in whats]
+            whats = ["the secrets %s and %s" % (", ".join(names[:-1]), names[-1])]
+        out.append((line, shape, " and ".join(whats)))
+    return out
+
+
 def _finding(ctx, spec, rel, line, shape, what):
     here = ctx.location(rel, line)
+    verb = "are" if what.startswith("the secrets ") or " and " in what else "is"
     if shape == "url":
-        text, impact = ("%s is put in a web address" % what,
+        text, impact = ("%s %s put in a web address" % (what, verb),
                         "Web servers, proxies and browsers record full addresses, so the key ends up in their logs")
         actually = "%s puts %s in a URL query string." % (rel, what)
     else:
-        text, impact = ("%s is written to the logs" % what, "Anyone who can read the logs can use it")
+        text, impact = ("%s %s written to the logs" % (what, verb), "Anyone who can read the logs can use it")
         actually = "%s writes %s to the logs." % (rel, what)
     return finding.make_finding(spec, [here], "code", key="%s:%d" % (shape, line),
                                 trace_steps=[trace.step("flaw", text, here), trace.step("impact", impact)],
@@ -129,7 +147,8 @@ def _js_shapes(tokens):
             if jslex.is_punct(tokens[k], "+"):
                 k += 1
             text, secret, env = _js_value(tokens, k)
-            if text and secret and (param != "token" or env) and not _public(text.rsplit(".", 1)[-1]):
+            if text and secret and (param != "token" or env) and not _public(text.rsplit(".", 1)[-1]) \
+                    and not _js_public_alias(tokens, text, k):
                 found.append((token.line, "url", "the secret %s" % text))
         if token.kind == "name" and token.value in _QUERY_KEYS and i + 2 < len(tokens) \
                 and jslex.is_punct(tokens[i + 1], ":") and jslex.is_punct(tokens[i + 2], "{") \
@@ -165,9 +184,33 @@ def _js_param_secret(tokens, param, k, line):
     if not match:
         return []
     text, secret, env = _js_value(tokens, k)
-    if text and secret and (match.group(1).lower() != "token" or env) and not _public(text.rsplit(".", 1)[-1]):
+    if text and secret and (match.group(1).lower() != "token" or env) and not _public(text.rsplit(".", 1)[-1]) \
+            and not _js_public_alias(tokens, text, k):
         return [(line, "url", "the secret %s" % text)]
     return []
+
+
+def _js_public_alias(tokens, name, at):
+    """True when the plain name at tokens[at] is a const holding a public build-time variable, which the bundler
+    puts in the browser's code anyway (const apiKey = process.env.NEXT_PUBLIC_MAPS_KEY, or import.meta.env.VITE_X,
+    with a `|| ''` or `?? ''` fallback or none), and the file binds the name nowhere else."""
+    if "." in name or not (0 <= at < len(tokens)) or tokens[at].value != name:
+        return False
+    match = events.pairs(tokens)
+    value = cfg_004.js_const_value(tokens, match, name, at)
+    if value is None:
+        return False
+    words = [token.value for token in tokens[value[1]:value[2]]]
+    if words[:4] == ["process", ".", "env", "."]:
+        variable, rest = words[4:5], value[1] + 5
+    elif words[:6] == ["import", ".", "meta", ".", "env", "."]:
+        variable, rest = words[6:7], value[1] + 7
+    else:
+        return False
+    tail = tokens[rest:value[2]]
+    fallback = not tail or (len(tail) == 2 and jslex.is_punct(tail[0], "||", "??") and tail[1].kind == "str")
+    return bool(variable) and fallback and _public(variable[0]) \
+        and not _js_bound_elsewhere(tokens, match, name, value[0])
 
 
 def _js_object_secrets(tokens, open_index):

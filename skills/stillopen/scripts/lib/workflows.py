@@ -455,6 +455,17 @@ def always_true(node):
     return not _ONE_EXPRESSION.fullmatch(text)
 
 
+def never_runs(node):
+    """True when an `if:` value is the literal false (`if: false`, `if: ${{ false }}`), so the job or step it is on
+    never runs. A block value, or anything else, may run."""
+    if node is None or node.block is not None:
+        return False
+    text = node.text().strip()
+    if text.startswith("${{") and text.endswith("}}"):
+        text = text[3:-2].strip()
+    return text.lower() == "false"
+
+
 def secret_names(text):
     """Names read as ${{ secrets.NAME }} in a value."""
     return re.findall(r"\$\{\{\s*secrets\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}", text or "")

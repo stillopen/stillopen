@@ -37,6 +37,37 @@ class RuleTest(unittest.TestCase):
                   "requests.get(f'https://api.example/v1?access_token={access_token}')\n")
         self.assertEqual(where(self.check({"a.py": python})), [("a.py", 2), ("a.py", 3)])
 
+    def test_two_secrets_in_one_address_are_one_finding(self):
+        source = ("const url = `https://graph.example/oauth?client_secret=${clientSecret}"
+                  "&access_token=${shortToken}`;\nfetch(url);\n")
+        result = self.check({"a.ts": source})
+        self.assertEqual(where(result), [("a.ts", 1)])
+        self.assertEqual(result["findings"][0]["actually"],
+                         "a.ts puts the secrets clientSecret and shortToken in a URL query string.")
+        python = "requests.get(f'https://api.example/v1?client_secret={client_secret}&access_token={access_token}')\n"
+        result = self.check({"a.py": python})
+        self.assertEqual(where(result), [("a.py", 1)])
+        self.assertEqual(len({f["id"] for f in result["findings"]}), 1)
+
+    def test_a_const_holding_a_public_variable(self):
+        public = {
+            "next": "const apiKey = process.env.NEXT_PUBLIC_MAPS_API_KEY\n",
+            "vite with a fallback": "const apiKey = import.meta.env.VITE_MAPS_API_KEY ?? '';\n",
+        }
+        for name, declared in public.items():
+            with self.subTest(name):
+                source = declared + "fetch(`https://maps.example/v1/geocode?lat=1&apiKey=${apiKey}`);\n"
+                self.assertEqual(self.check({"a.ts": source})["outcome"], "passed")
+        secret = {
+            "a server variable": "const apiKey = process.env.MAPS_API_KEY;\n",
+            "bound again": "let apiKey = process.env.NEXT_PUBLIC_MAPS_API_KEY;\napiKey = getKey();\n",
+            "another fallback": "const apiKey = process.env.NEXT_PUBLIC_MAPS_API_KEY || process.env.MAPS_API_KEY;\n",
+        }
+        for name, declared in secret.items():
+            with self.subTest(name):
+                source = declared + "fetch(`https://maps.example/v1/geocode?lat=1&apiKey=${apiKey}`);\n"
+                self.assertEqual(len(self.check({"a.ts": source})["findings"]), 1)
+
     def test_query_parameters_built_apart(self):
         python = ("import os, urllib.parse, requests\n"
                   "API_KEY = os.environ['DATA_API_KEY']\n"

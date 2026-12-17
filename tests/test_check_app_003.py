@@ -83,7 +83,7 @@ class NextTest(unittest.TestCase):
                      "declare v int;\nbegin\n  select 1 into v from public.reports where id = x for update;\n"
                      "  -- update public.reports set seen = true;\nend;\n$f$;\n"
                      "create function public.touch_report(x uuid) returns void language plpgsql as $$\n"
-                     "begin\n  update public.reports set seen = now() where id = x;\nend;\n$$;\n"
+                     "begin\n  update public.reports set reviewed = true where id = x;\nend;\n$$;\n"
                      "create function public.audit(x uuid) returns void language plpgsql as $$\n"
                      "begin\n  perform public.touch_report(x);\nend;\n$$;\n"
                      "create function public.next_number() returns bigint language sql as $$ "
@@ -836,6 +836,32 @@ class BookkeepingTest(unittest.TestCase):
         for name, body in cases.items():
             with self.subTest(name):
                 self.assertEqual(self.outcome(body), "failed")
+
+    def test_database_functions_that_only_record_a_use(self):
+        stamp = ("create function public.check_key(k text) returns boolean language plpgsql security definer as $$\n"
+                 "declare r record;\nbegin\n  select * into r from private.keys where hash = encode(digest(k, 'sha256'), "
+                 "'hex');\n  if found then\n    perform set_config('request.jwt.claim.sub', r.user_id::text, true);\n"
+                 "    update private.keys set last_used_at = now(), total_requests = coalesce(total_requests, 0) + 1,\n"
+                 "      request_count = request_count + 1 where id = r.id;\n    return true;\n  end if;\n"
+                 "  return false;\nend;\n$$;\n")
+        call = '  await supabaseAdmin.rpc("check_key", { k: "x" });\n'
+        name = "supabase/migrations/20260101000000_keys.sql"
+        self.assertEqual(self.outcome(call, {name: stamp}), "passed")
+        changes = {
+            "another field": "plan = 'pro'",
+            "a timestamp given a value": "last_used_at = k::timestamptz",
+            "a counter raised by more": "total_requests = total_requests + 10",
+            "a counter of something else": "credits = credits + 1",
+            "another perform": None,
+        }
+        for label, assignment in changes.items():
+            with self.subTest(label):
+                if assignment is None:
+                    sql = stamp.replace("perform set_config('request.jwt.claim.sub', r.user_id::text, true)",
+                                        "perform public.audit(r.id)")
+                else:
+                    sql = stamp.replace("last_used_at = now()", assignment)
+                self.assertEqual(self.outcome(call, {name: sql}), "failed")
 
     def test_python_use_times(self):
         app = "from datetime import datetime, timezone\nfrom fastapi import FastAPI\n\napp = FastAPI()\n\n\n"
