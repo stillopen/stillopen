@@ -14,7 +14,9 @@ and imported helpers whose name says they change data. Logging calls do not coun
 
 A change is left out when every request that reaches it has passed a check that a GET from a
 link, a preview, a crawler or another site cannot pass (_behind_a_check), on its path from the
-route: a Stripe webhook's signature check, or Supabase's exchange of a sign-in code for a session
+route: a secret the request carries in a header (routedata.js_secret_gated: a scheduler's Bearer CRON_SECRET,
+checked before the change and failing the request), a Stripe webhook's signature check, or Supabase's exchange of a
+sign-in code for a session
 (lib.routedata.guarded: on every path before the change, and stopping it when it fails), or
 NextAuth's signIn callback, which runs only while a sign-in completes. One finding per route, at
 its first change: high confidence when the change is in the route's own code, medium when it is in
@@ -171,6 +173,8 @@ def _behind_a_check(ctx, item, checks):
     for rel, at in steps:
         if at is None:
             continue
+        if not rel.endswith(".py") and isinstance(at, int) and routedata.js_secret_gated(ctx, rel, at):
+            return True     # a scheduler's secret in a header, which a link cannot send
         if auth and _in_sign_in_callback(ctx, rel, at):
             return True
         for js_guard, py_guard, js_throws, py_throws in present:

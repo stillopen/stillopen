@@ -517,5 +517,47 @@ class RealWorldTest(unittest.TestCase):
         self.assertEqual(self.check({"app/api/notes/route.ts": own, "lib/notes.ts": helper})["outcome"], "passed")
 
 
+class FurtherInTest(unittest.TestCase):
+    """A check of the caller two steps into the handler's own calls counts, and a route that only answers a refusal
+    is not reported."""
+
+    AUTH = ('import { timingSafeEqual } from "node:crypto";\n'
+            "export function isAutomationAuthorized(request: Request) {\n"
+            '  const given = Buffer.from(request.headers.get("authorization") ?? "");\n'
+            "  const want = Buffer.from(`Bearer ${process.env.CRON_SECRET}`);\n"
+            "  return given.length === want.length && timingSafeEqual(given, want);\n}\n")
+    SYNC = ('import { isAutomationAuthorized } from "./route-auth";\n'
+            "export async function handleSync(request: Request) {\n"
+            '%s  await db.from("jobs").insert({ at: 1 });\n  return Response.json({ ok: true });\n}\n')
+    ROUTE = ('import { handleSync } from "../../../../lib/sync";\n'
+             "export async function POST(request: Request) {\n  return handleSync(request);\n}\n")
+
+    def check(self, files):
+        with TempProject(files) as root:
+            return run_check(auth_008, root)["outcome"]
+
+    def test_a_check_two_calls_in(self):
+        guard = '  if (!isAutomationAuthorized(request)) return new Response("no", { status: 401 });\n'
+        files = {"app/api/cron/sync/route.ts": self.ROUTE, "lib/sync.ts": self.SYNC % guard,
+                 "lib/route-auth.ts": self.AUTH}
+        self.assertEqual(self.check(files), "passed")
+        files["lib/sync.ts"] = self.SYNC % ""
+        self.assertEqual(self.check(files), "failed", "no check anywhere on the way")
+
+    def test_a_route_that_only_refuses(self):
+        helper = ("export function methodNotAllowed(allow: string) {\n"
+                  '  return Response.json({ error: "Use " + allow }, { status: 405, headers: { Allow: allow } });\n}\n')
+        refusing = ('import { methodNotAllowed } from "../../../../lib/http";\n'
+                    'export async function GET() {\n  return methodNotAllowed("POST");\n}\n')
+        self.assertEqual(self.check({"app/api/cron/old/route.ts": refusing, "lib/http.ts": helper}), "passed")
+        inline = 'export async function GET() {\n  return new Response("Method not allowed", { status: 405 });\n}\n'
+        self.assertEqual(self.check({"app/api/cron/old/route.ts": inline}), "passed")
+        working = 'export async function GET() {\n  await db.from("jobs").delete();\n  return Response.json({ ok: true });\n}\n'
+        self.assertEqual(self.check({"app/api/cron/old/route.ts": working}), "failed")
+        writing = helper.replace("  return Response.json", '  db.from("log").insert({ at: 1 });\n  return Response.json')
+        self.assertEqual(self.check({"app/api/cron/old/route.ts": refusing, "lib/http.ts": writing}), "failed",
+                         "a refusal that also writes")
+
+
 if __name__ == "__main__":
     unittest.main()

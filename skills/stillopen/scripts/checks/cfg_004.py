@@ -21,7 +21,8 @@
   signing secret. Neither a stack nor a message is reported when it is only sent outside
   production: a ternary's or conditional expression's arm, or what follows && or `and`,
   whose condition reads the environment (NODE_ENV, isDev, settings.DEBUG), or a response
-  under an if that holds only outside production (or after one that returns in production).
+  under an if that holds only outside production (or after one that returns in production). A response reached
+  only after the request has shown a secret in a header is not reported either (routedata.js_secret_gated).
 - debug:
   - Django DEBUG = True in a settings module that is not for development or tests, unless a
     settings module sets it otherwise (at its top level, or under an if for production);
@@ -31,7 +32,7 @@
 import ast
 import re
 
-from lib import events, finding, jslex, trace
+from lib import events, finding, jslex, routedata, trace
 
 CHECK_ID = "CFG-004"
 _METHODS = frozenset(("json", "send", "end", "write"))
@@ -64,7 +65,9 @@ def run(ctx, spec):
         tokens = ctx.tokens(rel)
         if jslex.has_directive(tokens, "use client") or _client_path(rel):
             continue
-        findings.extend(_findings(ctx, spec, rel, "message", _js_leaks(tokens, classes | _framework_classes(tokens))))
+        leaks = [(line, what) for line, what in _js_leaks(tokens, classes | _framework_classes(tokens))
+                 if not _behind_a_secret(ctx, rel, tokens, line)]
+        findings.extend(_findings(ctx, spec, rel, "message", leaks))
     overridden = debug_overridden(ctx)
     for rel in events.py_files(ctx):
         tree = ctx.py_ast(rel)
@@ -81,6 +84,13 @@ def run(ctx, spec):
 
 
 MAX_LOCATIONS = 10
+
+
+def _behind_a_secret(ctx, rel, tokens, line):
+    """True when the response on a line is reached only by a request that showed a secret (routedata.js_secret_gated):
+    a scheduler's or another server's call proven with a shared secret, whose holder already runs the code."""
+    at = next((i for i, token in enumerate(tokens) if token.line == line), None)
+    return at is not None and routedata.js_secret_gated(ctx, rel, at)
 
 
 def _findings(ctx, spec, rel, shape, found):

@@ -452,5 +452,26 @@ class FrameworkErrorTest(unittest.TestCase):
         with TempProject({"src/webhook.ts": other}) as root:
             self.assertEqual(run_check(cfg_004, root)["outcome"], "failed", "an HttpError the analysis cannot place")
 
+class SecretGateTest(unittest.TestCase):
+    """Error text sent only to a caller that showed a secret (a scheduler's Bearer CRON_SECRET) is left out: the
+    holder of the secret already runs the code."""
+
+    BODY = ("  try {\n    return Response.json(await load());\n  } catch (err) {\n"
+            "    return Response.json({ error: err.message }, { status: 500 });\n  }\n}\n")
+    GATE = ('  if (req.headers.get("authorization") !== `Bearer ${process.env.CRON_SECRET}`) {\n'
+            '    return new Response("no", { status: 401 });\n  }\n')
+
+    def outcome(self, text):
+        with TempProject({ROUTE: text}) as root:
+            return run_check(cfg_004, root)["outcome"]
+
+    def test_behind_a_secret(self):
+        head = "export async function GET(req: Request) {\n"
+        self.assertEqual(self.outcome(head + self.GATE + self.BODY), "passed")
+        self.assertEqual(self.outcome(head + self.BODY), "failed")
+        self.assertEqual(self.outcome(head + self.GATE.replace("!==", "===") + self.BODY), "failed",
+                         "an if that leaves on a match")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -8206,3 +8206,253 @@ def _middleware_names(ctx):
                     names.add(_name(node.args[0]))
         return names
     return _cached(ctx, "middleware_names", build)
+
+
+# A gate on a secret the request must carry (js_secret_gated): a scheduler's or another server's call proves itself
+# with a shared secret in a header (Authorization: Bearer CRON_SECRET, x-cron-secret), which a link, a preview, a
+# crawler or another site's page cannot send.
+
+_SECRET_COMPARES = frozenset(("timingSafeEqual", "safeEqual", "secureCompare", "constantTimeEqual",
+                              "timingSafeCompare", "safeCompare"))
+_SECRET_HOLDERS = frozenset(("secret", "key", "token", "password", "apikey", "auth", "authorization"))
+_SECRET_CHECK_DEPTH = 2
+
+
+def js_secret_gated(ctx, rel, site):
+    """True when tokens[site] of rel runs only after the request has shown a secret. In a function holding it, at
+    that function's top level and before the statement that holds it, one of:
+
+    - an if whose condition fails the request on a missing or wrong secret, and whose branch leaves the function on
+      every path (a return, or a throw): a header or value compared with !== or != to a Bearer string or a secret
+      (`auth !== \\`Bearer ${process.env.CRON_SECRET}\\``), a negated timing-safe comparison, or a negated call of a
+      function of the project that makes such a comparison (`!isAuthorizedCron(req)`). Every term joined by || must
+      test for a failure in this way (a missing secret, `!process.env.CRON_SECRET`, is one); a condition joined by &&
+      is not read, since it may skip the check (only in production, say);
+    - a name given the result of such a function, then tested by an if whose branch leaves the function
+      (`const denied = validateCronRequest(req); if (denied) return denied;`);
+    - a call of such a function, on its own, whose code throws (`await verifyVercelSignature(req);`).
+
+    A route handler passed to a wrapper (`export const GET = withCron(async () => ...)`) counts when the wrapper's
+    code calls such a function. The functions are those of the project, bound as the language binds them, followed
+    _SECRET_CHECK_DEPTH steps."""
+    tokens = ctx.tokens(rel)
+    match = events.pairs(tokens)
+    enclosing = _js_enclosing(ctx, rel, site)
+    for _name, span, _kind in enclosing:
+        if _js_gate_before(ctx, rel, tokens, match, span, site):
+            return True
+    if enclosing:
+        start = enclosing[-1][1][0]
+        if start + 1 < len(tokens) and tokens[start].kind == "name" and jslex.is_punct(tokens[start + 1], "("):
+            return _js_wrapper_gates(ctx, rel, tokens, start)        # the handler is the call: withCron(...)
+        paren = events.enclosing(tokens, match, start - 1) if start > 0 else None
+        if paren is not None and paren >= 1 and jslex.is_punct(tokens[paren], "(") and tokens[paren - 1].kind == "name":
+            return _js_wrapper_gates(ctx, rel, tokens, paren - 1)    # the handler is passed to it
+    return False
+
+
+def _js_gate_before(ctx, rel, tokens, match, span, site, lo=None, hi=None, results=None):
+    """True when a statement before tokens[site], in the block that holds it (the function's top level, then a try,
+    a plain block or an if's or else's branch holding it, in turn), is a gate (js_secret_gated). A statement
+    earlier in the same block runs on every path to the site."""
+    results = set() if results is None else results
+    k, hi = (span[0] if lo is None else lo), (span[1] if hi is None else hi)
+    while k < hi:
+        end = max(_js_statement_end(tokens, match, k, hi), k + 1)
+        token = tokens[k]
+        if k <= site < end:
+            for a, b in _js_blocks(tokens, match, k, end):
+                if a <= site < b:
+                    return _js_gate_before(ctx, rel, tokens, match, span, site, a, b, results)
+            return False
+        if token.value == "if" and token.kind == "name" and _js_paren(tokens, match, k + 1):
+            a, b = k + 2, match[k + 1]
+            if _js_exit(tokens, match, match[k + 1] + 1, span) in ("return", "throw") and (
+                    _js_failure_test(ctx, rel, tokens, match, a, b)
+                    or (results and set(_js_free_words(tokens, a, b)) & results)):
+                return True
+        elif token.value in ("const", "let", "var") and token.kind == "name" and k + 3 < end \
+                and tokens[k + 1].kind == "name" and jslex.is_punct(tokens[k + 2], "="):
+            call = _js_first_call(tokens, k + 3, end)
+            if call and _js_secret_check(ctx, rel, tokens, *call)[0]:
+                results.add(tokens[k + 1].value)
+        else:
+            call = _js_first_call(tokens, k, end)
+            if call and call[2] in (k, k + 1) and all(t.value != "=" for t in tokens[k:call[2]]):
+                is_check, throws = _js_secret_check(ctx, rel, tokens, *call)
+                if is_check and throws:
+                    return True
+        k = end
+    return False
+
+
+def _js_blocks(tokens, match, k, end):
+    """(start, end) of the inside of each block a statement at tokens[k] holds directly: a plain block, a try's
+    block (not its catch or finally, which run on a failure), and the branches of an if and its else."""
+    token = tokens[k]
+    if jslex.is_punct(token, "{") and k in match:
+        return [(k + 1, match[k])]
+    if token.value == "try" and k + 1 < end and jslex.is_punct(tokens[k + 1], "{") and (k + 1) in match:
+        return [(k + 2, match[k + 1])]
+    blocks = []
+    while token.value == "if" and _js_paren(tokens, match, k + 1):
+        then = match[k + 1] + 1
+        if then < end and jslex.is_punct(tokens[then], "{") and then in match:
+            blocks.append((then + 1, match[then]))
+            after = match[then] + 1
+        else:
+            break
+        if after < end and tokens[after].value == "else":
+            nxt = after + 1
+            if nxt < end and jslex.is_punct(tokens[nxt], "{") and nxt in match:
+                blocks.append((nxt + 1, match[nxt]))
+                break
+            k, token = nxt, tokens[nxt] if nxt < end else token
+            continue
+        break
+    return blocks
+
+
+def _js_first_call(tokens, a, b):
+    """(name, receiver chain, index of the name) of the first call in tokens[a:b] past an await, else None."""
+    k = a
+    while k < b and tokens[k].value == "await":
+        k += 1
+    for j in range(k, b - 1):
+        if tokens[j].kind == "name" and jslex.is_punct(tokens[j + 1], "("):
+            chain, m = [], j - 1
+            while m >= 1 and jslex.is_punct(tokens[m], ".", "?.") and tokens[m - 1].kind == "name":
+                chain.insert(0, tokens[m - 1].value)
+                m -= 2
+            return tokens[j].value, tuple(chain), j
+        if tokens[j].kind == "name" and tokens[j].value not in ("await", "new", "void") \
+                and not jslex.is_punct(tokens[j + 1], "."):
+            return None
+    return None
+
+
+def _js_free_words(tokens, a, b):
+    return [t.value for i, t in enumerate(tokens[a:b], a) if t.kind == "name"
+            and not (i > 0 and jslex.is_punct(tokens[i - 1], ".", "?."))]
+
+
+def _js_split_top(tokens, match, a, b, op):
+    """Parts of tokens[a:b] split at `op` outside brackets, as (start, end) pairs."""
+    parts, start, k = [], a, a
+    while k < b:
+        token = tokens[k]
+        if token.kind == "punct" and token.value in jslex.OPEN and k in match:
+            k = match[k] + 1
+            continue
+        if jslex.is_punct(token, op):
+            parts.append((start, k))
+            start = k + 1
+        k += 1
+    parts.append((start, b))
+    return parts
+
+
+def _js_strip_parens(tokens, match, a, b):
+    while a < b and jslex.is_punct(tokens[a], "(") and match.get(a) == b - 1:
+        a, b = a + 1, b - 1
+    return a, b
+
+
+def _js_failure_test(ctx, rel, tokens, match, a, b):
+    """True when the condition tokens[a:b] holds only when the request failed to show a secret (js_secret_gated)."""
+    if len(_js_split_top(tokens, match, a, b, "&&")) > 1:
+        return False
+    terms = [_js_strip_parens(tokens, match, *part) for part in _js_split_top(tokens, match, a, b, "||")]
+    secret_seen = False
+    for s, e in terms:
+        if s >= e:
+            return False
+        if jslex.is_punct(tokens[s], "!"):
+            inner = _js_strip_parens(tokens, match, s + 1, e)
+            call = _js_first_call(tokens, *inner)
+            if call and (call[0] in _SECRET_COMPARES or _js_secret_check(ctx, rel, tokens, *call)[0]):
+                secret_seen = True
+            continue        # !authHeader, !process.env.CRON_SECRET: a missing value fails the request too
+        if _js_mismatch(tokens, match, s, e):
+            # a !== or != fails the request on a mismatch (a length too); one between the request and a secret
+            # (a Bearer string, CRON_SECRET) is the secret's own test
+            secret_seen = secret_seen or _js_compares_secret(tokens, s, e)
+            continue
+        return False
+    return secret_seen
+
+
+def _js_mismatch(tokens, match, s, e):
+    """True for one comparison with !== or != at the top level of tokens[s:e]."""
+    ops = [k for k in range(s, e) if jslex.is_punct(tokens[k], "!==", "!=")]
+    return len(ops) == 1 and len(_js_split_top(tokens, match, s, e, tokens[ops[0]].value)) == 2
+
+
+def _js_compares_secret(tokens, s, e):
+    """True when tokens[s:e] set a secret against the request's credential: one side is a secret (a Bearer string, a
+    name with secret in it, CRON_SECRET or cronSecret, or an environment value named for a secret, key, token or
+    password: process.env.INTERNAL_API_KEY), and the other reads the header that carries it (headers.get(...),
+    authHeader, an Authorization header, x-cron-secret, x-api-key) or is a Bearer string. A token checked for being a
+    string, or an id compared with another, is not one."""
+    words, strings = set(), []
+    for t in tokens[s:e]:
+        if t.kind == "name":
+            words |= set(events.words(t.value))
+        elif t.kind == "str":
+            strings.append(t.value.strip().lower())
+    bearer = any(value.startswith("bearer") for value in strings)
+    env_secret = any(tokens[k].value == "env" and k + 2 < e and jslex.is_punct(tokens[k + 1], ".")
+                     and set(events.words(tokens[k + 2].value)) & {"secret", "key", "token", "password", "apikey"}
+                     for k in range(s, e))
+    header = any(value == "authorization" or (value.startswith("x-") and set(value[2:].split("-")) & _SECRET_HOLDERS)
+                 for value in strings)
+    secret_side = bearer or "secret" in words or env_secret
+    request_side = bearer or header or bool(words & {"headers", "header", "authorization"})
+    return secret_side and request_side
+
+
+def _js_secret_check(ctx, rel, tokens, name, chain, at, depth=0):
+    """(compares a secret, throws) for the project's functions a call reaches: a timing-safe comparison, or a
+    comparison (===, !==, ==, !=) of a secret with something the request carries, in its code or in a function it
+    calls, _SECRET_CHECK_DEPTH steps in."""
+    if name in _SECRET_COMPARES:
+        return True, False
+    key = ("js_secret_check", rel, name, tuple(chain), at if chain else None, depth)
+    return _cached(ctx, key, lambda: _js_secret_check_build(ctx, rel, name, chain, at, depth))
+
+
+def _js_secret_check_build(ctx, rel, name, chain, at, depth):
+    found, throws = False, False
+    for other, language, body in events.resolve(ctx, rel, name, chain, at, guess=False):
+        if language != "js":
+            continue
+        other_tokens = ctx.tokens(other)
+        start, end = body
+        throws = throws or any(t.kind == "name" and t.value == "throw" for t in other_tokens[start:end])
+        for k in range(start, min(end, len(other_tokens))):
+            token = other_tokens[k]
+            if token.kind == "name" and token.value in _SECRET_COMPARES and k + 1 < end \
+                    and jslex.is_punct(other_tokens[k + 1], "("):
+                found = True
+            elif jslex.is_punct(token, "===", "!==", "==", "!=") and _js_compares_secret(
+                    other_tokens, max(start, k - 12), min(end, k + 12)):
+                found = True
+        if not found and depth + 1 < _SECRET_CHECK_DEPTH:
+            for inner, inner_chain, k in events.js_call_sites(other_tokens, start, end):
+                if _js_secret_check(ctx, other, other_tokens, inner, inner_chain, k, depth + 1)[0]:
+                    found = True
+                    break
+    return found, throws
+
+
+def _js_wrapper_gates(ctx, rel, tokens, at):
+    """True when the wrapper named at tokens[at], which a route handler is passed to (withCron(async () => {...})),
+    calls a secret check (_js_secret_check) in its code."""
+    for other, language, body in events.resolve(ctx, rel, tokens[at].value, (), at, guess=False):
+        if language != "js":
+            continue
+        other_tokens = ctx.tokens(other)
+        for inner, inner_chain, k in events.js_call_sites(other_tokens, *body):
+            if _js_secret_check(ctx, other, other_tokens, inner, inner_chain, k)[0]:
+                return True
+    return False

@@ -1081,5 +1081,80 @@ class MirroredAnswerTest(unittest.TestCase):
                 self.assertEqual(self.outcome(body), "failed")
 
 
+class SecretGateTest(unittest.TestCase):
+    """A change a request reaches only after showing a secret in a header (a scheduler's Bearer CRON_SECRET) is left
+    out: a link, a preview, a crawler or another site's page cannot send it."""
+
+    WRITE = '  await supabaseAdmin.from("jobs").update({ done: true }).eq("id", 1);\n'
+    INLINE = ('  const auth = req.headers.get("authorization");\n'
+              '  if (!process.env.CRON_SECRET || auth !== `Bearer ${process.env.CRON_SECRET}`) {\n'
+              '    return Response.json({ error: "Unauthorized" }, { status: 401 });\n  }\n')
+    HELPERS = {"lib/cron.ts": (
+        'import { timingSafeEqual } from "node:crypto";\n'
+        "export function isAuthorizedCron(req: Request) {\n"
+        '  const given = Buffer.from(req.headers.get("authorization") ?? "");\n'
+        "  const want = Buffer.from(`Bearer ${process.env.CRON_SECRET}`);\n"
+        "  return given.length === want.length && timingSafeEqual(given, want);\n}\n"
+        "export function validateCronRequest(req: Request) {\n"
+        '  if (req.headers.get("authorization") !== `Bearer ${process.env.CRON_SECRET}`) {\n'
+        '    return Response.json({ error: "Unauthorized" }, { status: 401 });\n  }\n  return null;\n}\n'
+        "export async function verifyCron(req: Request) {\n"
+        '  if (req.headers.get("authorization") !== `Bearer ${process.env.CRON_SECRET}`) throw new Error("no");\n}\n'
+        "export const withCron = (handler) => async (req: Request) => {\n"
+        "  await verifyCron(req);\n  return handler(req);\n};\n")}
+    IMPORT = 'import { isAuthorizedCron, validateCronRequest, verifyCron } from "../../../lib/cron";\n'
+
+    def outcome(self, body, route=None):
+        files = next_route(body, extra=self.HELPERS)
+        if route is not None:
+            files["app/api/thing/route.ts"] = route
+        else:
+            files["app/api/thing/route.ts"] = self.IMPORT + files["app/api/thing/route.ts"]
+        with TempProject(files) as root:
+            return run_check(app_003, root)["outcome"]
+
+    def test_a_gate_before_the_change(self):
+        cases = {
+            "inline": self.INLINE + self.WRITE,
+            "a helper that compares safely": ('  if (!isAuthorizedCron(req)) return new Response("no", { status: 401 });\n'
+                                              + self.WRITE),
+            "a helper's answer kept in a name": "  const denied = validateCronRequest(req);\n  if (denied) return denied;\n"
+                                                + self.WRITE,
+            "a helper that throws": "  await verifyCron(req);\n" + self.WRITE,
+            "inside a try": ("  try {\n" + self.INLINE.replace("\n  ", "\n    ") + "  " + self.WRITE
+                             + '  } catch (e) {\n    return new Response("err", { status: 500 });\n  }\n'),
+            "a custom header": ('  if (req.headers.get("x-cron-secret") !== process.env.CRON_SECRET) {\n'
+                                '    return new Response("no", { status: 401 });\n  }\n' + self.WRITE),
+        }
+        for name, body in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.outcome(body), "passed")
+        wrapped = (ADMIN.replace("export const supabaseAdmin", "const supabaseAdmin")
+                   + 'import { withCron } from "../../../lib/cron";\n'
+                   "export const GET = withCron(async (req: Request) => {\n" + self.WRITE
+                   + "  return Response.json({ ok: true });\n});\n")
+        self.assertEqual(self.outcome("", route=wrapped), "passed")
+
+    def test_anything_else_is_a_change(self):
+        cases = {
+            "the if leaves on a match": ('  if (req.headers.get("authorization") === `Bearer ${process.env.CRON_SECRET}`) {\n'
+                                         "    return Response.json({ ok: true });\n  }\n" + self.WRITE),
+            "checked only in production": (
+                '  if (process.env.NODE_ENV === "production" && req.headers.get("authorization") !== '
+                '`Bearer ${process.env.CRON_SECRET}`) {\n    return new Response("no", { status: 401 });\n  }\n'
+                + self.WRITE),
+            "after the change": self.WRITE + self.INLINE,
+            "no secret": '  if (!req.headers.get("x-request-id")) {\n    return new Response("no", { status: 400 });\n  }\n'
+                         + self.WRITE,
+            "the if does not leave": ('  if (req.headers.get("authorization") !== `Bearer ${process.env.CRON_SECRET}`) {\n'
+                                      '    console.warn("bad cron");\n  }\n' + self.WRITE),
+            "in a branch the change is not in": (
+                '  if (req.method === "POST") {\n' + self.INLINE.replace("\n  ", "\n    ") + "  }\n" + self.WRITE),
+        }
+        for name, body in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.outcome(body), "failed")
+
+
 if __name__ == "__main__":
     unittest.main()

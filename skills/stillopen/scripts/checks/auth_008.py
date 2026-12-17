@@ -295,6 +295,8 @@ def _js_evidence(tokens, start, end):
 
 def _js_unguarded(ctx, rel, middleware, tokens, path, method, body):
     start, end = body
+    if _js_refusal_only(ctx, rel, tokens, body):
+        return None
     proven, webhook = _js_evidence(tokens, start, end)
     if webhook or any(token.kind == "str" and events.STRIPE_EVENT.match(token.value)
                       for token, i in events.js_compared(tokens) if start <= i < end):
@@ -316,7 +318,7 @@ def _js_unguarded(ctx, rel, middleware, tokens, path, method, body):
     # the analysis cannot read.
     writes += [call for call in _js_data_calls(ctx, rel, tokens, start, end) if call[0] not in followed]
     if not proven:
-        proven = _js_wrapper_proves(ctx, rel, tokens, body)
+        proven = _js_wrapper_proves(ctx, rel, tokens, body) or _js_calls_prove(ctx, rel, tokens, body)
     if proven:
         return None
     reason = _classify(path, method, _writes(writes))
@@ -365,6 +367,81 @@ def _js_wrapper_proves(ctx, rel, tokens, body):
                         and jslex.is_punct(other_tokens[k + 1], ",", ")"):
                     queue.append((other, token.value, k, depth + 1))    # a function handed to another one
     return False
+
+
+_REFUSALS = frozenset(("401", "403", "404", "405", "410"))
+_RESPONSE_BUILDERS = frozenset(("json", "Response", "NextResponse", "text", "status", "send", "end", "redirect"))
+
+
+def _js_refusal_only(ctx, rel, tokens, body):
+    """True when a handler does nothing but answer a fixed refusal: its one statement returns a response with a 4xx
+    status (new Response(..., { status: 405 }), NextResponse.json(..., { status: 405 })), or returns a call of a
+    function of the project whose code only builds such a response (cronMethodNotAllowed(action)), judged by that
+    code, not its name. Such a route does nothing for whoever calls it."""
+    start, end = body
+    k = start + 1 if start < end and tokens[start].value == "return" else start
+    stop = end - 1 if end - 1 > k and jslex.is_punct(tokens[end - 1], ";") else end
+    if stop <= k:
+        return False
+    if any(jslex.is_punct(token, ";") for token in tokens[k:stop]):
+        return False        # more than one statement
+    if _js_refuses(tokens, k, stop):
+        return True
+    if tokens[k].kind != "name" or k + 1 >= stop or not jslex.is_punct(tokens[k + 1], "(") \
+            or jslex.matching(tokens, k + 1) != stop - 1:
+        return False
+    bodies = events.resolve(ctx, rel, tokens[k].value, (), k, guess=False)
+    return bool(bodies) and all(
+        language == "js" and _js_refuses(ctx.tokens(other), *other_body)
+        and not _js_data_calls(ctx, other, ctx.tokens(other), *other_body)
+        and not _js_ai_calls(ctx, other, ctx.tokens(other), *other_body)
+        for other, language, other_body in bodies)
+
+
+def _js_refuses(tokens, start, end):
+    """True when tokens[start:end] build a response with a 4xx refusal status and call nothing but response builders."""
+    status = any(token.kind == "num" and token.value in _REFUSALS for token in tokens[start:end])
+    calls = [tokens[i - 1].value for i in range(max(start, 1), end)
+             if jslex.is_punct(tokens[i], "(") and tokens[i - 1].kind == "name"]
+    return status and all(name in _RESPONSE_BUILDERS for name in calls)
+
+
+_CALL_DEPTH = 3            # steps from a handler's own calls to the function that checks the caller
+
+
+def _js_calls_prove(ctx, rel, tokens, body):
+    """True when a function the handler's own code calls establishes the caller further in than the one step read
+    above: a route that hands the request to handleSync(request), which answers 401 unless isAutomationAuthorized
+    compares a bearer token with timingSafeEqual. Up to _CALL_DEPTH steps from the handler, each call bound as the
+    language binds it (events.resolve, no guess by name), _WRAPPER_BODIES functions at most."""
+    queue, seen = [(rel, name, chain, k, 1) for name, chain, k in events.js_call_sites(tokens, *body)], set()
+    while queue:
+        file, name, chain, at, depth = queue.pop(0)
+        for other, language, other_body in events.resolve(ctx, file, name, chain, at, guess=False):
+            mark = (other, tuple(other_body))
+            if language != "js" or mark in seen:
+                continue
+            seen.add(mark)
+            other_tokens = ctx.tokens(other)
+            if _js_evidence(other_tokens, *other_body)[0]:
+                return True
+            if depth + 1 > _CALL_DEPTH or len(seen) >= _WRAPPER_BODIES:
+                continue
+            queue += [(other, inner, inner_chain, k, depth + 1)
+                      for inner, inner_chain, k in events.js_call_sites(other_tokens, *other_body)
+                      if not _looks_up_a_given_user(other_tokens, inner, k)]
+    return False
+
+
+def _looks_up_a_given_user(tokens, name, at):
+    """True for a call of an identity function given an id from elsewhere and nothing of the caller's own
+    (validateUserIdentity(userId, isAuthenticated)): it checks a user the request names, so whatever it does inside
+    proves nothing about who is calling, as auth_call() already reads such a call."""
+    if not set(events.words(name)) & _AUTH_NOUNS or at + 1 >= len(tokens) or not jslex.is_punct(tokens[at + 1], "("):
+        return False
+    close = jslex.matching(tokens, at + 1)
+    args = {word for t in tokens[at + 2:close] if t.kind == "name" for word in events.words(t.value)}
+    return bool(args & {"id", "ids", "uid", "slug"}) and not args & _CALLER_WORDS
 
 
 def _public(path):
