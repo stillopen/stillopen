@@ -1,7 +1,8 @@
 """SQL migrations read in order, as the database checks need them.
 
 files() finds them, from exactly one source: the SQL files of any migrations/ folder (an archive
-folder inside supabase/migrations aside, which the Supabase CLI never applies); else, for
+folder inside supabase/migrations aside, which the Supabase CLI never applies, and the folders a
+wrangler config gives a Cloudflare D1 database, which are SQLite: d1_folders); else, for
 a project that keeps its migrations in one file, supabase/migrations.sql; else
 supabase/schema.sql. Loose SQL files are never combined, so their names cannot change what is
 read. Recon and every check read the same list.
@@ -32,10 +33,12 @@ semicolon (statements()). closing() says what one statement takes away, for DB-0
 result is cached per context, since several checks read it.
 """
 import bisect
+import json
+import posixpath
 import re
 import weakref
 
-from . import events
+from . import events, supabase_config
 
 _DOLLAR = re.compile(r"\$([A-Za-z_][A-Za-z0-9_]*)?\$")
 NAME = r'(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_$]*)'
@@ -153,6 +156,8 @@ def files(ctx):
         return list(cached)
     found = sorted(rel for rel in ctx.files if rel.endswith(".sql") and "migrations/" in "/" + rel
                    and not events.is_test(rel) and not _below_supabase_migrations(rel))
+    d1 = d1_folders(ctx)
+    found = [rel for rel in found if not any(rel.startswith(folder + "/") for folder in d1)]
     for name in SINGLE_FILES if not found else ():
         single = sorted(rel for rel in ctx.files if ("/" + rel).endswith("/supabase/" + name)
                         and not events.is_test(rel))
@@ -172,6 +177,76 @@ def _below_supabase_migrations(rel):
     path = "/" + rel
     at = path.rfind("/supabase/migrations/")
     return at >= 0 and "/" in path[at + len("/supabase/migrations/"):]
+
+
+_WRANGLER = re.compile(r"(?:^|/)wrangler(?:\.[A-Za-z0-9_-]+)?\.(?:toml|jsonc?)$")
+_D1_TABLE = re.compile(r"^\s*\[\[\s*(?:env\.[A-Za-z0-9_-]+\.)?d1_databases\s*\]\]\s*(?:#.*)?$")
+_TOML_HEADER = re.compile(r"^\s*\[")
+_MIGRATIONS_DIR = re.compile(r"""migrations_dir\s*[=:]\s*["']([^"']+)["']""")
+_D1_INLINE = re.compile(r"d1_databases\s*=\s*\[(.*?)\]", re.S)
+_TRAILING_COMMA = re.compile(r",(\s*[}\]])")
+
+
+def d1_folders(ctx):
+    """The folders that hold Cloudflare D1 migrations, which are SQLite, not Postgres: each migrations_dir a wrangler
+    config (wrangler.toml, wrangler.json, wrangler.jsonc, and their variants such as wrangler.production.jsonc) gives
+    a d1_databases entry, at its top level or under an env, and `migrations` beside the config for an entry that
+    names none, as wrangler does. Paths are taken from the config's folder."""
+    folders = set()
+    for rel in ctx.files:
+        if not _WRANGLER.search(rel) or events.is_test(rel):
+            continue
+        try:
+            text = ctx.read(rel)
+        except (OSError, ValueError):
+            continue
+        base = posixpath.dirname(rel)
+        named = _d1_toml(text) if rel.endswith(".toml") else _d1_json(text)
+        for folder in named:
+            folders.add(posixpath.normpath(posixpath.join(base, folder.strip("/"))))
+    return folders
+
+
+def _d1_toml(text):
+    found, entry = [], None
+    for line in text.splitlines():
+        if _D1_TABLE.match(line):
+            if entry is not None:
+                found.append(entry or "migrations")
+            entry = ""
+        elif _TOML_HEADER.match(line) and entry is not None:
+            found.append(entry or "migrations")
+            entry = None
+        elif entry is not None:
+            named = _MIGRATIONS_DIR.search(line.split("#", 1)[0])
+            if named:
+                entry = named.group(1)
+    if entry is not None:
+        found.append(entry or "migrations")
+    for inline in _D1_INLINE.finditer(text):         # d1_databases = [ { binding = "DB", migrations_dir = "x" } ]
+        for table in re.findall(r"\{([^}]*)\}", inline.group(1)):
+            named = _MIGRATIONS_DIR.search(table)
+            found.append(named.group(1) if named else "migrations")
+    return found
+
+
+def _d1_json(text):
+    try:
+        data = json.loads(_TRAILING_COMMA.sub(r"\1", supabase_config.strip_comments(text)))
+    except ValueError:
+        return []
+    found, stack = [], [data]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key == "d1_databases" and isinstance(value, list):
+                    found += [entry.get("migrations_dir") or "migrations" for entry in value if isinstance(entry, dict)]
+                else:
+                    stack.append(value)
+        elif isinstance(node, list):
+            stack.extend(node)
+    return [folder for folder in found if isinstance(folder, str)]
 
 
 def version(rel):

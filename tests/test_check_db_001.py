@@ -131,6 +131,28 @@ class OneFileTest(unittest.TestCase):
         self.assertEqual(found, ["prisma/migrations/20250101000000_init/migration.sql",
                                  "supabase/migrations/00000000000000_schema.sql"])
 
+    def test_cloudflare_d1_migrations_are_not_read(self):
+        """Found on a held-out repository: SQLite migrations for a Cloudflare D1 database, read as if they were Postgres,
+        reported 36 tables without row-level security, which D1 does not have. The folders a wrangler config gives a
+        D1 database (migrations_dir, or `migrations` beside the config when it names none) are left out."""
+        supabase = {"supabase/migrations/20250101000000_init.sql": "create table public.a (id int);"}
+        jsonc = ('{\n  // the app database\n  "d1_databases": [\n    { "binding": "APP_DB", '
+                 '"migrations_dir": "cloudflare/migrations/data", },\n  ],\n}\n')
+        found, _state = self.files_of(dict(supabase, **{
+            "wrangler.jsonc": jsonc, "cloudflare/migrations/data/0001_init.sql": "create table users (id integer);"}))
+        self.assertEqual(found, ["supabase/migrations/20250101000000_init.sql"])
+        toml = '[[d1_databases]]\nbinding = "DB"\ndatabase_name = "app"\n\n[[env.production.d1_databases]]\n' \
+               'binding = "DB"\nmigrations_dir = "db/d1" # SQLite\n\n[vars]\nX = "1"\n'
+        found, _state = self.files_of(dict(supabase, **{
+            "worker/wrangler.toml": toml, "worker/migrations/0001.sql": "create table t (id integer);",
+            "worker/db/d1/0001.sql": "create table u (id integer);"}))
+        self.assertEqual(found, ["supabase/migrations/20250101000000_init.sql"])
+        self.assertEqual(self.files_of({"migrations/0001_init.sql": "create table public.a (id int);"})[0],
+                         ["migrations/0001_init.sql"], "no wrangler config: a migrations folder is read")
+        self.assertEqual(self.files_of({"migrations/0001_init.sql": "create table public.a (id int);",
+                                        "wrangler.toml": 'name = "site"\n[vars]\nA = "1"\n'})[0],
+                         ["migrations/0001_init.sql"], "a wrangler config without D1 leaves it alone")
+
     def test_a_stale_dump_does_not_mask_a_later_migration(self):
         """Found in review: a schema dump beside the folder was replayed after it and turned row-level security back
         on, which a later migration had turned off. Only the folder is read."""
