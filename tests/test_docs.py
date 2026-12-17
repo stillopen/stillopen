@@ -249,6 +249,54 @@ class ImagesTest(unittest.TestCase):
         self.assertEqual(alt_of(readme, "docs/assets/pipeline-light.png"), readme_assets.pipeline_alt(counts()))
         self.assertIn('srcset="docs/assets/pipeline-dark.png"', readme)
 
+    def test_the_measurements_draw_every_bar(self):
+        findings, true, false = readme_assets.MEASURED_ALL
+        for theme in ("dark", "light"):
+            with self.subTest(theme=theme):
+                text = visible(readme_assets.measured_html(theme))
+                for check, what, count, t, f in readme_assets.MEASURED:
+                    self.assertIn("%s %s" % (check, what), text)
+                    self.assertIn("%d%% %d findings" % (round(100.0 * t / (t + f)), count), text)
+                self.assertIn("every check: %d%%" % round(100.0 * true / (true + false)), text)
+                self.assertIn("%s findings labelled" % format(findings, ","), text)
+
+    def test_the_measurements_alt_and_table_match_the_chart(self):
+        readme = read("README.md")
+        self.assertEqual(alt_of(readme, "docs/assets/measured-light.png"), readme_assets.measured_alt())
+        self.assertIn('srcset="docs/assets/measured-dark.png"', readme)
+        measured = section(readme, "Measured on public code")
+        for check, what, count, t, f in readme_assets.MEASURED:
+            self.assertIn("| %s | %s | %d | %d%% |" % (check, what, count, round(100.0 * t / (t + f))), measured)
+        findings, true, false = readme_assets.MEASURED_ALL
+        self.assertIn("| Every check | | %s | %d%% |" % (format(findings, ","), round(100.0 * true / (true + false))),
+                      measured)
+        self.assertIn("%s labelled findings" % format(findings, ","), measured)
+
+    def test_the_attack_chart_counts_the_rules_tactic_by_tactic(self):
+        data = readme_assets.attack_counts()
+        self.assertEqual(data["rules"], counts()["rules"])
+        self.assertGreaterEqual(readme_assets.ATTACK_SCALE, max(count for count, _found in data["tactics"].values()))
+        for theme in ("dark", "light"):
+            with self.subTest(theme=theme):
+                text = visible(readme_assets.attack_html(theme, data))
+                names = [name for _key, name in readme_assets.ATTACK_TACTICS]
+                self.assertTrue(in_order(text, names), text)
+                bars = []          # the counts are drawn last, over the grid, in the tactics' order
+                for key, name in readme_assets.ATTACK_TACTICS:
+                    count, found = data["tactics"][key]
+                    bars.append(str(count) if count else "no rules")
+                    for technique, _rules in found[:2]:
+                        self.assertIn(key, readme_assets.TECHNIQUES[technique][1])
+                    if count:
+                        self.assertIn("%s %s" % (name, readme_assets.attack_shown(found)), text)
+                self.assertIn(" ".join(bars) + " " + readme_assets.ATTACK_NOTE, text)
+
+    def test_the_attack_alt_is_the_chart_in_words(self):
+        readme = read("README.md")
+        self.assertEqual(alt_of(readme, "docs/assets/attack-light.png"),
+                         readme_assets.attack_alt(readme_assets.attack_counts()))
+        self.assertIn('srcset="docs/assets/attack-dark.png"', readme)
+
     def test_the_social_preview_draws_the_summary_and_the_counts(self):
         text = visible(readme_assets.social_html(counts()))
         self.assertTrue(text.startswith("stillopen " + readme_assets.SUMMARY), text)

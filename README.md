@@ -4,6 +4,7 @@ Security audit for SaaS applications built on Next.js, Express or FastAPI with S
 
 <p>
   <a href="https://github.com/stillopen/stillopen/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/stillopen/stillopen/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://stillopen.github.io"><img alt="Measurements at stillopen.github.io" src="https://img.shields.io/badge/measurements-stillopen.github.io-555555?style=flat-square"></a>
   <img alt="Python 3.9 or later" src="https://img.shields.io/badge/python-3.9%2B-555555?style=flat-square">
   <img alt="No dependencies" src="https://img.shields.io/badge/dependencies-none-555555?style=flat-square">
   <img alt="57 checks" src="https://img.shields.io/badge/checks-57-555555?style=flat-square">
@@ -23,6 +24,8 @@ stillopen looks for flaws specific to this stack: authorization decided on the c
 | Reporting | `findings.json` and one offline HTML report, with traces, live evidence, remediation and detections. |
 
 **Status: pre-release (0.1.0-dev).** Expect false positives and gaps. On public repositories the checks were never tuned against, about 40% of findings have been true so far, and the route checks (AUTH-008, APP-003 and PW-011) about 6%: read their findings as leads. The measurements are at [stillopen.github.io](https://stillopen.github.io). Please [report false positives](https://github.com/stillopen/stillopen/issues/new/choose) you find.
+
+[Quick start](#quick-start) · [Coverage](#coverage) · [Measured on public code](#measured-on-public-code) · [How an audit runs](#how-an-audit-runs) · [Live verification](#live-verification) · [Log hunting](#log-hunting) · [Report](#report) · [Safety](#safety) · [Scope and limitations](#scope-and-limitations)
 
 ## Quick start
 
@@ -51,10 +54,13 @@ python3 demo/render_demo.py
 
 It audits `demo/vulnerable-app`, a small Next.js, Stripe, Supabase and FastAPI app with known flaws planted ([demo/PLANTED.md](demo/PLANTED.md)), and its fixed twin, and writes `demo/out/vulnerable/report.html` and `demo/out/fixed/report.html`. The vulnerable run also hunts three days of synthetic logs with attacks planted in them.
 
-Other ways to install:
+<details>
+<summary>Other ways to install</summary>
 
 - **Skill folder.** Copy `skills/stillopen/` into your project's `.claude/skills/`, or into `~/.claude/skills/` for every project, and run `/stillopen`.
 - **Claude.ai.** Zip the `skills/stillopen` folder, with the folder itself at the top of the zip, and upload it as a custom skill. Code runs in a sandbox there that reaches only package registries by default, without your provider CLIs or logins, so the code checks, the reasoning check and the report work on the files you upload, and provider settings and live probes do not.
+
+</details>
 
 ## Coverage
 
@@ -75,6 +81,51 @@ Other ways to install:
 | Email and DNS | 4 | SPF and DMARC that permit spoofing; dangling CNAMEs (subdomain takeover); certificates near expiry; no CAA record |
 
 The catalogue, with severities, CWE and OWASP ASVS 5.0 references, is in [docs/checks.md](docs/checks.md). Each check has its own document with the exploit path, the fix, the log signals and the Sigma rule.
+
+## Measured on public code
+
+The checks are measured on public repositories, each pinned to a commit, with a verdict on every finding: true or false positive. A held-out set is picked by a fixed script before any check runs on it, run once, and labelled before any check changes. Fixes are made against the tuning set only, and a fix must keep every labelled true positive: `tools/bench_checks.py score` fails when one is lost. The verdicts are drafts by Claude, none yet confirmed by a person, and they stay private because they describe flaws that may not be fixed yet.
+
+Five held-out sets so far, 72 repositories and 1,927 labelled findings. The share of each check's findings that were true, for the checks with 40 findings or more:
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/measured-dark.png">
+    <img alt="Share of findings that were true on 5 held-out sets of 72 public repositories, by check: AUTH-003 (redirects to a target taken from the request) 95% of 61 findings; PAY-002 (access granted on checkout completion without a paid status) 94% of 48 findings; CI-003 (third-party actions not pinned to a commit) 91% of 113 findings; WH-003 (webhook events processed again when repeated) 84% of 50 findings; SEC-004 (secrets in urls or log lines) 74% of 168 findings; CFG-004 (raw error messages sent to callers) 57% of 451 findings; AB-003 (costly routes with no rate limit) 51% of 57 findings; PW-011 (records fetched by id with no owner check) 21% of 57 findings; AUTH-008 (writing routes with no check of who is calling) 8% of 213 findings; DB-005 (privileged database functions anyone can call) 7% of 91 findings; DB-001 (tables without row-level security, or policies always true) 5% of 81 findings; APP-003 (GET routes that change data) 3% of 336 findings. Every check: 40% of 1,927 findings." src="docs/assets/measured-light.png" width="880">
+  </picture>
+</p>
+
+<details>
+<summary>The numbers</summary>
+
+| Check | What it looks for | Findings | True |
+|---|---|--:|--:|
+| AUTH-003 | Redirects to a target taken from the request | 61 | 95% |
+| PAY-002 | Access granted on checkout completion without a paid status | 48 | 94% |
+| CI-003 | Third-party actions not pinned to a commit | 113 | 91% |
+| WH-003 | Webhook events processed again when repeated | 50 | 84% |
+| SEC-004 | Secrets in URLs or log lines | 168 | 74% |
+| CFG-004 | Raw error messages sent to callers | 451 | 57% |
+| AB-003 | Costly routes with no rate limit | 57 | 51% |
+| PW-011 | Records fetched by id with no owner check | 57 | 21% |
+| AUTH-008 | Writing routes with no check of who is calling | 213 | 8% |
+| DB-005 | Privileged database functions anyone can call | 91 | 7% |
+| DB-001 | Tables without row-level security, or policies always true | 81 | 5% |
+| APP-003 | GET routes that change data | 336 | 3% |
+| Every check | | 1,927 | 40% |
+
+</details>
+
+The five sets came out at 31%, 66%, 22%, 18% and 39%: one repository's conventions can make most of a set's findings, so the sets added up are the better estimate. The checks at the bottom of the chart read the shape of the code and miss guards they do not recognise, so their findings are leads to read, not results. Each set's causes have since been fixed against the tuning set, now 96 repositories at 54% true, a figure that is optimistic because the checks were fixed against it.
+
+Labelling also finds real flaws in public projects: administrator rights a user can grant themselves through a database policy, password reset links returned in the response, credit and plan functions anyone can call, and records any signed-in user can read. They are reported to the maintainers privately first and written up only after a fix or 90 days ([disclosure policy](https://stillopen.github.io/disclosure/)).
+
+The write-ups:
+
+- [Measuring the checks on 24 public repositories](https://stillopen.github.io/2026/12/measuring-the-checks-on-24-public-repositories/)
+- [Held-out results: 31% on code the checks had never seen](https://stillopen.github.io/2026/12/held-out-results/)
+- Further held-out sets: [second](https://stillopen.github.io/2026/12/second-held-out-set/), [third](https://stillopen.github.io/2026/12/third-held-out-set/), [fourth](https://stillopen.github.io/2026/12/fourth-held-out-set/) and [fifth](https://stillopen.github.io/2026/12/fifth-held-out-set/)
+- [Hunting Supabase, Stripe, Vercel and GitHub logs with Sigma](https://stillopen.github.io/2026/12/hunting-supabase-stripe-vercel-and-github-logs-with-sigma/)
 
 ## Example finding
 
@@ -125,6 +176,9 @@ The full finding also carries the exploit path, the code snippets, the HTTP evid
 
 Point the scan at a staging copy, or at production with a confirmation that names the domain. It sends requests unauthenticated and as test accounts you sign in yourself:
 
+<details>
+<summary>The 12 probes</summary>
+
 | Probe | Question | Checks |
 |---|---|---|
 | P-01 | Does the Supabase auth server send a sign-in link to a look-alike host? | AUTH-002 |
@@ -139,6 +193,8 @@ Point the scan at a staging copy, or at production with a confirmation that name
 | P-10 | Is a preview deployment reachable without authentication? | CFG-005 |
 | P-11 | Does the free account receive what the paid account receives? | PW-001, PW-004 |
 | P-12 | Can one account read another account's records by id? | PW-011 |
+
+</details>
 
 The scan only requests routes where no route-specific write was found and every call could be followed or matched a known library call. It judges the code specific to each route: the handler, the project's functions it calls (followed across files and imports), and the dependencies, decorators, middleware and wrappers named on that route. A route whose code changes data on GET is never requested, since requesting it would make the change; APP-003 reports it. A route with a call the analysis could not follow or classify is not requested either: the plan names each one with the reason, and you can request one after reading its code with `--route PATH --allow-unresolved`. The HTTP client itself refuses every request to a route it may not ask, however the path is spelled. This is a precaution, not a proof: static analysis cannot see every way code changes data (dynamic dispatch, objects it cannot place, code outside the project), so run the scan against a staging copy when you can.
 
@@ -162,6 +218,15 @@ How each probe decides, and what it never does, is in [the probes reference](ski
 | Stripe events and activity | 29 | Card testing, a payout to a newly added bank account, live keys viewed, two-step sign-in weakened, a dashboard sign-in Stripe marked as risky |
 | GitHub | 12 | The repository made public, a deploy key with write access, `pull_request_target` runs from forks |
 | Chains | 2 | The service key used from a browser, then table after table read with it |
+
+Every rule carries its MITRE ATT&CK tactics and techniques:
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/attack-dark.png">
+    <img alt="205 Sigma rules by MITRE ATT&amp;CK tactic, 44 techniques in all: Reconnaissance 15 (T1595 Active Scanning, T1589 Gather Victim Identity Information); Resource Development 8 (T1584 Compromise Infrastructure, T1585 Establish Accounts); Initial Access 36 (T1190 Exploit Public-Facing Application, T1078 Valid Accounts); Execution 5 (T1059 Command and Scripting Interpreter, T1648 Serverless Execution); Persistence 38 (T1098 Account Manipulation, T1556 Modify Authentication Process); Privilege Escalation 8 (T1098 Account Manipulation, T1078 Valid Accounts); Defense Evasion 23 (T1562 Impair Defenses, T1556 Modify Authentication Process); Credential Access 33 (T1110 Brute Force, T1552 Unsecured Credentials); Discovery 7 (T1083 File and Directory Discovery, T1526 Cloud Service Discovery); Lateral Movement 0; Collection 15 (T1213 Data from Information Repositories, T1530 Data from Cloud Storage); Command and Control 0; Exfiltration 7 (T1567 Exfiltration Over Web Service, T1020 Automated Exfiltration); Impact 43 (T1657 Financial Theft, T1565 Data Manipulation). A rule tagged with two tactics counts on both bars. Lateral movement and command and control happen inside networks these logs do not see." src="docs/assets/attack-light.png" width="880">
+  </picture>
+</p>
 
 `collect.py` fetches the logs with each provider's own CLI, read-only, and only after you agree to the plan it prints. [docs/detections.md](docs/detections.md) lists every rule with the logs it reads, its level, its ATT&CK techniques and what it needs from you.
 
@@ -224,7 +289,7 @@ Use it only on systems you own or are authorised to test. To report a vulnerabil
 python3 -m unittest discover -s tests
 ```
 
-The suite needs only Python. The Sigma rule validation also needs `pysigma` (`pip install pysigma==2.3.0`), and the report's tests a headless Chrome or Edge, found where it usually installs or named by `STILLOPEN_BROWSER`; without them, those tests are skipped. CI runs on Ubuntu and Windows with the lowest and newest supported Python. See [CONTRIBUTING.md](CONTRIBUTING.md) to add a check and [CHANGELOG.md](CHANGELOG.md) for changes. The diagram and screenshots on this page are generated by `tools/readme_assets.py`.
+The suite, about 2,500 tests, needs only Python. The Sigma rule validation also needs `pysigma` (`pip install pysigma==2.3.0`), and the report's tests a headless Chrome or Edge, found where it usually installs or named by `STILLOPEN_BROWSER`; without them, those tests are skipped. CI runs on Ubuntu and Windows with the lowest and newest supported Python. See [CONTRIBUTING.md](CONTRIBUTING.md) to add a check and [CHANGELOG.md](CHANGELOG.md) for changes. The diagram and screenshots on this page are generated by `tools/readme_assets.py`.
 
 Built with Claude Code.
 

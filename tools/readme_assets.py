@@ -3,7 +3,9 @@
     python3 tools/readme_assets.py            # everything
     python3 tools/readme_assets.py pipeline shots
 
-Images: pipeline (how an audit runs, as a data-flow diagram, dark and light), social (the 1280x640 preview GitHub
+Images: pipeline (how an audit runs, as a data-flow diagram, dark and light), measured (the share of each check's
+findings that were true on the held-out sets, as ranked bars, dark and light), attack (the Sigma rules by MITRE
+ATT&CK tactic, in the matrix's order, dark and light), social (the 1280x640 preview GitHub
 shows when the repository is shared), terminal (the log hunt's coloured output on the demo logs) and shots (the demo
 app's report). The counts come from the code; the terminal and the screenshots come from a fresh demo run.
 
@@ -31,9 +33,9 @@ for folder in (os.path.join(SKILL, "scripts"), os.path.join(ROOT, "tests"), os.p
 # GitHub's own page colours, so the images sit on the README as part of it.
 THEMES = {
     "dark": dict(bg="#0d1117", box="#0d1117", main="#161b22", line="#3d444d", wire="#656c76", ink="#f0f6fc",
-                 dim="#9198a1"),
+                 dim="#9198a1", bar="#338ced"),
     "light": dict(bg="#ffffff", box="#ffffff", main="#f6f8fa", line="#d1d9e0", wire="#818b98", ink="#1f2328",
-                  dim="#59636e"),
+                  dim="#59636e", bar="#257de0"),
 }
 SHOWCASE = "PW-001"
 # The README's first line, which the social preview draws too.
@@ -245,6 +247,232 @@ def pipeline_alt(data):
         " ".join(rows), name, ", ".join(line % data for line in lines), " and ".join(OUTPUTS))
 
 
+# The measurements -----------------------------------------------------------------------------------------------
+
+# The five held-out sets added up (stillopen.github.io): each check with 40 findings or more, as (check, what it
+# looks for, findings, true, false). Findings the labels do not cover count in neither true nor false.
+MEASURED = (
+    ("AUTH-003", "Redirects to a target taken from the request", 61, 58, 3),
+    ("PAY-002", "Access granted on checkout completion without a paid status", 48, 45, 3),
+    ("CI-003", "Third-party actions not pinned to a commit", 113, 103, 10),
+    ("WH-003", "Webhook events processed again when repeated", 50, 42, 8),
+    ("SEC-004", "Secrets in URLs or log lines", 168, 124, 43),
+    ("CFG-004", "Raw error messages sent to callers", 451, 258, 193),
+    ("AB-003", "Costly routes with no rate limit", 57, 29, 28),
+    ("PW-011", "Records fetched by id with no owner check", 57, 12, 45),
+    ("AUTH-008", "Writing routes with no check of who is calling", 213, 16, 197),
+    ("DB-005", "Privileged database functions anyone can call", 91, 6, 85),
+    ("DB-001", "Tables without row-level security, or policies always true", 81, 4, 77),
+    ("APP-003", "GET routes that change data", 336, 10, 326),
+)
+MEASURED_ALL = (1927, 773, 1154)     # every check: findings, true, false
+MEASURED_SETS, MEASURED_REPOS = 5, 72
+MEASURED_SIZE = (880, 492)
+PLOT = (468, 740)                      # where 0% and 100% fall, in CSS pixels
+ROWS_TOP, ROW_STEP, BAR = 64, 30, 14
+
+MEASURED_CSS = PIPELINE_CSS + """
+.grid{stroke:var(--line);stroke-width:1}
+.bar{fill:var(--bar)}
+.ref{stroke:var(--dim);stroke-width:1.5;stroke-dasharray:6 4;fill:none}
+.v{font:600 11.5px Geist,sans-serif;fill:var(--ink)}
+.n{font:400 10px Geist,sans-serif;fill:var(--dim)}
+.halo{paint-order:stroke;stroke:var(--bg);stroke-width:5px;stroke-linejoin:round}
+"""
+
+
+def share(true, false):
+    return true / float(true + false)
+
+
+def _x(fraction):
+    start, end = PLOT
+    return start + (end - start) * fraction
+
+
+def _bar(y, fraction):
+    """A bar from the baseline to fraction, square at the baseline and rounded (4px) at its end."""
+    start, end, top, bottom, r = PLOT[0], _x(fraction), y, y + BAR, 4
+    if end - start <= r:
+        return '<rect x="%g" y="%g" width="%g" height="%g" class="bar"/>' % (start, top, max(end - start, 1), BAR)
+    return ('<path d="M%g %g H%g Q%g %g %g %g V%g Q%g %g %g %g H%g Z" class="bar"/>'
+            % (start, top, end - r, end, top, end, top + r, bottom - r, end, bottom, end - r, bottom, start))
+
+
+def measured_html(theme):
+    """The share of each check's findings that were true on the held-out sets: ranked bars on one baseline, the all-
+    checks figure as a dashed reference line, every bar labelled with its share and its count of findings."""
+    width, height = MEASURED_SIZE
+    rows = sorted(MEASURED, key=lambda row: -share(row[3], row[4]))
+    bottom = ROWS_TOP + len(rows) * ROW_STEP
+    parts = [_text(24, 28, "SHARE OF FINDINGS THAT WERE TRUE", "h"),
+             _text(width - 24, 28, "%d HELD-OUT SETS, %d PUBLIC REPOSITORIES" % (MEASURED_SETS, MEASURED_REPOS), "h",
+                   "end")]
+    for tick in (0, .25, .5, .75, 1):
+        x = round(_x(tick)) + .5
+        parts += ['<path d="M%g %g V%g" class="grid"/>' % (x, ROWS_TOP - 8, bottom), 
+                  _text(x, bottom + 18, "%d%%" % (tick * 100), "n", "middle")]
+    findings, true, false = MEASURED_ALL
+    ref = round(_x(share(true, false))) + .5
+    parts += ['<path d="M%g %g V%g" class="ref"/>' % (ref, ROWS_TOP - 8, bottom),
+              _text(ref, ROWS_TOP - 14, "every check: %d%%" % round(share(true, false) * 100), "n", "middle"),
+              _text(24, bottom + 46, "%s findings labelled true or false at a pinned commit; the checks with 40 or more "
+                    "are shown." % format(findings, ","), "d")]
+    labels = []
+    for index, (check, what, count, true, false) in enumerate(rows):
+        y = ROWS_TOP + index * ROW_STEP + (ROW_STEP - BAR) / 2
+        fraction = share(true, false)
+        parts += [_text(24, y + 11, check, "m"), _text(100, y + 11, what, "d"), _bar(y, fraction)]
+        labels.append('<text x="%g" y="%g" class="halo"><tspan class="v">%d%%</tspan><tspan class="n" dx="7">'
+                      '%d findings</tspan></text>' % (_x(fraction) + 8, y + 11, round(fraction * 100), count))
+    parts += labels         # over the grid and the reference line, each on a halo of the page's colour
+    return """<!doctype html><html><head><meta charset="utf-8"><style>%s%s%s</style></head><body>
+<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d">%s</svg>
+</body></html>""" % (fonts_css(), theme_css(theme), MEASURED_CSS, width, height, width, height, "\n".join(parts))
+
+
+def measured_alt():
+    """The README's alt text for the measurements: every bar, in words."""
+    rows = sorted(MEASURED, key=lambda row: -share(row[3], row[4]))
+    findings, true, false = MEASURED_ALL
+    return ("Share of findings that were true on %d held-out sets of %d public repositories, by check: %s. Every "
+            "check: %d%% of %s findings." % (
+                MEASURED_SETS, MEASURED_REPOS,
+                "; ".join("%s (%s) %d%% of %d findings" % (check, what.lower() if not what[:3].isupper() else what,
+                                                            round(share(t, f) * 100), n)
+                          for check, what, n, t, f in rows),
+                round(share(true, false) * 100), format(findings, ",")))
+
+
+# ATT&CK coverage -------------------------------------------------------------------------------------------------
+
+# MITRE ATT&CK's enterprise tactics in the matrix's order, as the rules tag them and as ATT&CK names them.
+ATTACK_TACTICS = (
+    ("reconnaissance", "Reconnaissance"), ("resource-development", "Resource Development"),
+    ("initial-access", "Initial Access"), ("execution", "Execution"), ("persistence", "Persistence"),
+    ("privilege-escalation", "Privilege Escalation"), ("defense-evasion", "Defense Evasion"),
+    ("credential-access", "Credential Access"), ("discovery", "Discovery"), ("lateral-movement", "Lateral Movement"),
+    ("collection", "Collection"), ("command-and-control", "Command and Control"), ("exfiltration", "Exfiltration"),
+    ("impact", "Impact"),
+)
+# The techniques a bar may name: ATT&CK's name and the tactics it lists the technique under. A rule tagged with a
+# tactic and a technique names the technique on that tactic's bar only when ATT&CK lists it there.
+TECHNIQUES = {
+    "T1005": ("Data from Local System", ("collection",)),
+    "T1020": ("Automated Exfiltration", ("exfiltration",)),
+    "T1048": ("Exfiltration Over Alternative Protocol", ("exfiltration",)),
+    "T1059": ("Command and Scripting Interpreter", ("execution",)),
+    "T1068": ("Exploitation for Privilege Escalation", ("privilege-escalation",)),
+    "T1078": ("Valid Accounts", ("defense-evasion", "persistence", "privilege-escalation", "initial-access")),
+    "T1083": ("File and Directory Discovery", ("discovery",)),
+    "T1098": ("Account Manipulation", ("persistence", "privilege-escalation")),
+    "T1110": ("Brute Force", ("credential-access",)),
+    "T1136": ("Create Account", ("persistence",)),
+    "T1190": ("Exploit Public-Facing Application", ("initial-access",)),
+    "T1195": ("Supply Chain Compromise", ("initial-access",)),
+    "T1213": ("Data from Information Repositories", ("collection",)),
+    "T1526": ("Cloud Service Discovery", ("discovery",)),
+    "T1530": ("Data from Cloud Storage", ("collection",)),
+    "T1531": ("Account Access Removal", ("impact",)),
+    "T1550": ("Use Alternate Authentication Material", ("defense-evasion", "lateral-movement")),
+    "T1552": ("Unsecured Credentials", ("credential-access",)),
+    "T1556": ("Modify Authentication Process", ("credential-access", "defense-evasion", "persistence")),
+    "T1562": ("Impair Defenses", ("defense-evasion",)),
+    "T1565": ("Data Manipulation", ("impact",)),
+    "T1566": ("Phishing", ("initial-access",)),
+    "T1567": ("Exfiltration Over Web Service", ("exfiltration",)),
+    "T1584": ("Compromise Infrastructure", ("resource-development",)),
+    "T1585": ("Establish Accounts", ("resource-development",)),
+    "T1588": ("Obtain Capabilities", ("resource-development",)),
+    "T1589": ("Gather Victim Identity Information", ("reconnaissance",)),
+    "T1595": ("Active Scanning", ("reconnaissance",)),
+    "T1608": ("Stage Capabilities", ("resource-development",)),
+    "T1648": ("Serverless Execution", ("execution",)),
+    "T1657": ("Financial Theft", ("impact",)),
+}
+ATTACK_SIZE = (880, 548)
+ATTACK_PLOT = (196, 416)                 # where 0 and ATTACK_SCALE rules fall
+ATTACK_SCALE, ATTACK_TICKS = 50, (0, 10, 20, 30, 40, 50)
+ATTACK_TOP, ATTACK_STEP, ATTACK_BAR = 64, 30, 14
+ATTACK_NAMES_AT = 464
+ATTACK_NOTE = ("A rule tagged with two tactics counts on both bars. Lateral movement and command and control happen "
+               "inside networks these logs do not see.")
+
+
+def attack_counts():
+    """{"rules": n, "techniques": n, "tactics": {tactic: (rules, [(technique, rules)] most first, ATT&CK's own)}} for
+    every rule the hunt reports, from its attack.* tags."""
+    from lib import hunt_rules, spec, paths
+    rules = hunt_rules.load_rules(specs=spec.load_all(paths.CHECKS_DIR)).reported()
+    tactics = dict((key, [0, {}]) for key, _name in ATTACK_TACTICS)
+    techniques = set()
+    for rule in rules:
+        tags = [str(tag).lower() for tag in (rule.doc.get("tags") or ())]
+        named = sorted({tag[len("attack."):].split(".")[0].upper() for tag in tags if tag.startswith("attack.t")})
+        techniques.update(named)
+        for tactic in {tag[len("attack."):] for tag in tags if tag[len("attack."):] in tactics}:
+            tactics[tactic][0] += 1
+            for technique in named:
+                if tactic in TECHNIQUES.get(technique, ("", ()))[1]:
+                    tactics[tactic][1][technique] = tactics[tactic][1].get(technique, 0) + 1
+    return dict(rules=len(rules), techniques=len(techniques),
+                tactics={key: (count, sorted(found.items(), key=lambda item: (-item[1], item[0])))
+                         for key, (count, found) in tactics.items()})
+
+
+def _attack_x(count):
+    start, end = ATTACK_PLOT
+    return start + (end - start) * count / float(ATTACK_SCALE)
+
+
+def attack_shown(found):
+    """The techniques a tactic's bar names: its two with the most rules."""
+    return ", ".join("%s %s" % (technique, TECHNIQUES[technique][0]) for technique, _count in found[:2])
+
+
+def attack_html(theme, data):
+    """The rules by ATT&CK tactic: one bar a tactic in the matrix's order, its count, and the techniques it holds most."""
+    width, height = ATTACK_SIZE
+    bottom = ATTACK_TOP + len(ATTACK_TACTICS) * ATTACK_STEP
+    parts = [_text(24, 28, "SIGMA RULES BY MITRE ATT&CK TACTIC", "h"),
+             _text(width - 24, 28, "%d RULES, %d TECHNIQUES" % (data["rules"], data["techniques"]), "h", "end"),
+             _text(ATTACK_NAMES_AT, ATTACK_TOP - 14, "MOST RULES", "h")]
+    for tick in ATTACK_TICKS:
+        x = round(_attack_x(tick)) + .5
+        parts += ['<path d="M%g %g V%g" class="grid"/>' % (x, ATTACK_TOP - 8, bottom),
+                  _text(x, bottom + 18, str(tick), "n", "middle")]
+    labels = []
+    for index, (key, name) in enumerate(ATTACK_TACTICS):
+        y = ATTACK_TOP + index * ATTACK_STEP + (ATTACK_STEP - ATTACK_BAR) / 2
+        count, found = data["tactics"][key]
+        parts.append(_text(24, y + 11, name, "t" if count else "d"))
+        if count:
+            end = _attack_x(count)
+            r = 4
+            parts.append('<path d="M%g %g H%g Q%g %g %g %g V%g Q%g %g %g %g H%g Z" class="bar"/>'
+                         % (ATTACK_PLOT[0], y, end - r, end, y, end, y + r, y + ATTACK_BAR - r, end, y + ATTACK_BAR,
+                            end - r, y + ATTACK_BAR, ATTACK_PLOT[0]))
+            labels.append('<text x="%g" y="%g" class="v halo">%d</text>' % (end + 8, y + 11, count))
+            parts.append(_text(ATTACK_NAMES_AT, y + 11, attack_shown(found), "d"))
+        else:
+            labels.append('<text x="%g" y="%g" class="n halo">no rules</text>' % (ATTACK_PLOT[0] + 8, y + 11))
+    parts += labels
+    parts.append(_text(24, bottom + 46, ATTACK_NOTE, "d"))
+    return """<!doctype html><html><head><meta charset="utf-8"><style>%s%s%s</style></head><body>
+<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d">%s</svg>
+</body></html>""" % (fonts_css(), theme_css(theme), MEASURED_CSS, width, height, width, height, "\n".join(parts))
+
+
+def attack_alt(data):
+    """The README's alt text for the ATT&CK chart: every bar, in words."""
+    bars = []
+    for key, name in ATTACK_TACTICS:
+        count, found = data["tactics"][key]
+        bars.append("%s %d%s" % (name, count, " (%s)" % attack_shown(found) if count else ""))
+    return "%d Sigma rules by MITRE ATT&CK tactic, %d techniques in all: %s. %s" % (
+        data["rules"], data["techniques"], "; ".join(bars), ATTACK_NOTE)
+
+
 # The social preview ---------------------------------------------------------------------------------------------
 
 SOCIAL_CSS = """
@@ -414,7 +642,7 @@ def shots(report, findings):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("names", nargs="*", default=["pipeline", "social", "terminal", "shots"])
+    parser.add_argument("names", nargs="*", default=["pipeline", "measured", "attack", "social", "terminal", "shots"])
     args = parser.parse_args(argv)
     os.makedirs(OUT, exist_ok=True)
     data = counts()
@@ -424,6 +652,17 @@ def main(argv=None):
         for theme in ("dark", "light"):
             out = os.path.join(OUT, "pipeline-%s.png" % theme)
             made.append(pack_png(shoot_html(pipeline_html(theme, data), out, width, height, 2, theme == "dark")))
+    if "measured" in args.names:
+        width, height = MEASURED_SIZE
+        for theme in ("dark", "light"):
+            out = os.path.join(OUT, "measured-%s.png" % theme)
+            made.append(pack_png(shoot_html(measured_html(theme), out, width, height, 2, theme == "dark")))
+    if "attack" in args.names:
+        width, height = ATTACK_SIZE
+        coverage = attack_counts()
+        for theme in ("dark", "light"):
+            out = os.path.join(OUT, "attack-%s.png" % theme)
+            made.append(pack_png(shoot_html(attack_html(theme, coverage), out, width, height, 2, theme == "dark")))
     if "social" in args.names:
         out = os.path.join(OUT, "social-preview.png")
         made.append(pack_png(shoot_html(social_html(data), out, 1280, 640, 1)))
