@@ -258,37 +258,46 @@ def alert_text(hits):
 
 
 def notify(title, body):
-    """A desktop notification, its text passed through the environment, never pasted into a command: log text is
-    anyone's. Windows' own toasts, macOS's osascript, Linux's notify-send; otherwise the terminal."""
-    env = dict(os.environ, STILLOPEN_TITLE=title[:120], STILLOPEN_BODY=body[:400])
+    """A desktop notification: Windows' own toasts, macOS's osascript, Linux's notify-send; and the terminal."""
+    title, body = title[:120], body[:400]
+    env = dict(os.environ, STILLOPEN_TITLE=title, STILLOPEN_BODY=body)
     try:
-        if os.name == "nt":
-            script = (
-                "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, "
-                "ContentType = WindowsRuntime] | Out-Null;"
-                "[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, "
-                "ContentType = WindowsRuntime] | Out-Null;"
-                "$t = [Security.SecurityElement]::Escape($env:STILLOPEN_TITLE);"
-                "$b = [Security.SecurityElement]::Escape($env:STILLOPEN_BODY);"
-                "$x = New-Object Windows.Data.Xml.Dom.XmlDocument;"
-                "$x.LoadXml(\"<toast><visual><binding template='ToastGeneric'><text>$t</text><text>$b</text>"
-                "</binding></visual></toast>\");"
-                "$app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe';"
-                "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($app).Show("
-                "[Windows.UI.Notifications.ToastNotification]::new($x))")
-            command = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script]
-        elif sys.platform == "darwin":
-            command = ["osascript", "-e",
-                       'display notification (system attribute "STILLOPEN_BODY") with title '
-                       '(system attribute "STILLOPEN_TITLE")']
-        else:
-            command = ["notify-send", "--", title[:120], body[:400]]
-        subprocess.run(command, env=env, timeout=20, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL, check=False)
+        subprocess.run(notify_command(title, body, _system()), env=env, timeout=20, stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
     except (OSError, subprocess.SubprocessError):
         pass
     if sys.stdout is not None:        # none under pyw, which has no console: the log file has the cycle lines
         print("%s %s: %s" % (time.strftime("%H:%M"), title, body))
+
+
+def _system():
+    return "windows" if os.name == "nt" else "macos" if sys.platform == "darwin" else "linux"
+
+
+def notify_command(title, body, system):
+    """The command that shows one notification. Its text (rule ids and titles; a rules folder can be anyone's) is
+    never parsed by a shell or a script: on Windows and macOS the script reads it from the environment
+    (STILLOPEN_TITLE, STILLOPEN_BODY), and notify-send takes it as two whole arguments after --."""
+    if system == "windows":
+        script = (
+            "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, "
+            "ContentType = WindowsRuntime] | Out-Null;"
+            "[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, "
+            "ContentType = WindowsRuntime] | Out-Null;"
+            "$t = [Security.SecurityElement]::Escape($env:STILLOPEN_TITLE);"
+            "$b = [Security.SecurityElement]::Escape($env:STILLOPEN_BODY);"
+            "$x = New-Object Windows.Data.Xml.Dom.XmlDocument;"
+            "$x.LoadXml(\"<toast><visual><binding template='ToastGeneric'><text>$t</text><text>$b</text>"
+            "</binding></visual></toast>\");"
+            "$app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe';"
+            "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($app).Show("
+            "[Windows.UI.Notifications.ToastNotification]::new($x))")
+        return ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script]
+    if system == "macos":
+        return ["osascript", "-e",
+                'display notification (system attribute "STILLOPEN_BODY") with title '
+                '(system attribute "STILLOPEN_TITLE")']
+    return ["notify-send", "--", title, body]
 
 
 # The coverage the dashboard shows: per source, the hours read, and the hours a provider may have dropped first.

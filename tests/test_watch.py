@@ -215,14 +215,27 @@ class PruneTest(unittest.TestCase):
 
 
 class NotifyTest(unittest.TestCase):
-    def test_text_goes_through_the_environment_never_into_the_command(self):
-        title, body = "stillopen: 1 new high hit", "AUTH-011: '; Remove-Item C:\\ -Recurse; $(calc)"
+    TITLE, BODY = "stillopen: 1 new high hit", "AUTH-011: '; Remove-Item C:\\ -Recurse; $(calc) \" `whoami`"
+
+    def test_the_scripts_read_the_text_from_the_environment(self):
+        for system in ("windows", "macos"):
+            command = watch.notify_command(self.TITLE, self.BODY, system)
+            joined = " ".join(command)
+            for part in ("Remove-Item", "calc", "whoami", "stillopen: 1"):
+                self.assertNotIn(part, joined, system)
+            self.assertIn("STILLOPEN_BODY", joined, system)
+
+    def test_notify_send_takes_the_text_as_whole_arguments(self):
+        self.assertEqual(watch.notify_command(self.TITLE, self.BODY, "linux"),
+                         ["notify-send", "--", self.TITLE, self.BODY])
+
+    def test_no_shell_and_the_text_in_the_environment(self):
         with mock.patch("watch.subprocess.run") as run, mock.patch("builtins.print"):
-            watch.notify(title, body)
-        command, env = run.call_args[0][0], run.call_args[1]["env"]
-        self.assertNotIn("Remove-Item", " ".join(command))
-        self.assertEqual((env["STILLOPEN_TITLE"], env["STILLOPEN_BODY"]), (title, body))
+            watch.notify(self.TITLE, self.BODY)
+        env = run.call_args[1]["env"]
+        self.assertEqual((env["STILLOPEN_TITLE"], env["STILLOPEN_BODY"]), (self.TITLE, self.BODY))
         self.assertFalse(run.call_args[1].get("shell"))
+        self.assertEqual(run.call_args[0][0], watch.notify_command(self.TITLE, self.BODY, watch._system()))
 
     def test_one_notification_names_the_rules(self):
         hits = [{"rule": "AUTH-011", "level": "high", "title": "MCP tool run"}] * 3 + [

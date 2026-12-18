@@ -59,7 +59,7 @@ It refreshes every minute. A muted rule still runs and its hits still show; it j
 
 ## Alerts
 
-A new hit at or above `--alert` that is not muted brings one desktop notification a read, naming the rules: Windows' own notifications, `osascript` on macOS and `notify-send` on Linux. A hit is known by its rule, its first moment, its group and its first event, so the same hit is never told twice, even as it grows. The text of a notification comes from your logs, which anyone can write to, so it is passed to the notification through the environment and never pasted into a command.
+A new hit at or above `--alert` that is not muted brings one desktop notification a read, naming the rules: Windows' own notifications, `osascript` on macOS and `notify-send` on Linux. A hit is known by its rule, its first moment, its group and its first event, so the same hit is never told twice, even as it grows. A notification names rules by their ids and titles, never values from your logs, and its text is never parsed by a shell or a script: on Windows and macOS the script that shows it reads the text from the environment, and `notify-send` takes it as plain arguments.
 
 ## What it keeps
 
