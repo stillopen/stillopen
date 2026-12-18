@@ -445,6 +445,71 @@ class RealWorldTest(unittest.TestCase):
         self.assertEqual(where(self.check({"app/deps.py": plain, "app/routes/users.py": routes})),
                          [("app/routes/users.py", 7)])
 
+    def test_dependencies_a_factory_returns(self):
+        """A reviewer's false positive: guards built by factories, `Depends(org_guard(policy))` whose inner function
+        depends on a local `_auth = authenticator(...)`, and a module-level `_portal = authenticator(...)`."""
+        deps = ("from typing import Annotated\nfrom fastapi import Depends\n\n\n"
+                "def get_current_user(request):\n    return request.state.user\n\n\n"
+                "def authenticator(scopes):\n"
+                "    def check(user: dict = Depends(get_current_user)):\n        return user\n"
+                "    return check\n\n\n"
+                "def org_guard(policy):\n    _auth = authenticator({'write'})\n\n"
+                "    async def dependency(org_id: str, subject: Annotated[dict, Depends(_auth)]):\n"
+                "        return await policy(subject, org_id)\n\n    return dependency\n\n\n"
+                "OrgManage = Annotated[dict, Depends(org_guard(can_manage))]\n"
+                "_portal = authenticator({'portal'})\nPortalUser = Annotated[dict, Depends(_portal)]\n")
+        routes = ("from fastapi import APIRouter\nfrom app.deps import OrgManage, PortalUser\n"
+                  "router = APIRouter(prefix='/orgs')\n\n\n"
+                  "@router.patch('/{org_id}/billing')\nasync def update_billing(authz: OrgManage, body: dict):\n"
+                  "    await billing.update(authz, body)\n\n\n"
+                  "@router.post('/{org_id}/notes')\nasync def add_note(subject: PortalUser, note: dict):\n"
+                  "    return await notes.create(subject, note)\n")
+        self.assertEqual(self.check({"app/deps.py": deps, "app/routes/orgs.py": routes})["outcome"], "passed")
+        unguarded = deps.replace("subject: Annotated[dict, Depends(_auth)]", "subject: dict")
+        self.assertEqual(where(self.check({"app/deps.py": unguarded, "app/routes/orgs.py": routes})),
+                         [("app/routes/orgs.py", 7)], "a factory whose function checks nothing")
+        no_check = deps.replace("user: dict = Depends(get_current_user)", "user: dict")
+        self.assertEqual(where(self.check({"app/deps.py": no_check, "app/routes/orgs.py": routes})),
+                         [("app/routes/orgs.py", 7), ("app/routes/orgs.py", 12)], "the authenticator checks nothing")
+
+    def test_a_guard_that_calls_its_base_class(self):
+        head = ("from fastapi import FastAPI, Depends, Request\napp = FastAPI()\n\n\n"
+                "class BaseGuard:\n    async def __call__(self, request: Request):\n"
+                "        return get_current_user(request)\n\n\n")
+        scoped = ("class ScopedGuard(BaseGuard):\n    async def __call__(self, request: Request):\n"
+                  "        return await super().__call__(request)\n\n\n"
+                  "@app.post('/posts', dependencies=[Depends(ScopedGuard())])\nasync def add_post(post: dict):\n"
+                  "    db.insert_post(post)\n")
+        self.assertEqual(self.check({"main.py": head + scoped})["outcome"], "passed")
+        own = scoped.replace("return await super().__call__(request)", "return request.headers")
+        self.assertEqual(where(self.check({"main.py": head + own})), [("main.py", 16)])
+
+    def test_an_api_key_looked_up_by_a_wrapper(self):
+        """A reviewer's false positive: a wrapper that takes the key from the Authorization header, looks it up and
+        answers 401 when no workspace has it. A header that is only checked for being there proves nothing."""
+        wrapper = ("import { NextResponse } from \"next/server\";\nimport { prisma } from \"../prisma\";\n\n"
+                   "export const withPublishableKey = (handler) => async (req: Request) => {\n"
+                   "  const header = req.headers.get(\"Authorization\");\n"
+                   "  if (!header?.startsWith(\"Bearer \")) {\n"
+                   "    return NextResponse.json({ error: \"missing key\" }, { status: 400 });\n  }\n"
+                   "  const publishableKey = header.replace(\"Bearer \", \"\");\n"
+                   "  const workspace = await prisma.project.findUnique({ where: { publishableKey } });\n"
+                   "  if (!workspace) {\n"
+                   "    return NextResponse.json({ error: \"unauthorized\" }, { status: 401 });\n  }\n"
+                   "  return handler({ req, workspace });\n};\n")
+        route = ("import { withPublishableKey } from \"../../../lib/auth/publishable-key\";\n"
+                 "export const POST = withPublishableKey(async ({ req, workspace }) => {\n"
+                 "  await prisma.lead.create({ data: { workspaceId: workspace.id } });\n"
+                 "  return Response.json({ ok: true });\n});\n")
+        files = {"lib/auth/publishable-key.ts": wrapper, "app/api/leads/route.ts": route}
+        self.assertEqual(self.check(files)["outcome"], "passed")
+        present = dict(files, **{"lib/auth/publishable-key.ts": wrapper.replace(
+            "await prisma.project.findUnique({ where: { publishableKey } })", "publishableKey.length > 0")})
+        self.assertEqual(where(self.check(present)), [("app/api/leads/route.ts", 2)], "no lookup")
+        let_in = dict(files, **{"lib/auth/publishable-key.ts": wrapper.replace(
+            "{ error: \"unauthorized\" }, { status: 401 }", "{ error: \"missing\" }, { status: 200 }")})
+        self.assertEqual(where(self.check(let_in)), [("app/api/leads/route.ts", 2)], "no refusal")
+
     def test_asking_for_a_password_reset_is_public(self):
         recovery = ("from fastapi import APIRouter\nrouter = APIRouter()\n\n\n@router.post('%s')\n"
                     "def recover_password(email: str):\n    send_email(email_to=email, html_content='link')\n"

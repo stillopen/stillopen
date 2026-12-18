@@ -198,6 +198,42 @@ class FastApiTest(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(self.check(files)["outcome"], "passed")
 
+    def test_asgi_ratelimit_patterns(self):
+        """asgi-ratelimit's RateLimitMiddleware limits the paths its config's patterns match. A real project builds
+        the config from tables spread into one another and picks one by environment, in a factory app.add_middleware
+        is given."""
+        limits = ("from ratelimit import RateLimitMiddleware, Rule\nfrom ratelimit.backends.redis import RedisBackend\n"
+                  "\n_AUTH_RULES = {\n    '^/v1/auth/totp': [Rule(minute=6, block_time=900)],\n}\n"
+                  "_BASE = {\n    '^/v1/refunds': [Rule(method='post', hour=10)],\n}\n"
+                  "_PRODUCTION = {**_BASE, %s}\n\n\n"
+                  "def get_middleware(app, redis):\n    if settings.ENV == 'production':\n"
+                  "        rules = _PRODUCTION\n    else:\n        rules = {}\n"
+                  "    return RateLimitMiddleware(app, authenticate, RedisBackend(redis), rules)\n\n\n"
+                  "def get_auth_middleware(app, redis):\n"
+                  "    rules = _AUTH_RULES if settings.ENV == 'production' else {}\n"
+                  "    return RateLimitMiddleware(app, authenticate, RedisBackend(redis), config=rules)\n")
+        app = ("from fastapi import FastAPI, APIRouter\nfrom app import rate_limit\napp = FastAPI()\n"
+               "app.add_middleware(rate_limit.get_middleware, redis=redis)\n"
+               "router = APIRouter(prefix='/v1')\n\n\n@router.post('/%s')\ndef login(body: dict):\n"
+               "    if not verify_password(body['password'], load_hash(body['email'])):\n"
+               "        return {'ok': False}\n    return {'ok': True}\n\n\napp.include_router(router)\n")
+        def files(catch_all, route):
+            return {"app/rate_limit.py": limits % catch_all, "app/main.py": app % route}
+        for name, catch_all, route in (("its own pattern", "", "auth/totp"),
+                                       ("the catch-all", "'^/v1': [Rule(second=100)]", "login")):
+            with self.subTest(name):
+                self.assertEqual(self.check(files(catch_all, route))["outcome"], "passed")
+        self.assertEqual(where(self.check(files("", "login"))), [("app/main.py", 9)],
+                         "no pattern matches /v1/login")
+        posts_only = files("", "refunds")
+        posts_only["app/main.py"] = posts_only["app/main.py"].replace("@router.post", "@router.put")
+        self.assertEqual(self.check(posts_only)["outcome"], "failed", "the /v1/refunds rule limits POST only")
+        self.assertEqual(self.check(files("", "refunds"))["outcome"], "passed")
+        other_library = files("'^/v1': [Rule(second=100)]", "login")
+        other_library["app/rate_limit.py"] = other_library["app/rate_limit.py"].replace(
+            "from ratelimit import RateLimitMiddleware", "from someone.else import RateLimitMiddleware")
+        self.assertEqual(self.check(other_library)["outcome"], "failed", "only asgi-ratelimit's middleware")
+
     def test_default_limits_need_the_middleware(self):
         files = self.login("from slowapi import Limiter\nlimiter = Limiter(key_func=lambda r: r.client.host, "
                            "default_limits=['100/hour'])\n")

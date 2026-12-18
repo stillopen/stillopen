@@ -14,6 +14,13 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   GitHub's self-repository syntax (`uses: $/.github/actions/build`) as they follow `./` ones. CI-003 and SEC-002 no
   longer count such an action as an unpinned third-party one. CI-001 treats it as the workflow's own code: after a
   checkout of a pull request, it counts only when one of its steps runs the checked-out code.
+- **AUTH-008 false positives.** FastAPI guards built by a factory (`Depends(org_guard(policy))`, or a module-level
+  `auth = authenticator(...)`) are followed to what the factory returns, and a guard class that hands over to its
+  base with `super().__call__(...)` is judged by the base's check. A Next.js wrapper that takes an API key from the
+  `Authorization` header, looks it up and answers 401 when nothing matches now counts as a check of the caller; a
+  header that is only checked for being there still does not.
+- **AB-001 and AB-003 false positives.** asgi-ratelimit's `RateLimitMiddleware` now counts for the FastAPI routes
+  its config's path patterns match, read through spread tables and a table picked by environment.
 
 ## [0.1.0] - 2026-12-17
 

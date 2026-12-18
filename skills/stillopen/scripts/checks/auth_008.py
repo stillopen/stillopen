@@ -8,9 +8,14 @@ uses a secret the row holds, and nothing establishes who is calling: no auth cal
 handler or one step into the functions it calls (each followed to the function it is
 bound to, lib.events.resolve; a token
 library's verify counts: jsonwebtoken's jwt.verify, PyJWT's and python-jose's jwt.decode),
-no secret compared, no FastAPI Depends or Security on an auth function (or one that depends on
-one, in a default or an annotation such as CurrentUser) or on a class whose __call__ checks
-the caller (at the route or on its router), and no middleware (middleware.ts,
+no secret compared, no API key taken from the Authorization (or an API-key) header, looked
+up and refused (401, 403, "unauthorized") when nothing matches, no FastAPI Depends or Security
+on an auth function (or one that depends on one, in a default or an annotation such as
+CurrentUser), on a class whose __call__ checks the caller (its own or, through
+super().__call__, its base's), or on what a project factory
+returns (`Depends(OrgPolicyGuard(policy))`, a module-level `auth = Authenticator(...)`: an
+inner function read with the factory's names, or an instance of such a class) (at the route
+or on its router), and no middleware (middleware.ts,
 or proxy.ts from Next.js 16) that refuses signed-out requests on the path: protect(), or a
 redirect, rewrite, 401 or 403 under a sign-in test, limited to the paths its conditions and
 early returns name, with a matcher that covers the path. Webhook routes (signature checks, provider
@@ -290,7 +295,38 @@ def _js_evidence(tokens, start, end):
             bearer = any(t.kind == "str" and t.value.lower().startswith("bearer") for t in window)
             if (env and secret) or (bearer and secret):
                 return True, False
+    if _js_key_lookup(tokens, start, end):
+        return True, False
     return False, False
+
+
+_KEY_HEADERS = frozenset(("authorization", "x-api-key", "api-key", "x-api-token", "x-auth-token"))
+_KEY_LOOKUPS = frozenset(("findUnique", "findUniqueOrThrow", "findFirst", "findFirstOrThrow", "findOne", "findOneBy",
+                          "eq", "where"))
+
+
+def _js_key_lookup(tokens, start, end):
+    """True when a function takes a key from the request's Authorization or API-key header, looks it up
+    (`prisma.project.findUnique({ where: { publishableKey } })`, `.eq("key", apiKey)`) and refuses the request (401 or
+    403, or an "unauthorized" or "forbidden" error) when nothing matches. A header that is only checked for being
+    there does not count: the lookup is what ties the request to a caller."""
+    end = min(end, len(tokens))
+    window = tokens[start:end]
+    if not any(t.kind == "str" and t.value.lower() in _KEY_HEADERS for t in window):
+        return False
+    if not any((t.kind == "num" and t.value in ("401", "403"))
+               or (t.kind == "str" and t.value.lower() in ("unauthorized", "forbidden")) for t in window):
+        return False
+    for i in range(max(start, 1), end - 1):
+        if tokens[i].kind == "name" and tokens[i].value in _KEY_LOOKUPS and jslex.is_punct(tokens[i + 1], "(") \
+                and jslex.is_punct(tokens[i - 1], ".", "?."):
+            close = jslex.matching(tokens, i + 1)
+            if close is None:
+                continue
+            words = {word for t in tokens[i + 2:close] if t.kind == "name" for word in events.words(t.value)}
+            if words & (_KEY_NOUNS | {"token"}):
+                return True
+    return False
 
 
 def _js_unguarded(ctx, rel, middleware, tokens, path, method, body):
@@ -1197,6 +1233,7 @@ class _FastApi:
         self.parents = {}   # {(file, router variable): [(the router including it, include prefix, protected)]}
         self.classes = {}   # {class name: [ClassDef]}, for a class or its instance given to Depends
         self.instances = {}     # {module-level name: class name} for `checker = JWTBearer()`
+        self.bound = {}         # {(file, module-level name): the call it holds} for `checker = make_guard(...)`
         files = [(rel, ctx.py_ast(rel)) for rel in events.py_files(ctx)]
         files = [(rel, tree) for rel, tree in files if tree is not None]
         trees = [tree for _rel, tree in files]
@@ -1204,11 +1241,13 @@ class _FastApi:
             for node in ast.walk(tree):
                 if isinstance(node, ast.ClassDef):
                     self.classes.setdefault(node.name, []).append(node)
-        for tree in trees:
+        for rel, tree in files:
             for node in getattr(tree, "body", []):
                 if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name) \
-                        and isinstance(node.value, ast.Call) and _name_of(node.value.func) in self.classes:
-                    self.instances[node.targets[0].id] = _name_of(node.value.func)
+                        and isinstance(node.value, ast.Call):
+                    if _name_of(node.value.func) in self.classes:
+                        self.instances[node.targets[0].id] = _name_of(node.value.func)
+                    self.bound[(rel, node.targets[0].id)] = node.value
         for _round in range(2):
             self.checked = {}       # an alias found in the last round may prove more
             for rel, tree in files:
@@ -1284,18 +1323,90 @@ class _FastApi:
                     return found
         return found
 
-    def depends_auth(self, node, rel=None):
+    def depends_auth(self, node, rel=None, local=None):
         """True for Depends(X) or Security(X) on an auth function, Annotated[..., Depends(X)], or an alias of one. X is
-        the function the name stands for in rel (events.resolve); without rel, any function of the project so named."""
+        the function the name stands for in rel (events.resolve); without rel, any function of the project so named.
+        local: the names a factory binds, while the function it returns is read (_auth_factory)."""
         if isinstance(node, ast.Call) and _name_of(node.func) in ("Depends", "Security"):
             target = node.args[0] if node.args else next(
                 (kw.value for kw in node.keywords if kw.arg == "dependency"), None)
-            return target is not None and (self._auth_target(target, rel) or self._auth_class(target))
+            if target is None:
+                return False
+            if isinstance(target, ast.Name) and local and isinstance(
+                    local.get(target.id), (ast.FunctionDef, ast.AsyncFunctionDef)):
+                return self._dependency_checks(local[target.id], rel, local)
+            target = self._bound_call(target, rel, local)
+            return self._auth_target(target, rel) or self._auth_class(target) or self._auth_factory(target, rel)
         if isinstance(node, ast.Subscript) and _name_of(node.value) == "Annotated":
-            return any(self.depends_auth(child, rel) for child in ast.walk(node.slice) if isinstance(child, ast.Call))
+            return any(self.depends_auth(child, rel, local) for child in ast.walk(node.slice)
+                       if isinstance(child, ast.Call))
         if isinstance(node, (ast.Name, ast.Attribute)):
             return _name_of(node) in self.aliases
         return False
+
+    def _bound_call(self, target, rel, local):
+        """The call a name given to Depends holds: a factory's local (`_auth = Authenticator(...)`), else a
+        module-level name of rel (`checker = make_guard(...)`); the name itself otherwise."""
+        if isinstance(target, ast.Name):
+            if local and isinstance(local.get(target.id), ast.Call):
+                return local[target.id]
+            if rel is not None and (rel, target.id) in self.bound:
+                return self.bound[(rel, target.id)]
+        return target
+
+    def _dependency_checks(self, function, rel, local=None):
+        """True when a dependency function checks the caller: its body proves who is calling, or a parameter's default
+        or annotation depends on such a dependency. Refusing (a 401 or 403) proves nothing by itself: what it refuses
+        on may be the caller's own word (an unverified token, a field of the request)."""
+        params = function.args.args + function.args.kwonlyargs
+        defaults = list(function.args.defaults) + [d for d in function.args.kw_defaults if d is not None]
+        return _py_proves([function])[0] or any(
+            self.depends_auth(default, rel, local) for default in defaults) or any(
+            param.annotation is not None and self.depends_auth(param.annotation, rel, local) for param in params)
+
+    def _resolve(self, target, rel):
+        """The functions a name or attribute stands for in rel (events.resolve), or any of the project so named."""
+        name = _name_of(target)
+        if rel is None:
+            return self.defs.get(name, ())
+        chain = []
+        value = target.value if isinstance(target, ast.Attribute) else None
+        while isinstance(value, ast.Attribute):
+            chain.insert(0, value.attr)
+            value = value.value
+        if isinstance(target, ast.Attribute):
+            chain.insert(0, value.id if isinstance(value, ast.Name) else None)
+        return events.resolve(self.ctx, rel, name, tuple(chain))
+
+    def _auth_factory(self, target, rel, depth=0):
+        """True when Depends is given what a project function returns when called, a factory: `Depends(guard(policy))`,
+        or a module-level `checker = make_guard(...)`. What it returns is read: an inner function it defines, with the
+        factory's own names in scope (`_auth = Authenticator(...)` and then `Depends(_auth)` in the inner function's
+        parameters), or an instance of a class whose __call__ checks the caller."""
+        if not isinstance(target, ast.Call) or depth > 3:
+            return False
+        key = ("factory", rel, ast.dump(target))
+        if key in self.checked:
+            return self.checked[key]
+        self.checked[key] = False       # a factory met again while it is read proves nothing
+        result = False
+        for other, language, body in self._resolve(target.func, rel):
+            if language != "py" or not isinstance(body, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            local = _locals(body)
+            for value in _returned(body):
+                if isinstance(value, ast.Name) and value.id in local:
+                    value = local[value.id]
+                if isinstance(value, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    result = self._dependency_checks(value, other, local)
+                elif isinstance(value, ast.Call):
+                    result = self._auth_class(value) or self._auth_factory(value, other, depth + 1)
+                if result:
+                    break
+            if result:
+                break
+        self.checked[key] = result
+        return result
 
     def _auth_target(self, target, rel=None):
         """True when a dependency checks the caller: an auth name (get_current_user), a function whose body proves who
@@ -1314,25 +1425,11 @@ class _FastApi:
         return self.checked[key]
 
     def _follows_auth(self, target, name, rel):
-        if rel is not None:
-            chain = []
-            value = target.value if isinstance(target, ast.Attribute) else None
-            while isinstance(value, ast.Attribute):
-                chain.insert(0, value.attr)
-                value = value.value
-            if isinstance(target, ast.Attribute):
-                chain.insert(0, value.id if isinstance(value, ast.Name) else None)
-            found = events.resolve(self.ctx, rel, name, tuple(chain))
-        else:
-            found = self.defs.get(name, ())
+        found = self._resolve(target.func if isinstance(target, ast.Call) else target, rel)
         for other, language, body in found:
-            if language != "py":
+            if language != "py" or not isinstance(body, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
-            params = body.args.args + body.args.kwonlyargs
-            if _py_proves([body])[0] or any(
-                    self.depends_auth(default, other) for default in body.args.defaults
-                    + [d for d in body.args.kw_defaults if d is not None]) or any(
-                    param.annotation is not None and self.depends_auth(param.annotation, other) for param in params):
+            if self._dependency_checks(body, other):
                 return True
         return False
 
@@ -1357,13 +1454,54 @@ class _FastApi:
             found = [item for item in node.body if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
                      and item.name == method]
             for body in found:
-                if _py_proves([body])[0] or any(self.depends_auth(default) for default in body.args.defaults) or any(
+                if _py_proves([body])[0] or any(
+                        self.depends_auth(default) for default in body.args.defaults) or any(
                         arg.annotation is not None and self.depends_auth(arg.annotation)
                         for arg in body.args.args + body.args.kwonlyargs):
                     return True
+                if _calls_super(body, method) and any(self._class_checks(_name_of(base), method, seen)
+                                                      for base in node.bases):
+                    return True     # `return await super().__call__(...)`: the check is the base class's
             if not found and any(self._class_checks(_name_of(base), method, seen) for base in node.bases):
                 return True
         return False
+
+
+def _scope_nodes(function):
+    """The nodes of a function's own code in source order: the functions, classes and lambdas it defines, but not
+    what is inside them."""
+    queue = [node for statement in function.body for node in [statement]]
+    k = 0
+    while k < len(queue):
+        node = queue[k]
+        k += 1
+        yield node
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+            queue.extend(ast.iter_child_nodes(node))
+
+
+def _locals(function):
+    """{name: node} for what a function binds in its own code: the value of an assignment (the first one), or the
+    function or class a def or class statement makes."""
+    found = {}
+    for node in _scope_nodes(function):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            found.setdefault(node.name, node)
+        elif isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            found.setdefault(node.targets[0].id, node.value)
+    return found
+
+
+def _returned(function):
+    """The values a function's own return statements give."""
+    return [node.value for node in _scope_nodes(function) if isinstance(node, ast.Return) and node.value is not None]
+
+
+def _calls_super(function, method):
+    """True when a method calls the same method of its base class: super().__call__(...)."""
+    return any(isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == method
+               and isinstance(node.func.value, ast.Call) and _name_of(node.func.value.func) == "super"
+               for node in ast.walk(function))
 
 
 def _router_info(fastapi, tree, rel=None):

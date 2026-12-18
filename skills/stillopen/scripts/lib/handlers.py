@@ -33,6 +33,13 @@ limited(ctx, handler) says whether a rate limit covers it:
   up to a call (`db.select().limit(1)` is no limiter);
 - a slowapi Limiter with default limits behind SlowAPIMiddleware, for the routes in that
   app's folder;
+- asgi-ratelimit's RateLimitMiddleware (`from ratelimit import RateLimitMiddleware`), for the
+  FastAPI routes in the folder of the file that builds it whose path one of its config's
+  patterns matches (re.match, as the middleware matches them), and whose method its rules
+  allow (a pattern whose every Rule names a method covers only those). The config is read
+  through dict literals, `**` spreads, `x if c else y`, `a | b` and the names they use, in
+  the function that builds it and then the module, every value a name is given counting
+  (`rules = PRODUCTION if prod else {}` covers what PRODUCTION does);
 - Next.js middleware (or proxy.ts) that calls a limiter, directly or one step in, whose
   matcher covers the path. A limiter called only inside `if (...)` conditions that name
   paths covers only those paths.
@@ -911,13 +918,16 @@ def global_limits(ctx):
 
 def _global_limits(ctx):
     found = {"fastapi_folders": [], "fastapi_routers": set(), "fastapi_edges": set(), "express": [],
-             "middleware": {}}
+             "middleware": {}, "asgi": []}
     fastapi = fastapi_routers(ctx)
     defaults, middleware = [], []
     for rel in events.py_files(ctx):
         tree = ctx.py_ast(rel)
         if tree is None:
             continue
+        patterns = _asgi_ratelimit_patterns(tree)
+        if patterns:
+            found["asgi"].append(dict(folder=posixpath.dirname(rel), patterns=patterns))
         assigned = _assigned(ctx, rel)
         for node in ast.walk(tree):
             if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
@@ -998,6 +1008,117 @@ def _condition_paths(tokens, index):
                 found.extend(t.value for t in tokens[opener:k] if t.kind == "str" and t.value.startswith("/"))
 
 
+_ASGI_MODULE = "ratelimit"        # asgi-ratelimit's import name
+
+
+def _asgi_ratelimit_patterns(tree):
+    """[(path pattern, methods or None)] of the asgi-ratelimit RateLimitMiddleware a module builds: the keys of its
+    config (the fourth argument, or `config=`), each with the methods its Rules name, or None when one names none."""
+    imported = any(isinstance(node, ast.ImportFrom) and node.module and node.level == 0
+                   and node.module.split(".")[0] == _ASGI_MODULE
+                   and any(alias.name == "RateLimitMiddleware" for alias in node.names)
+                   for node in ast.walk(tree)) or any(
+        isinstance(node, ast.Import) and any(alias.name.split(".")[0] == _ASGI_MODULE for alias in node.names)
+        for node in ast.walk(tree))
+    if not imported:
+        return []
+    found = []
+    scopes = [tree] + [node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    for scope in scopes:
+        for node in _own_nodes(scope):
+            if not (isinstance(node, ast.Call) and _name(node) == "RateLimitMiddleware"):
+                continue
+            config = node.args[3] if len(node.args) > 3 else next(
+                (kw.value for kw in node.keywords if kw.arg == "config"), None)
+            if config is not None:
+                found.extend(_config_patterns(config, scope, tree, 0))
+    return found
+
+
+def _own_nodes(scope):
+    """The nodes of a module or function, not those inside the functions, classes and lambdas it defines."""
+    stack = list(ast.iter_child_nodes(scope))
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+            continue
+        yield node
+        stack.extend(ast.iter_child_nodes(node))
+
+
+def _config_patterns(node, scope, tree, depth):
+    """[(pattern, methods or None)] a config expression can hold."""
+    if depth > 8:
+        return []
+    if isinstance(node, ast.Dict):
+        found = []
+        for key, value in zip(node.keys, node.values):
+            if key is None:
+                found.extend(_config_patterns(value, scope, tree, depth + 1))     # {**BASE, ...}
+            elif isinstance(key, ast.Constant) and isinstance(key.value, str):
+                found.append((key.value, _rule_methods(value)))
+        return found
+    if isinstance(node, ast.IfExp):
+        return _config_patterns(node.body, scope, tree, depth + 1) + _config_patterns(node.orelse, scope, tree,
+                                                                                     depth + 1)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+        return _config_patterns(node.left, scope, tree, depth + 1) + _config_patterns(node.right, scope, tree,
+                                                                                     depth + 1)
+    if isinstance(node, ast.Name):
+        values = _assigned_values(scope, node.id) if scope is not tree else []
+        if not values:
+            values, scope = _assigned_values(tree, node.id), tree
+        found = []
+        for value in values:
+            found.extend(_config_patterns(value, scope, tree, depth + 1))
+        return found
+    return []
+
+
+def _assigned_values(scope, name):
+    """Every value a module or function gives a name in its own code (an assignment in any branch counts)."""
+    found = []
+    for node in _own_nodes(scope):
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in node.targets):
+            found.append(node.value)
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.target.id == name \
+                and node.value is not None:
+            found.append(node.value)
+    return found
+
+
+def _rule_methods(node):
+    """The methods a list of asgi-ratelimit Rules limits, upper case, or None when one of them names none (it limits
+    every method) or the list is not written out."""
+    if not isinstance(node, (ast.List, ast.Tuple)) or not node.elts:
+        return None
+    methods = set()
+    for rule in node.elts:
+        if not (isinstance(rule, ast.Call) and _name(rule) == "Rule"):
+            return None
+        method = next((kw.value for kw in rule.keywords if kw.arg == "method"), None)
+        if not (isinstance(method, ast.Constant) and isinstance(method.value, str)):
+            return None
+        methods.add(method.value.upper())
+    return frozenset(methods)
+
+
+def _asgi_limited(handler, limits):
+    """True when an asgi-ratelimit pattern in the handler's app folder matches its path and method."""
+    sample = re.sub(r"\{[^}]*\}", "x", handler.path or "")
+    for use in limits.get("asgi", ()):
+        if not _under(handler.file, use["folder"]):
+            continue
+        for pattern, methods in use["patterns"]:
+            try:
+                matched = re.match(pattern, sample)
+            except re.error:
+                continue
+            if matched and (methods is None or handler.method in methods or handler.method == "ANY"):
+                return True
+    return False
+
+
 def limited(ctx, handler, globals_=None, successes=False):
     """True when a rate limit covers the handler. successes: the abuse is a request that works (an email sent, a
     model called), so a limiter that counts only failed requests (skipSuccessfulRequests) does not cover it."""
@@ -1007,6 +1128,8 @@ def limited(ctx, handler, globals_=None, successes=False):
         if any(_under(handler.file, folder) for folder in limits["fastapi_folders"]):
             return True
         if _fastapi_limited(ctx, (handler.file, handler.owner), limits):
+            return True
+        if _asgi_limited(handler, limits):
             return True
     if handler.framework == "express":
         chain = getattr(handler, "chain", None) or [(handler.file, handler.owner)]
