@@ -7,6 +7,36 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **AUTH-011: MCP servers that run their tools for callers without a key.** 58 checks now. mcp-handler's
+  `withMcpAuth` hands a request with no bearer token to the MCP handler unless `required: true` is set, and checks
+  `requiredScopes` only once a token is verified. A call that leaves `required` out or false is reported when its key
+  check can answer "no caller" and no tool reads who is calling (`authInfo`, the request's `auth`, or a request-scoped
+  `AsyncLocalStorage`). Over the MCP files of 30 public apps it reports none, after the one false positive there (tools
+  reading the caller from an `AsyncLocalStorage`) was fixed. It is planted in the demo's reports agent server, and
+  its Sigma rule finds tool calls answered with no caller in the app's logs.
+- **Attacks in the demo's logs.** `demo/make_logs.py` plants 21 attacks, 12 of them new, most using a flaw planted
+  in the demo app: the MCP tools run with no key, refunds through the open admin route, other customers'
+  subscriptions read by id, the paid forecast asked for with `?plan=pro`, `grant_pro` called with the public key, a
+  sign-in link that sends the user on to another site, Pro granted without a payment, the AI summary run hundreds of
+  times an hour, the exports bucket listed, a plan switched on before the payment arrived, admin rights from user
+  metadata and a plan set from the browser. Each names its flaw and the rules that must find it, and
+  `tests/test_demo_stories.py` checks that each is found within its own minutes and that no rule fires anywhere
+  else. [demo/PLANTED.md](demo/PLANTED.md) lists them.
+- **The rules in a SIEM.** `siem/` holds the rules as Splunk saved searches, KQL for Microsoft Sentinel and ES|QL
+  for Elastic, written by `tools/siem_queries.py` with pySigma's converters. They read the events the new
+  `hunt.py export` writes: each record once, as JSON, with its source and the fields the rules read. Values from
+  `hunt.config.json` come from a Splunk lookup or a Sentinel watchlist. pySigma's KQL converter writes no
+  correlations, so the tool writes them itself (counts, distinct values and sequences, in fixed windows), and mends
+  what the converter gets wrong in KQL (`=~` on booleans, numbers written as text, a column named with a KQL word).
+  `siem/sentinel/columns.json` is the table's columns, and CI parses and type-checks every KQL query against them
+  with Microsoft's parser (`tools/kql_check`, pinned with its hash). A rule a converter cannot express (ES|QL has no
+  value lists, ordered correlations or `\b` in a regular expression) is listed with the reason in
+  `siem/README.md`, never written half-converted. CI installs the converters and checks the files are current.
+- **A summary on the Action's run.** The Action writes the findings as a table on the run's summary page, worst
+  first, each linked to its line. With `changed-only` on a pull request, the table and `fail-on` keep to findings
+  with a place, or a step of their trace, on a line the pull request adds or edits; when the base branch cannot be
+  fetched, every finding counts and the run says so. `sarif.py` does the same with `--summary`, `--link` and
+  `--changed`. Text from the repository is escaped, so a file name cannot add a link or HTML to the page.
 - **ATT&CK Navigator layer.** `docs/attack-layer.json`, written by `tools/attack_layer.py`, scores each ATT&CK technique
   by the rules that look for it and names them in its tooltip. `docs/detections.md` and the README link to it opened
   in MITRE's hosted Navigator. A test keeps it current.
@@ -45,6 +75,8 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   base with `super().__call__(...)` is judged by the base's check. A Next.js wrapper that takes an API key from the
   `Authorization` header, looks it up and answers 401 when nothing matches now counts as a check of the caller; a
   header that is only checked for being there still does not.
+- **HUNT-035.** The Postgres error code it matches is written as text (`'42501'`), as the logs hold it; unquoted,
+  YAML read it as a number, which the hunt matched loosely and a SIEM would not.
 - **AB-001 and AB-003 false positives.** asgi-ratelimit's `RateLimitMiddleware` now counts for the FastAPI routes
   its config's path patterns match, read through spread tables and a table picked by environment.
 

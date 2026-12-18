@@ -1,0 +1,707 @@
+// stillopen's Sigma rules as ES|QL for Elastic, over the index stillopen-*, written by tools/siem_queries.py.
+// Do not edit: run the tool. See siem/README.md.
+
+// AB-001: Many sign-in or sign-up attempts from one address with no limit
+// level medium; ATT&CK T1110; Sigma id 8a4c10fa-c1e8-5a97-8111-5318569f98df
+from stillopen-* metadata _id, _index, _version | where (stillopen_source in ("vercel-requests", "webserver")) and cs_method=="POST" and (ends_with(cs_uri_stem, "/login") or ends_with(cs_uri_stem, "/signin") or ends_with(cs_uri_stem, "/sign-in") or ends_with(cs_uri_stem, "/signup") or ends_with(cs_uri_stem, "/sign-up") or ends_with(cs_uri_stem, "/register") or ends_with(cs_uri_stem, "/forgot-password") or ends_with(cs_uri_stem, "/reset-password") or ends_with(cs_uri_stem, "/magic-link") or ends_with(cs_uri_stem, "/otp") or ends_with(cs_uri_stem, "/verify-otp") or ends_with(cs_uri_stem, "/verify-code")) and not sc_status==429
+| eval timebucket=date_trunc(10minutes, @timestamp) | stats event_count=count() by timebucket, c_ip
+| where event_count >= 30
+
+// AB-002: One address counted under many rate-limit keys
+// level medium; ATT&CK T1110; Sigma id bf9ccb76-2393-5b8c-a0fd-f6021d449acc
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="rate_limit_checked"
+| eval timebucket=date_trunc(10minutes, @timestamp) | stats value_count=count_distinct(limit_key) by timebucket, client_ip
+| where value_count >= 10
+
+// AB-003: Many paid API calls for one user
+// level medium; ATT&CK T1496, T1496.003; Sigma id 4088e4f7-b220-52b1-bc24-1577c535b08d
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="paid_api_call"
+| eval timebucket=date_trunc(1hours, @timestamp) | stats event_count=count() by timebucket, user_id
+| where event_count >= 100
+
+// AB-004: Money amount that is not a finite number
+// level high; ATT&CK T1565.001; Sigma id 457f7c91-3ff7-5354-9ee0-afaec351b34c
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and (amount in ("nan", "inf", "-inf", "infinity", "-infinity") or price in ("nan", "inf", "-inf", "infinity", "-infinity") or quantity in ("nan", "inf", "-inf", "infinity", "-infinity") or credits in ("nan", "inf", "-inf", "infinity", "-infinity"))
+
+// AB-005: Burst of gateway timeouts on one path
+// level low; ATT&CK T1499.003; Sigma id aac25047-b53d-5c62-a706-e9ec8d36c561
+from stillopen-* metadata _id, _index, _version | where (stillopen_source in ("vercel-requests", "webserver")) and sc_status==504
+| eval timebucket=date_trunc(5minutes, @timestamp) | stats event_count=count() by timebucket, cs_uri_stem
+| where event_count >= 5
+
+// APP-001: One event handled by more than one server process
+// level medium; Sigma id ed745014-7fd7-52f0-99ae-722c188c9784
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="event_processed"
+| eval timebucket=date_trunc(1hours, @timestamp) | stats value_count=count_distinct(worker_pid) by timebucket, event_id
+| where value_count >= 2
+
+// APP-002: Profile update changed a field users should not set
+// level high; ATT&CK T1565.001, T1098; Sigma id 59224d3c-150c-518d-a95d-ca5591102df4
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="profile_updated" and (changed_fields like "*plan*" or changed_fields like "*role*" or changed_fields like "*credits*" or changed_fields like "*is_admin*" or changed_fields like "*tier*")
+
+// APP-003: Link preview or crawler opened an app route
+// level low; ATT&CK T1565.001; Sigma id a46a5965-3172-5bf5-a1ed-3407633b7174
+from stillopen-* metadata _id, _index, _version | where (stillopen_source in ("vercel-requests", "webserver")) and cs_method=="GET" and starts_with(cs_uri_stem, "/api/") and (cs_user_agent like "*Slackbot-LinkExpanding*" or cs_user_agent like "*facebookexternalhit*" or cs_user_agent like "*Googlebot*")
+
+// AUTH-001: One Supabase session refreshed from several addresses
+// level medium; ATT&CK T1550.001; Sigma id f01e1b73-c537-5857-ab69-49315ed8023c
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-auth" and path=="/token" and grant_type=="refresh_token"
+| eval timebucket=date_trunc(1hours, @timestamp) | stats value_count=count_distinct(client_ip) by timebucket, session_id
+| where value_count >= 2
+
+// AUTH-003: Sign-in page asked to redirect to another host
+// level medium; ATT&CK T1566.002; Sigma id 290651e2-83f6-5d8c-9aa6-5e93aff66934
+from stillopen-* metadata _id, _index, _version | where (stillopen_source in ("vercel-requests", "webserver")) and (cs_uri_stem like "*/callback*" or cs_uri_stem like "*/login*" or cs_uri_stem like "*/signin*" or cs_uri_stem like "*/sign-in*" or cs_uri_stem like "*/auth*") and cs_uri_query rlike "(()|.*(\\&))(([nN][eE][xX][tT]|[rR][eE][dD][iI][rR][eE][cC][tT]|[rR][eE][dD][iI][rR][eE][cC][tT]_[tT][oO]|[rR][eE][dD][iI][rR][eE][cC][tT][tT][oO]|[rR][eE][dD][iI][rR][eE][cC][tT]_[uU][rR][lL]|[rR][eE][tT][uU][rR][nN][tT][oO]|[rR][eE][tT][uU][rR][nN]_[tT][oO]|[rR][eE][tT][uU][rR][nN][uU][rR][lL]|[cC][aA][lL][lL][bB][aA][cC][kK][uU][rR][lL]|[cC][oO][nN][tT][iI][nN][uU][eE]|[gG][oO][tT][oO]|[dD][eE][sS][tT]|[dD][eE][sS][tT][iI][nN][aA][tT][iI][oO][nN])=(//|/%5[cC]|/\\\\|%2[fF]%2[fF]|%2[fF]%5[cC]|%2[fF]/|/%2[fF])).*"
+
+// AUTH-004: Password changed without the current password
+// level medium; ATT&CK T1098; Sigma id c6274549-6838-59f6-8a80-1d39f270dccf
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="password_changed" and current_password_checked==false
+
+// AUTH-005: Request accepted with an expired token
+// level medium; ATT&CK T1550.001; Sigma id 0162bbaa-5efb-523a-b39e-83c46421506b
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="request_authenticated" and token_expired==true
+
+// AUTH-006: Admin access granted on user-editable data or a default
+// level high; ATT&CK T1078; Sigma id 65effc96-fb3f-545a-92c7-f5846904518b
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="admin_access_granted" and (granted_by in ("user_metadata", "email", "default"))
+
+// AUTH-007: Burst of sign-in and sign-up requests from one address
+// level medium; ATT&CK T1110.004; Sigma id a5714f0e-c2c6-57b9-a2ae-aff25805794b
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-auth" and (method=="POST" and (path in ("/signup", "/otp", "/recover")) or method=="POST" and path=="/token" and grant_type=="password")
+| eval timebucket=date_trunc(10minutes, @timestamp) | stats event_count=count() by timebucket, client_ip
+| where event_count >= 20
+
+// AUTH-010: Burst of anonymous sign-ins
+// level medium; ATT&CK T1078; Sigma id db273fa7-5551-528d-a046-05cb27a14674
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-auth" and action=="login" and login_method=="anonymous"
+| eval timebucket=date_trunc(10minutes, @timestamp) | stats event_count=count() by timebucket
+| where event_count >= 30
+
+// CFG-002: Framing or script blocked by the content security policy
+// level medium; ATT&CK T1059.007; Sigma id c7a879d4-c0d2-574e-b0ff-f484bde9dc48
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="csp_violation" and (effective_directive in ("frame-ancestors", "script-src", "script-src-elem"))
+
+// CFG-003: Source map or private file served
+// level medium; ATT&CK T1083; Sigma id a3a59073-7549-547c-a74e-39a9a010faaf
+from stillopen-* metadata _id, _index, _version | where (stillopen_source in ("vercel-requests", "webserver")) and (ends_with(cs_uri_stem, ".js.map") or ends_with(cs_uri_stem, ".css.map") or cs_uri_stem like "*/.env*" or cs_uri_stem like "*/.git/*") and sc_status==200
+
+// CFG-004: Burst of server errors for one address
+// level low; ATT&CK T1595.002; Sigma id 7cc44ef4-2256-5fd6-b48a-53c099e27a5c
+from stillopen-* metadata _id, _index, _version | where (stillopen_source in ("vercel-requests", "webserver")) and sc_status>=500
+| eval timebucket=date_trunc(10minutes, @timestamp) | stats event_count=count() by timebucket, c_ip
+| where event_count >= 10
+
+// CFG-005: API request answered on a vercel.app host
+// level low; ATT&CK T1190; Sigma id 8184675c-21fb-5329-9b9b-766299b37c4b
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="vercel-requests" and ends_with(cs_host, ".vercel.app") and starts_with(cs_uri_stem, "/api/") and sc_status<400
+
+// CI-001: CI job ran fork code on a privileged trigger
+// level high; ATT&CK T1195.002; Sigma id dfa44092-78c3-5335-a9ce-384efbc4f2bb
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="ci_job_started" and (trigger in ("pull_request_target", "workflow_run", "issue_comment")) and head_repo_fork==true
+
+// CI-002: Issue or pull request text holding shell syntax
+// level medium; ATT&CK T1059.004; Sigma id c48822f7-3f8e-53ee-97de-e0a1808b951a
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and (event in ("issue_opened", "pull_request_opened")) and (title like "*$(*" or title like "*`*" or title like "*${{*" or title like "*; curl*" or title like "*| sh*" or body like "*$(*" or body like "*`*" or body like "*${{*" or body like "*; curl*" or body like "*| sh*")
+
+// CI-003: Production deployment from a branch other than main
+// level medium; ATT&CK T1195.002; Sigma id b4314eb2-3b9d-56c4-bf07-ae8a3e5f51ab
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="deployment_created" and environment=="production" and not (ref in ("refs/heads/main", "main"))
+
+// CI-004: Repository protection turned off
+// level medium; ATT&CK T1685; Sigma id f547d69e-2713-55d8-8f35-1ef4cc9bf06c
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="repo_setting_changed" and (setting in ("secret_scanning", "secret_scanning_push_protection", "branch_protection")) and enabled==false
+
+// DB-002: Anonymous write through the Supabase REST API
+// level high; ATT&CK T1565.001; Sigma id f0688bb2-b028-535f-b96a-488228da066a
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-api" and api=="rest" and jwt_role=="anon" and table is not null and (method in ("POST", "PUT")) and status<400
+
+// DB-003: Entitlement changed by the user themselves
+// level critical; ATT&CK T1078; Sigma id 40adc4ea-f80e-5bb7-9450-e3e46aecc446
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="entitlement_changed" and source=="client"
+
+// DB-004: Firestore write by someone who does not own the document
+// level high; ATT&CK T1565.001; Sigma id 10edd0af-d414-5069-80d7-40320791dfb6
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="firestore_write" and writer_is_owner==false and writer_is_staff==false
+
+// DB-005: Database function called with the anonymous key
+// level medium; ATT&CK T1068; Sigma id 65d9c008-b2af-5d2f-ae58-20fcefabe03c
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-api" and jwt_role=="anon" and rpc is not null and status<400
+
+// DB-006: Storage bucket listed without signing in
+// level medium; ATT&CK T1530; Sigma id e99ca2df-cf2c-59e5-bd37-ffc44536353a
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-api" and starts_with(path, "/storage/v1/object/list/") and jwt_role=="anon" and status<400
+
+// MAIL-001: Mail in the domain's name failed SPF and DKIM and was delivered
+// level medium; ATT&CK T1566; Sigma id 668219e4-7a6a-5b8e-9f60-70cc392f64ce
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="dmarc_record" and dkim=="fail" and spf=="fail" and disposition=="none"
+
+// MAIL-002: Custom domain removed from a hosting project
+// level medium; ATT&CK T1584.001; Sigma id c125a493-380b-50e8-b781-d7f8119e96ed
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="custom_domain_removed"
+
+// MAIL-003: Certificate renewal failed
+// level medium; Sigma id afe07dfa-ca94-5266-9a42-93f018b6264b
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="certificate_renewal" and outcome=="failure"
+
+// PAY-002: Checkout completed before the payment went through
+// level medium; ATT&CK T1657; Sigma id f135c490-003e-53ca-8483-cb093dbb4119
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="stripe-events" and type=="checkout.session.completed" and payment_status=="unpaid"
+
+// PAY-003: Paid feature served with no known plan
+// level high; ATT&CK T1548; Sigma id 9a8bec58-82a9-54a7-8239-58143d230ea5
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="premium_access_granted" and not (user_plan in ("pro", "premium", "business", "team", "enterprise"))
+
+// PAY-004: Sandbox store purchase granted access in production
+// level high; ATT&CK T1657; Sigma id 6e00c0e0-89d6-5b67-a777-dc82e049bb06
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="store_purchase" and environment=="SANDBOX" and granted==true
+
+// PAY-008: Paid plan granted without a confirmed payment
+// level high; ATT&CK T1565.001; Sigma id b0daf821-6ab1-5c11-924d-a714cd7b0cbf
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="entitlement_changed" and payment_verified==false
+
+// PAY-011: Account deleted with a live subscription
+// level medium; Sigma id c5ae0111-3e4d-5735-b9ef-d11c545b7194
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="account_deleted" and (subscription_status in ("active", "trialing", "past_due"))
+
+// PW-001: Premium field served to a free-plan account
+// level high; ATT&CK T1213; Sigma id 4f35c47d-f87f-58e9-b172-a4885e6bdb7e
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="premium_field_served" and user_plan=="free"
+
+// PW-005: Request sends a paid plan in its query string
+// level medium; ATT&CK T1190; Sigma id 64d6c570-2dee-5667-8352-126facb095b0
+from stillopen-* metadata _id, _index, _version | where (stillopen_source in ("vercel-requests", "webserver")) and (cs_uri_query like "*plan=pro*" or cs_uri_query like "*plan=premium*" or cs_uri_query like "*plan=paid*" or cs_uri_query like "*tier=pro*" or cs_uri_query like "*tier=premium*" or cs_uri_query like "*premium=true*" or cs_uri_query like "*ispro=true*" or cs_uri_query like "*pro=true*" or cs_uri_query like "*pro=1*") and sc_status==200 and not (cs_uri_stem like "*checkout*" or cs_uri_stem like "*billing*" or cs_uri_stem like "*pricing*")
+
+// PW-011: One address reading many different records by id
+// level medium; ATT&CK T1213.006; Sigma id 5df66318-b13a-5aeb-b860-f839dfa4ff0e
+from stillopen-* metadata _id, _index, _version | where (stillopen_source in ("vercel-requests", "webserver")) and cs_method=="GET" and cs_uri_stem rlike "(/api/([^/]+/)+[^/]*[0-9][^/]*)" and sc_status==200
+| eval timebucket=date_trunc(10minutes, @timestamp) | stats value_count=count_distinct(cs_uri_stem) by timebucket, c_ip
+| where value_count >= 50
+
+// SEC-002: Service-role key used from many addresses
+// level medium; ATT&CK T1552.001; Sigma id 8502fbc1-1774-5194-9faa-5f0b8db9cb73
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-api" and jwt_role=="service_role"
+| eval timebucket=date_trunc(1hours, @timestamp) | stats value_count=count_distinct(client_ip) by timebucket, jwt_role
+| where value_count >= 5
+
+// SEC-003: Secret scan found leaks but did not block the build
+// level high; ATT&CK T1552.001; Sigma id 47c1f5e7-731d-5771-bee2-ed5174ead86a
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="secret_scan_completed" and leaks>0 and blocked==false
+
+// SEC-004: Secret sent in a query string
+// level low; ATT&CK T1552; Sigma id f5079a1a-82fa-5053-9ae2-1c9b52da1149
+from stillopen-* metadata _id, _index, _version | where (stillopen_source in ("vercel-requests", "webserver")) and cs_uri_query rlike "(()|.*(\\&))(([aA][pP][iI]_[kK][eE][yY]|[aA][pP][iI][kK][eE][yY]|[aA][pP][iI]-[kK][eE][yY]|[aA][cC][cC][eE][sS][sS]_[tT][oO][kK][eE][nN]|[cC][lL][iI][eE][nN][tT]_[sS][eE][cC][rR][eE][tT]|[sS][eE][cC][rR][eE][tT]|[pP][aA][sS][sS][wW][oO][rR][dD]|[pP][aA][sS][sS][wW][dD])=[^\\&]{8,}).*"
+
+// WH-002: Webhook processed without a working signature check
+// level critical; ATT&CK T1190; Sigma id c0139a5a-ad39-5d29-833b-b78c2d2bffda
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="stripe_webhook_processed" and signature_checked==false
+
+// WH-003: Stripe event processed more than once
+// level medium; Sigma id dcb1fefb-e914-5184-ac00-65b24fe35848
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="stripe_webhook_processed"
+| eval timebucket=date_trunc(3days, @timestamp) | stats event_count=count() by timebucket, stripe_event_id
+| where event_count >= 2
+
+// WH-004: Webhook failure answered as success
+// level medium; Sigma id e7373ef0-d338-531b-a006-1dac378ceb0d
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="stripe_webhook_failed" and status==200
+
+// WH-005: Subscription update rejected by a database constraint
+// level medium; Sigma id f1670e60-9d7b-5db3-8384-5e7bb951dd4d
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="stripe_webhook_failed" and error like "*violates check constraint*"
+
+// WH-008: Webhook event of a type nothing handles
+// level low; Sigma id 309005ae-ea12-5347-bd47-d3991db0f104
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="stripe_webhook_unhandled"
+
+// HUNT-001: Many failed logins from one address
+// level medium; ATT&CK T1110; Sigma id 9d5f9c58-c97e-531f-b63c-13b5d99c8caa
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-auth" and path=="/token" and grant_type=="password" and status>=400
+| eval timebucket=date_trunc(10minutes, @timestamp) | stats event_count=count() by timebucket, client_ip
+| where event_count >= 20
+
+// HUNT-003: Many sign-ups from one address
+// level medium; ATT&CK T1585; Sigma id cc45cb58-9ce7-54b6-ac02-7e38282b1082
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-auth" and path=="/signup" and method=="POST" and status==200
+| eval timebucket=date_trunc(1hours, @timestamp) | stats event_count=count() by timebucket, client_ip
+| where event_count >= 20
+
+// HUNT-004: Many login or reset emails requested from one address
+// level medium; ATT&CK T1621; Sigma id 618d044f-af38-5fd6-b5c8-63a3be4441e3
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-auth" and (path in ("/recover", "/otp", "/magiclink")) and method=="POST"
+| eval timebucket=date_trunc(10minutes, @timestamp) | stats event_count=count() by timebucket, client_ip
+| where event_count >= 10
+
+// HUNT-005: Many wrong one-time codes from one address
+// level high; ATT&CK T1110; Sigma id 25e5a7fc-888c-5f3f-a2c0-8a75ef8ece98
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-auth" and path=="/verify" and status>=400
+| eval timebucket=date_trunc(10minutes, @timestamp) | stats event_count=count() by timebucket, client_ip
+| where event_count >= 10
+
+// HUNT-007: Database schema downloaded through the REST API
+// level low; ATT&CK T1526; Sigma id e5bae802-c8ab-5908-8f0f-76a00d8bf269
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-api" and (path in ("/rest/v1/", "/rest/v1")) and method=="GET" and status==200
+
+// HUNT-009: One address pages through a whole table
+// level medium; ATT&CK T1213; Sigma id 2c05f819-f601-530c-901d-0c2823656df0
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-api" and api=="rest" and method=="GET" and table is not null and (query like "*offset=*" or query like "*limit=*")
+| eval timebucket=date_trunc(10minutes, @timestamp) | stats value_count=count_distinct(query) by timebucket, client_ip, table
+| where value_count >= 100
+
+// HUNT-011: Many failing database function calls from one address
+// level medium; ATT&CK T1190; Sigma id 5b1e32c5-ecd7-55c4-824f-3992aa55d2c0
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-api" and rpc is not null and status>=400
+| eval timebucket=date_trunc(10minutes, @timestamp) | stats event_count=count() by timebucket, client_ip
+| where event_count >= 20
+
+// HUNT-012: Known attack tool in the user agent
+// level low; ATT&CK T1595; Sigma id 3c221750-fd61-5574-a2e5-b71ffa177887
+from stillopen-* metadata _id, _index, _version | where (stillopen_source in ("vercel-requests", "webserver")) and (cs_user_agent like "*sqlmap*" or cs_user_agent like "*nuclei*" or cs_user_agent like "*nikto*" or cs_user_agent like "*ffuf*" or cs_user_agent like "*Fuzz Faster U Fool*" or cs_user_agent like "*gobuster*" or cs_user_agent like "*dirbuster*" or cs_user_agent like "*feroxbuster*" or cs_user_agent like "*wpscan*" or cs_user_agent like "*masscan*" or cs_user_agent like "*zgrab*")
+
+// HUNT-014: Attack strings in a web address
+// level low; ATT&CK T1190; Sigma id d50211a6-d599-516c-9f37-636f0cbc1fd6
+from stillopen-* metadata _id, _index, _version | where (stillopen_source in ("vercel-requests", "webserver")) and (cs_uri_stem like "*../*" or cs_uri_stem like "*..%2f*" or cs_uri_stem like "*%2e%2e*" or cs_uri_stem like "*union select*" or cs_uri_stem like "*union%20select*" or cs_uri_stem like "*union+select*" or cs_uri_stem like "*<script*" or cs_uri_stem like "*%3cscript*" or cs_uri_stem like "*/etc/passwd*" or cs_uri_stem like "*sleep(*" or cs_uri_query like "*../*" or cs_uri_query like "*..%2f*" or cs_uri_query like "*%2e%2e*" or cs_uri_query like "*union select*" or cs_uri_query like "*union%20select*" or cs_uri_query like "*union+select*" or cs_uri_query like "*<script*" or cs_uri_query like "*%3cscript*" or cs_uri_query like "*/etc/passwd*" or cs_uri_query like "*sleep(*" or cs_uri_stem_decoded like "*../*" or cs_uri_stem_decoded like "*..%2f*" or cs_uri_stem_decoded like "*%2e%2e*" or cs_uri_stem_decoded like "*union select*" or cs_uri_stem_decoded like "*union%20select*" or cs_uri_stem_decoded like "*union+select*" or cs_uri_stem_decoded like "*<script*" or cs_uri_stem_decoded like "*%3cscript*" or cs_uri_stem_decoded like "*/etc/passwd*" or cs_uri_stem_decoded like "*sleep(*" or cs_uri_query_decoded like "*../*" or cs_uri_query_decoded like "*..%2f*" or cs_uri_query_decoded like "*%2e%2e*" or cs_uri_query_decoded like "*union select*" or cs_uri_query_decoded like "*union%20select*" or cs_uri_query_decoded like "*union+select*" or cs_uri_query_decoded like "*<script*" or cs_uri_query_decoded like "*%3cscript*" or cs_uri_query_decoded like "*/etc/passwd*" or cs_uri_query_decoded like "*sleep(*")
+
+// HUNT-015: Burst of not-found answers to one address
+// level low; ATT&CK T1595.003; Sigma id e8136897-038f-5985-9025-23a18bfd0f91
+from stillopen-* metadata _id, _index, _version | where (stillopen_source in ("vercel-requests", "webserver")) and sc_status==404
+| eval timebucket=date_trunc(5minutes, @timestamp) | stats event_count=count() by timebucket, c_ip
+| where event_count >= 100
+
+// HUNT-016: Burst of rejected webhook calls from one address
+// level medium; ATT&CK T1190; Sigma id 0e3f4e51-a9af-5a18-ad2a-5d005e14b3e5
+from stillopen-* metadata _id, _index, _version | where (stillopen_source in ("vercel-requests", "webserver")) and cs_method=="POST" and cs_uri_stem like "*webhook*" and sc_status>=400 and not sc_status>=500
+| eval timebucket=date_trunc(10minutes, @timestamp) | stats event_count=count() by timebucket, c_ip
+| where event_count >= 10
+
+// HUNT-017: Burst of failed card payments
+// level high; ATT&CK T1657; Sigma id 3fd9d731-f4f2-5920-b33e-5128a18fae5e
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="stripe-events" and type=="charge.failed" and not livemode==false
+| eval timebucket=date_trunc(10minutes, @timestamp) | stats event_count=count() by timebucket
+| where event_count >= 20
+
+// HUNT-018: Stripe early fraud warning
+// level medium; ATT&CK T1657; Sigma id de66d542-80aa-5172-bfa8-6545a855dde3
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="stripe-events" and type=="radar.early_fraud_warning.created" and not livemode==false
+
+// HUNT-019: Coupon or promotion code for 100% off created
+// level high; ATT&CK T1657; Sigma id 36911a8c-9ffd-57fb-aad0-236d202b7050
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="stripe-events" and (type in ("coupon.created", "promotion_code.created")) and percent_off>=100 and not livemode==false
+
+// HUNT-020: Burst of refunds
+// level high; ATT&CK T1657; Sigma id ba1d7a7f-2dad-5c9a-8513-8f60868ede18
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="stripe-events" and type=="charge.refunded" and not livemode==false
+| eval timebucket=date_trunc(1hours, @timestamp) | stats event_count=count() by timebucket
+| where event_count >= 10
+
+// HUNT-021: Many failed database logins from one address
+// level medium; ATT&CK T1110.001; Sigma id de1844be-9fde-57ad-9f63-4c0074796b9e
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-postgres" and (sql_state_code=="28P01" or event_message like "*password authentication failed for user*")
+| eval timebucket=date_trunc(10minutes, @timestamp) | stats event_count=count() by timebucket, client_ip
+| where event_count >= 5
+
+// HUNT-022: Failed database login as one of Supabase's own roles
+// level high; ATT&CK T1110.001; Sigma id d4fb34f7-9130-5398-a34a-2c4d26bfa451
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-postgres" and (sql_state_code=="28P01" or event_message like "*password authentication failed for user*") and (user_name in ("supabase_admin", "supabase_auth_admin", "supabase_storage_admin", "supabase_realtime_admin", "supabase_functions_admin", "supabase_replication_admin", "supabase_read_only_user", "authenticator", "pgbouncer", "dashboard_user", "anon", "authenticated", "service_role"))
+
+// HUNT-023: Many unknown users tried on the connection pooler
+// level medium; ATT&CK T1110; Sigma id 266d0e62-609a-5290-a3ef-903cf08d2138
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-pooler" and event_message like "*Tenant or user not found*"
+| eval timebucket=date_trunc(10minutes, @timestamp) | stats event_count=count() by timebucket
+| where event_count >= 10
+
+// HUNT-035: Refused attempt to read the database server's files
+// level high; ATT&CK T1083, T1005; Sigma id 24e91ad4-f4cf-5db7-b2f2-59cf96042c53
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-postgres" and sql_state_code=="42501" and (event_message like "*pg_read_file*" or event_message like "*pg_read_binary_file*" or event_message like "*pg_ls_*" or event_message like "*pg_stat_file*" or event_message like "*lo_import*" or event_message like "*lo_export*" or event_message like "*pg_read_server_files*" or event_message like "*pg_write_server_files*" or event_message like "*pg_execute_server_program*" or event_message like "*COPY from a file*" or event_message like "*COPY to a file*" or event_message like "*COPY to or from*" or statement like "*pg_read_file*" or statement like "*pg_read_binary_file*" or statement like "*pg_ls_*" or statement like "*pg_stat_file*" or statement like "*lo_import*" or statement like "*lo_export*")
+
+// HUNT-036: Storm of database statement timeouts
+// level medium; ATT&CK T1499.003; Sigma id 6e1a5e4a-c5ea-5545-a474-a850e6a21961
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-postgres" and event_message like "*canceling statement due to statement timeout*"
+| eval timebucket=date_trunc(5minutes, @timestamp) | stats event_count=count() by timebucket
+| where event_count >= 20
+
+// HUNT-038: Table emptied with TRUNCATE (needs pgAudit)
+// level medium; ATT&CK T1485; Sigma id f8efeba9-e666-54b7-a158-73110532654f
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-postgres" and starts_with(audit_command, "TRUNCATE") and not (user_name in ("supabase_admin", "supabase_auth_admin", "supabase_storage_admin", "supabase_realtime_admin", "supabase_functions_admin", "supabase_replication_admin"))
+
+// HUNT-040: One address downloads many private files
+// level medium; ATT&CK T1530; Sigma id c1c3f8e8-a1e6-5fcf-82ad-8e8f432f2f98
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-storage" and method=="GET" and (access in ("sign", "authenticated", "object", "s3")) and status<400 and object is not null
+| eval timebucket=date_trunc(10minutes, @timestamp) | stats value_count=count_distinct(object) by timebucket, client_ip
+| where value_count >= 200
+
+// HUNT-041: One address lists storage folders over and over
+// level medium; ATT&CK T1619; Sigma id af4d51c2-e664-5551-b65d-18042b32954e
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-storage" and (access in ("list", "s3_list"))
+| eval timebucket=date_trunc(10minutes, @timestamp) | stats event_count=count() by timebucket, client_ip
+| where event_count >= 30
+
+// HUNT-042: One signed file link used from three or more addresses
+// level low; ATT&CK T1550.001, T1530; Sigma id f9b6facf-bf95-52fe-87ff-0632b67f8702
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-storage" and method=="GET" and access=="sign" and signed_link is not null and not path like "*/render/image/*"
+| eval timebucket=date_trunc(24hours, @timestamp) | stats value_count=count_distinct(client_ip) by timebucket, signed_link
+| where value_count >= 3
+
+// HUNT-043: One address gets many storage refusals
+// level medium; ATT&CK T1595.003; Sigma id b3be46c3-50ef-5a4e-8a70-45647efd98d3
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-storage" and status>=400 and status<500 and not access=="public"
+| eval timebucket=date_trunc(10minutes, @timestamp) | stats event_count=count() by timebucket, client_ip
+| where event_count >= 50
+
+// HUNT-045: Burst of errors from one edge function
+// level medium; ATT&CK T1499.003; Sigma id 817aa693-91de-5254-abe9-185f244fbbf5
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-functions" and log_type=="request" and status>=500
+| eval timebucket=date_trunc(5minutes, @timestamp) | stats event_count=count() by timebucket, function_name
+| where event_count >= 20
+
+// HUNT-048: Edge function served by a new version
+// level informational; ATT&CK T1648; Sigma id e9648f9e-4990-5b97-ae09-11231fc999aa
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-functions" and log_type=="request" and version is not null
+| eval timebucket=date_trunc(1days, @timestamp) | stats value_count=count_distinct(version) by timebucket, function_name
+| where value_count >= 2
+
+// HUNT-049: Failed logins from many different addresses
+// level medium; ATT&CK T1110.004; Sigma id 628f0d60-3b71-5c39-98b8-9029abf78055
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-auth" and path=="/token" and grant_type=="password" and status>=400
+| eval timebucket=date_trunc(1hours, @timestamp) | stats value_count=count_distinct(client_ip) by timebucket
+| where value_count >= 50
+
+// HUNT-050: Many answers that show whether an account exists, for one address
+// level medium; ATT&CK T1589.002; Sigma id 4626764c-2ecf-5169-bcd7-2585da033abe
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-auth" and (path=="/signup" and action=="user_repeated_signup" or path=="/signup" and status>=400 and (error like "*user_already_exists*" or error like "*email_exists*" or error like "*phone_exists*" or error like "*User already registered*") or (path in ("/otp", "/magiclink")) and status>=400 and (error like "*otp_disabled*" or error like "*signup_disabled*" or error like "*Signups not allowed*"))
+| eval timebucket=date_trunc(10minutes, @timestamp) | stats event_count=count() by timebucket, client_ip
+| where event_count >= 10
+
+// HUNT-051: Many wrong second-factor codes from one address
+// level high; ATT&CK T1110; Sigma id 4d7994c7-d2d1-532e-afd9-d6a93941ffcc
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-auth" and starts_with(path, "/factors/") and ends_with(path, "/verify") and status>=400
+| eval timebucket=date_trunc(10minutes, @timestamp) | stats event_count=count() by timebucket, client_ip
+| where event_count >= 5
+
+// HUNT-053: Refresh token used again after it was spent
+// level low; ATT&CK T1550.001; Sigma id bec54343-0458-508b-8b20-fb83efafc39c
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-auth" and (error like "*refresh_token_already_used*" or error like "*Invalid Refresh Token: Already Used*")
+
+// HUNT-054: Many accounts deleted through the auth admin functions
+// level high; ATT&CK T1531; Sigma id 1cc49c42-fa2b-51ab-9d10-d118349b392f
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-auth" and method=="DELETE" and path rlike "(/admin/users/[^/]+/?)" and status<400
+| eval timebucket=date_trunc(10minutes, @timestamp) | stats event_count=count() by timebucket
+| where event_count >= 10
+
+// HUNT-055: Many accounts changed through the auth admin functions
+// level medium; ATT&CK T1098; Sigma id af6ecc94-9a1c-58a0-bb8c-cc01f4fcdf32
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-auth" and method=="PUT" and path rlike "(/admin/users/[^/]+/?)" and status<400
+| eval timebucket=date_trunc(10minutes, @timestamp) | stats event_count=count() by timebucket
+| where event_count >= 20
+
+// HUNT-056: Service-role key used from a web browser
+// level high; ATT&CK T1552.001; Sigma id f02d9453-9f22-5684-a3eb-382bee61d11a
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-api" and (jwt_role=="service_role" or apikey_role=="service_role") and starts_with(user_agent, "Mozilla/")
+
+// HUNT-057: One address counts the rows of many tables
+// level medium; ATT&CK T1580; Sigma id 3d428b79-dfc2-5039-9ace-7bae5912ba01
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-api" and api=="rest" and method=="HEAD" and table is not null
+| eval timebucket=date_trunc(5minutes, @timestamp) | stats value_count=count_distinct(table) by timebucket, client_ip
+| where value_count >= 10
+
+// HUNT-058: One address tries many database function names that do not exist
+// level medium; ATT&CK T1595.003; Sigma id 15f299e8-2ebb-5df8-b994-160f46e23e63
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-api" and rpc is not null and status==404
+| eval timebucket=date_trunc(10minutes, @timestamp) | stats value_count=count_distinct(rpc) by timebucket, client_ip
+| where value_count >= 10
+
+// HUNT-059: Many wrong database passwords at the connection pooler
+// level medium; ATT&CK T1110.001; Sigma id 07b4c694-4eb2-55f7-90ec-bab5a2f57de7
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-pooler" and event_message like "*password authentication failed for user*"
+| eval timebucket=date_trunc(10minutes, @timestamp) | stats event_count=count() by timebucket
+| where event_count >= 5
+
+// HUNT-061: Environment variable added, changed or deleted
+// level low; ATT&CK T1098; Sigma id a53f85f4-7d6d-51ec-b8c5-052f5b5239bc
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="vercel-activity" and (type in ("env-variable-add", "env-variable-edit", "env-variable-delete") or starts_with(type, "shared-env-variable-") and not starts_with(type, "shared-env-variable-read"))
+
+// HUNT-062: Vercel member added, invited or promoted, or an access token created
+// level medium; ATT&CK T1098.001, T1098.003, T1136.003; Sigma id e9d5dfff-8b16-5c6a-bf17-10d3372b681d
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="vercel-activity" and (type in ("team-member-add", "team-member-join", "team-member-role-update", "team-invite-link-created", "project-member-added", "project-member-invited", "user-token-created"))
+
+// HUNT-063: Vercel deployment protection changed or bypassed
+// level medium; ATT&CK T1685; Sigma id d576953e-a746-53de-ac85-ec47215a4121
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="vercel-activity" and (type in ("project-password-protection", "project-sso-protection", "password-protection-disabled", "default-password-protection", "default-sso-protection", "project-automation-bypass", "alias-protection-bypass-created"))
+
+// HUNT-064: Vercel firewall bypassed, attack mode turned off or rules changed
+// level medium; ATT&CK T1686.001; Sigma id 9ebf0106-a8c1-5ba0-9f44-d001f832d977
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="vercel-activity" and (type in ("firewall-bypass-created", "firewall-conditional-bypass-created", "attack-mode-disabled", "firewall-config-modified", "firewall-config-removed", "team-firewall-config-modified", "team-ip-blocking-rules-removed"))
+
+// HUNT-065: Log drain, webhook or deploy hook created in Vercel
+// level medium; ATT&CK T1020, T1098; Sigma id e09eabff-403a-5fa5-b3a0-d7eed7613789
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="vercel-activity" and (type in ("drain-created", "log-drain-created", "webhook-created", "deploy-hook-created"))
+
+// HUNT-066: Vercel project transfer or domain move out of the team
+// level high; ATT&CK T1531, T1584.001; Sigma id 4818cf65-005b-59dc-9e80-d312a56b2b8b
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="vercel-activity" and (type in ("project-transfer-request-created", "project-move-out-success", "domain-move-out", "domain-move-out-request-sent"))
+
+// HUNT-067: DNS record added or changed in Vercel
+// level low; ATT&CK T1584.001; Sigma id b213075c-5521-5dac-97f1-e625d868a741
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="vercel-activity" and (type in ("dns-add", "dns-update"))
+
+// HUNT-068: Two-step sign-in removed from a Vercel account
+// level high; ATT&CK T1556.006; Sigma id 88e8305b-5a71-5dc0-92c9-741619c4f4a3
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="vercel-activity" and type=="user-mfa-removed"
+
+// HUNT-069: Repeated failed two-step challenges on a Vercel account
+// level medium; ATT&CK T1110; Sigma id 8f9d899e-4c96-554a-add0-0a8b8515c9d8
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="vercel-activity" and type=="user-mfa-challenge-failed"
+| eval timebucket=date_trunc(1hours, @timestamp) | stats event_count=count() by timebucket, principal_id
+| where event_count >= 3
+
+// HUNT-070: Log4Shell lookup strings in a request
+// level low; ATT&CK T1190; Sigma id 6aa6ad6c-610e-5903-aad9-ad75f3d600c7
+from stillopen-* metadata _id, _index, _version | where (stillopen_source in ("vercel-requests", "webserver")) and (cs_uri_stem rlike ".*((\\$|%24|%2524)(\\{|%7[bB]|%257[bB])[^}]{0,80}([jJ][nN][dD][iI]|(:|%3[aA]|%253[aA]){2}-|([lL][oO][wW][eE][rR]|[uU][pP][pP][eE][rR]|[eE][nN][vV]|[sS][yY][sS]|[dD][aA][tT][eE]|[bB][aA][sS][eE]64|[kK]8[sS]|[mM][aA][iI][nN]|[jJ][aA][vV][aA])(:|%3[aA]|%253[aA])|(\\$|%24|%2524)(\\{|%7[bB]|%257[bB]))).*" or cs_uri_query rlike ".*((\\$|%24|%2524)(\\{|%7[bB]|%257[bB])[^}]{0,80}([jJ][nN][dD][iI]|(:|%3[aA]|%253[aA]){2}-|([lL][oO][wW][eE][rR]|[uU][pP][pP][eE][rR]|[eE][nN][vV]|[sS][yY][sS]|[dD][aA][tT][eE]|[bB][aA][sS][eE]64|[kK]8[sS]|[mM][aA][iI][nN]|[jJ][aA][vV][aA])(:|%3[aA]|%253[aA])|(\\$|%24|%2524)(\\{|%7[bB]|%257[bB]))).*" or cs_user_agent rlike ".*((\\$|%24|%2524)(\\{|%7[bB]|%257[bB])[^}]{0,80}([jJ][nN][dD][iI]|(:|%3[aA]|%253[aA]){2}-|([lL][oO][wW][eE][rR]|[uU][pP][pP][eE][rR]|[eE][nN][vV]|[sS][yY][sS]|[dD][aA][tT][eE]|[bB][aA][sS][eE]64|[kK]8[sS]|[mM][aA][iI][nN]|[jJ][aA][vV][aA])(:|%3[aA]|%253[aA])|(\\$|%24|%2524)(\\{|%7[bB]|%257[bB]))).*" or cs_referer rlike ".*((\\$|%24|%2524)(\\{|%7[bB]|%257[bB])[^}]{0,80}([jJ][nN][dD][iI]|(:|%3[aA]|%253[aA]){2}-|([lL][oO][wW][eE][rR]|[uU][pP][pP][eE][rR]|[eE][nN][vV]|[sS][yY][sS]|[dD][aA][tT][eE]|[bB][aA][sS][eE]64|[kK]8[sS]|[mM][aA][iI][nN]|[jJ][aA][vV][aA])(:|%3[aA]|%253[aA])|(\\$|%24|%2524)(\\{|%7[bB]|%257[bB]))).*" or cs_uri_stem_decoded rlike ".*((\\$|%24|%2524)(\\{|%7[bB]|%257[bB])[^}]{0,80}([jJ][nN][dD][iI]|(:|%3[aA]|%253[aA]){2}-|([lL][oO][wW][eE][rR]|[uU][pP][pP][eE][rR]|[eE][nN][vV]|[sS][yY][sS]|[dD][aA][tT][eE]|[bB][aA][sS][eE]64|[kK]8[sS]|[mM][aA][iI][nN]|[jJ][aA][vV][aA])(:|%3[aA]|%253[aA])|(\\$|%24|%2524)(\\{|%7[bB]|%257[bB]))).*" or cs_uri_query_decoded rlike ".*((\\$|%24|%2524)(\\{|%7[bB]|%257[bB])[^}]{0,80}([jJ][nN][dD][iI]|(:|%3[aA]|%253[aA]){2}-|([lL][oO][wW][eE][rR]|[uU][pP][pP][eE][rR]|[eE][nN][vV]|[sS][yY][sS]|[dD][aA][tT][eE]|[bB][aA][sS][eE]64|[kK]8[sS]|[mM][aA][iI][nN]|[jJ][aA][vV][aA])(:|%3[aA]|%253[aA])|(\\$|%24|%2524)(\\{|%7[bB]|%257[bB]))).*")
+
+// HUNT-074: Encoded path traversal in a request
+// level low; ATT&CK T1190; Sigma id 06260ade-0615-50b0-abcc-37db6e602efc
+from stillopen-* metadata _id, _index, _version | where (stillopen_source in ("vercel-requests", "webserver")) and (cs_uri_stem like "*..%252f*" or cs_uri_stem like "*..%255c*" or cs_uri_stem like "*%252e%252e*" or cs_uri_stem like "*..%5c*" or cs_uri_stem like "*..\\\\*" or cs_uri_stem like "*..%c0%af*" or cs_uri_stem like "*..%c1%9c*" or cs_uri_stem like "*%c0%ae%c0%ae*" or cs_uri_stem like "*%e0%80%ae*" or cs_uri_stem like "*%uff0e%uff0e*" or cs_uri_stem like "*..%u2215*" or cs_uri_stem like "*..%u2216*" or cs_uri_query like "*..%252f*" or cs_uri_query like "*..%255c*" or cs_uri_query like "*%252e%252e*" or cs_uri_query like "*..%5c*" or cs_uri_query like "*..\\\\*" or cs_uri_query like "*..%c0%af*" or cs_uri_query like "*..%c1%9c*" or cs_uri_query like "*%c0%ae%c0%ae*" or cs_uri_query like "*%e0%80%ae*" or cs_uri_query like "*%uff0e%uff0e*" or cs_uri_query like "*..%u2215*" or cs_uri_query like "*..%u2216*" or (cs_uri_stem_decoded like "*../*" or cs_uri_stem_decoded like "*..\\\\*") and not (cs_uri_stem like "*../*" or cs_uri_stem like "*..\\\\*") or (cs_uri_query_decoded like "*../*" or cs_uri_query_decoded like "*..\\\\*") and not (cs_uri_query like "*../*" or cs_uri_query like "*..\\\\*"))
+
+// HUNT-076: Sweep for secret, backup and source files from one address
+// level low; ATT&CK T1595.003; Sigma id a8e0cb4a-1a0a-59a7-8f1e-9c8280315900
+from stillopen-* metadata _id, _index, _version | where (stillopen_source in ("vercel-requests", "webserver")) and (cs_uri_stem like "*/.env*" or cs_uri_stem like "*/.git/*" or cs_uri_stem like "*/.svn/*" or cs_uri_stem like "*/.hg/*" or cs_uri_stem like "*/.bzr/*" or cs_uri_stem like "*/.ds_store*" or cs_uri_stem like "*/.aws/*" or cs_uri_stem like "*/.ssh/*" or cs_uri_stem like "*/.npmrc*" or cs_uri_stem like "*/.pypirc*" or cs_uri_stem like "*/.htpasswd*" or cs_uri_stem like "*/.docker/config.json*" or cs_uri_stem like "*/.kube/config*" or cs_uri_stem like "*/.netrc*" or cs_uri_stem like "*/.git-credentials*" or cs_uri_stem like "*/.vscode/sftp.json*" or cs_uri_stem like "*/id_rsa*" or cs_uri_stem like "*/id_ed25519*" or ends_with(cs_uri_stem, "/.git") or ends_with(cs_uri_stem, ".sql") or ends_with(cs_uri_stem, ".sql.gz") or ends_with(cs_uri_stem, ".sql.zip") or ends_with(cs_uri_stem, ".dump") or ends_with(cs_uri_stem, ".bak") or ends_with(cs_uri_stem, ".swp") or ends_with(cs_uri_stem, ".sqlite") or ends_with(cs_uri_stem, ".sqlite3") or ends_with(cs_uri_stem, ".old") or cs_uri_stem rlike ".*(/([a-zA-Z0-9]+[\\-_.])?([bB][aA][cC][kK][uU][pP][sS]?|[dD][bB]|[dD][aA][tT][aA][bB][aA][sS][eE]|[dD][uU][mM][pP]|[wW][wW][wW]|[wW][wW][wW][rR][oO][oO][tT]|[pP][uU][bB][lL][iI][cC]_[hH][tT][mM][lL]|[hH][tT][dD][oO][cC][sS]|[sS][iI][tT][eE]|[wW][eE][bB]|[hH][tT][mM][lL])([\\-_.]?[0-9][0-9._\\-]*)?\\.([zZ][iI][pP]|[tT][aA][rR]|[tT][aA][rR]\\.[gG][zZ]|[tT][gG][zZ]|7[zZ]|[rR][aA][rR]|[gG][zZ]))")
+| eval timebucket=date_trunc(10minutes, @timestamp) | stats value_count=count_distinct(cs_uri_stem) by timebucket, c_ip
+| where value_count >= 5
+
+// HUNT-078: Script injection strings in a request
+// level low; ATT&CK T1190, T1059.007; Sigma id d2905fab-db63-59cf-b51d-5085a9ff251d
+from stillopen-* metadata _id, _index, _version | where (stillopen_source in ("vercel-requests", "webserver")) and (cs_uri_stem like "*javascript:*" or cs_uri_stem like "*javascript%3a*" or cs_uri_stem like "*onerror=*" or cs_uri_stem like "*onerror%3d*" or cs_uri_stem like "*onload=*" or cs_uri_stem like "*onload%3d*" or cs_uri_stem like "*onmouseover=*" or cs_uri_stem like "*onmouseover%3d*" or cs_uri_stem like "*onfocus=*" or cs_uri_stem like "*onfocus%3d*" or cs_uri_stem like "*ontoggle=*" or cs_uri_stem like "*ontoggle%3d*" or cs_uri_stem like "*<svg*" or cs_uri_stem like "*%3csvg*" or cs_uri_stem like "*<img*" or cs_uri_stem like "*%3cimg*" or cs_uri_stem like "*<iframe*" or cs_uri_stem like "*%3ciframe*" or cs_uri_stem like "*<body*" or cs_uri_stem like "*%3cbody*" or cs_uri_stem like "*alert(*" or cs_uri_stem like "*alert%28*" or cs_uri_stem like "*prompt(*" or cs_uri_stem like "*prompt%28*" or cs_uri_stem like "*document.cookie*" or cs_uri_stem like "*document.domain*" or cs_uri_stem like "*fromcharcode(*" or cs_uri_query like "*javascript:*" or cs_uri_query like "*javascript%3a*" or cs_uri_query like "*onerror=*" or cs_uri_query like "*onerror%3d*" or cs_uri_query like "*onload=*" or cs_uri_query like "*onload%3d*" or cs_uri_query like "*onmouseover=*" or cs_uri_query like "*onmouseover%3d*" or cs_uri_query like "*onfocus=*" or cs_uri_query like "*onfocus%3d*" or cs_uri_query like "*ontoggle=*" or cs_uri_query like "*ontoggle%3d*" or cs_uri_query like "*<svg*" or cs_uri_query like "*%3csvg*" or cs_uri_query like "*<img*" or cs_uri_query like "*%3cimg*" or cs_uri_query like "*<iframe*" or cs_uri_query like "*%3ciframe*" or cs_uri_query like "*<body*" or cs_uri_query like "*%3cbody*" or cs_uri_query like "*alert(*" or cs_uri_query like "*alert%28*" or cs_uri_query like "*prompt(*" or cs_uri_query like "*prompt%28*" or cs_uri_query like "*document.cookie*" or cs_uri_query like "*document.domain*" or cs_uri_query like "*fromcharcode(*" or cs_uri_stem_decoded like "*javascript:*" or cs_uri_stem_decoded like "*javascript%3a*" or cs_uri_stem_decoded like "*onerror=*" or cs_uri_stem_decoded like "*onerror%3d*" or cs_uri_stem_decoded like "*onload=*" or cs_uri_stem_decoded like "*onload%3d*" or cs_uri_stem_decoded like "*onmouseover=*" or cs_uri_stem_decoded like "*onmouseover%3d*" or cs_uri_stem_decoded like "*onfocus=*" or cs_uri_stem_decoded like "*onfocus%3d*" or cs_uri_stem_decoded like "*ontoggle=*" or cs_uri_stem_decoded like "*ontoggle%3d*" or cs_uri_stem_decoded like "*<svg*" or cs_uri_stem_decoded like "*%3csvg*" or cs_uri_stem_decoded like "*<img*" or cs_uri_stem_decoded like "*%3cimg*" or cs_uri_stem_decoded like "*<iframe*" or cs_uri_stem_decoded like "*%3ciframe*" or cs_uri_stem_decoded like "*<body*" or cs_uri_stem_decoded like "*%3cbody*" or cs_uri_stem_decoded like "*alert(*" or cs_uri_stem_decoded like "*alert%28*" or cs_uri_stem_decoded like "*prompt(*" or cs_uri_stem_decoded like "*prompt%28*" or cs_uri_stem_decoded like "*document.cookie*" or cs_uri_stem_decoded like "*document.domain*" or cs_uri_stem_decoded like "*fromcharcode(*" or cs_uri_query_decoded like "*javascript:*" or cs_uri_query_decoded like "*javascript%3a*" or cs_uri_query_decoded like "*onerror=*" or cs_uri_query_decoded like "*onerror%3d*" or cs_uri_query_decoded like "*onload=*" or cs_uri_query_decoded like "*onload%3d*" or cs_uri_query_decoded like "*onmouseover=*" or cs_uri_query_decoded like "*onmouseover%3d*" or cs_uri_query_decoded like "*onfocus=*" or cs_uri_query_decoded like "*onfocus%3d*" or cs_uri_query_decoded like "*ontoggle=*" or cs_uri_query_decoded like "*ontoggle%3d*" or cs_uri_query_decoded like "*<svg*" or cs_uri_query_decoded like "*%3csvg*" or cs_uri_query_decoded like "*<img*" or cs_uri_query_decoded like "*%3cimg*" or cs_uri_query_decoded like "*<iframe*" or cs_uri_query_decoded like "*%3ciframe*" or cs_uri_query_decoded like "*<body*" or cs_uri_query_decoded like "*%3cbody*" or cs_uri_query_decoded like "*alert(*" or cs_uri_query_decoded like "*alert%28*" or cs_uri_query_decoded like "*prompt(*" or cs_uri_query_decoded like "*prompt%28*" or cs_uri_query_decoded like "*document.cookie*" or cs_uri_query_decoded like "*document.domain*" or cs_uri_query_decoded like "*fromcharcode(*")
+
+// HUNT-079: Sweep of missing API routes from one address
+// level low; ATT&CK T1595.003; Sigma id 7ff31219-d3b2-52dd-be03-5f9fe4c616bf
+from stillopen-* metadata _id, _index, _version | where (stillopen_source in ("vercel-requests", "webserver")) and starts_with(cs_uri_stem, "/api/") and sc_status==404
+| eval timebucket=date_trunc(10minutes, @timestamp) | stats value_count=count_distinct(cs_uri_stem) by timebucket, c_ip
+| where value_count >= 20
+
+// HUNT-080: Rare HTTP method or very long address
+// level low; ATT&CK T1595.002, T1190; Sigma id 82ebd0f5-accb-51d3-b933-3ea7c4adcf15
+from stillopen-* metadata _id, _index, _version | where (stillopen_source in ("vercel-requests", "webserver")) and (cs_method in ("TRACE", "TRACK", "CONNECT", "DEBUG", "PROPFIND", "PROPPATCH", "MKCOL", "COPY", "MOVE", "LOCK", "UNLOCK") or cs_uri_stem rlike "(.{1000}.{1000}.{1000}).*" or cs_uri_query rlike "(.{1000}.{1000}.{1000}).*")
+
+// HUNT-083: New payout bank account or card on a Stripe account
+// level medium; ATT&CK T1657, T1098; Sigma id 0f798d93-3add-558c-b692-0e1748fc8c4f
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="stripe-events" and (type=="account.external_account.created" or type=="account.external_account.updated" and previous_attributes=="default_for_currency") and not livemode==false
+
+// HUNT-085: Stripe payout settings or capabilities changed
+// level medium; ATT&CK T1657, T1098; Sigma id 38560757-7859-58d0-b481-ecc05a4ad43a
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="stripe-events" and (type=="account.updated" and (previous_attributes in ("external_accounts", "settings.payouts")) or type=="account.updated" and previous_attributes=="payouts_enabled" and payouts_enabled==true or type=="capability.updated" and previous_attributes=="requested") and not livemode==false
+
+// HUNT-086: Several fraud warnings or fraud disputes in a day
+// level high; ATT&CK T1657; Sigma id a75e4845-957c-5968-8f12-caff06121a53
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="stripe-events" and (type=="radar.early_fraud_warning.created" or type=="charge.dispute.created" and reason=="fraudulent") and not livemode==false
+| eval timebucket=date_trunc(24hours, @timestamp) | stats event_count=count() by timebucket
+| where event_count >= 3
+
+// HUNT-087: Burst of failed card setups
+// level high; ATT&CK T1657; Sigma id 9f7e712e-1b2f-5876-b046-7498e8b0df92
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="stripe-events" and type=="setup_intent.setup_failed" and not livemode==false
+| eval timebucket=date_trunc(10minutes, @timestamp) | stats event_count=count() by timebucket
+| where event_count >= 20
+
+// HUNT-088: Many different cards attached to one customer
+// level high; ATT&CK T1657; Sigma id 7234b0c8-b22b-577b-a5f0-7b720f2d5626
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="stripe-events" and type=="payment_method.attached" and not livemode==false
+| eval timebucket=date_trunc(24hours, @timestamp) | stats value_count=count_distinct(card_fingerprint) by timebucket, customer
+| where value_count >= 5
+
+// HUNT-089: Coupon for half price or more, forever or for two years or more
+// level medium; ATT&CK T1657; Sigma id 521345cd-a738-57b5-9cb7-124c12d946d9
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="stripe-events" and (type in ("coupon.created", "promotion_code.created")) and percent_off>=50 and percent_off<100 and (duration=="forever" or duration=="repeating" and duration_in_months>=24) and not livemode==false
+
+// HUNT-090: Promotion code with no redemption limit
+// level low; ATT&CK T1657; Sigma id b1993f71-e51b-5c15-ae51-f8b2d5935c0d
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="stripe-events" and type=="promotion_code.created" and max_redemptions is null and not customer is not null and not livemode==false
+
+// HUNT-091: Price of zero created
+// level low; ATT&CK T1657; Sigma id 8f849948-25bc-5a3c-a21d-91f43a360b5d
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="stripe-events" and type=="price.created" and unit_amount==0 and not livemode==false
+
+// HUNT-092: Live Stripe API key created or revealed
+// level high; ATT&CK T1098.001, T1552; Sigma id 4babef14-996d-58f6-a056-47875d731d36
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="stripe-activity" and (type in ("api_key_created", "api_key_viewed")) and not livemode==false
+
+// HUNT-093: Stripe user invited or given new roles
+// level medium; ATT&CK T1098.003, T1136.003; Sigma id 747f7407-ae39-5e60-bcb3-150b691131d5
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="stripe-activity" and (type in ("user_invite_created", "user_roles_updated"))
+
+// HUNT-094: Stripe two-step authentication removed, reset or not required
+// level high; ATT&CK T1556.006; Sigma id 2ccd6731-a91b-5142-88a8-2efb52eb04a3
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="stripe-activity" and (type in ("user_two_step_authentication_method_removed", "user_two_step_authentication_method_reset", "user_two_step_authentication_backup_code_used", "user_two_step_authentication_reset_requested", "two_step_authentication_mandate_disabled"))
+
+// HUNT-095: Stripe event destination added or changed
+// level medium; ATT&CK T1567.004; Sigma id 1842ad1e-0f1d-55bd-b6eb-6f3713652dc7
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="stripe-activity" and (type in ("event_destination_added", "event_destination_updated")) and not livemode==false
+
+// HUNT-096: Stripe Radar rule removed or disabled
+// level medium; ATT&CK T1685; Sigma id 6a76a0b3-e06c-5bd9-b5bb-8f1820932258
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="stripe-activity" and (type like "radar_*_removed" or type like "radar_*_disabled") and not livemode==false
+
+// HUNT-097: Stripe data export requested
+// level medium; ATT&CK T1213; Sigma id 31a67787-5ee7-56dc-9cd4-f49f75a7cce9
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="stripe-activity" and type=="data_export_requested" and not export_type=="metric_query"
+
+// HUNT-098: Stripe payout destination added or changed
+// level high; ATT&CK T1657, T1098; Sigma id 97ed8853-62b4-5542-b0c3-f562f0142b70
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="stripe-activity" and (type in ("payout_destination_added", "payout_destination_updated")) and not livemode==false
+
+// HUNT-099: GitHub repository made public
+// level high; ATT&CK T1567.001; Sigma id 9408e96d-3944-523b-a1d3-84875de07cf7
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="github-events" and record=="event" and type=="PublicEvent"
+
+// HUNT-100: Collaborator added to a GitHub repository
+// level medium; ATT&CK T1098; Sigma id c510de84-ef82-59d6-a4b7-3e2492cf20e0
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="github-events" and record=="event" and type=="MemberEvent" and action=="added"
+
+// HUNT-101: Main branch or release tag deleted
+// level medium; ATT&CK T1485, T1195.002; Sigma id 45dab47e-1eba-5504-8b6f-e4698841287a
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="github-events" and record=="event" and type=="DeleteEvent" and (ref_type=="tag" or ref_type=="branch" and (ref=="main" or ref=="master" or ref=="production" or ref=="prod" or ref=="release" or starts_with(ref, "release/")))
+
+// HUNT-103: Deploy key that can push to the repository
+// level medium; ATT&CK T1098.001; Sigma id 1d8cd4a8-d05c-557e-be96-f3f0e819f40c
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="github-events" and record=="deploy_key" and read_only==false
+
+// HUNT-104: GitHub webhook with certificate checks turned off
+// level medium; ATT&CK T1685; Sigma id e8106810-9f83-56aa-91a9-dade304e8c36
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="github-events" and record=="webhook" and insecure_ssl==true
+
+// HUNT-105: GitHub webhook added or changed
+// level low; ATT&CK T1567.004; Sigma id 583da64b-8fb6-5fd4-aa06-d1caf375c546
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="github-events" and record=="webhook"
+
+// HUNT-106: GitHub Actions secret changed
+// level medium; ATT&CK T1098.001; Sigma id a67c466d-c4f3-59ff-a685-c46ba55600dc
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="github-events" and record=="secret" and secret_changed==true
+
+// HUNT-107: Workflow run on pull_request_target from a fork
+// level medium; ATT&CK T1195.002; Sigma id 27a0aa87-0d87-544f-9fa8-6be7027888e3
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="github-events" and record=="workflow_run" and run_event=="pull_request_target" and (from_fork==true or head_repository is null)
+
+// HUNT-111: Workflow started by workflow_run after a fork's run
+// level medium; ATT&CK T1195.002; Sigma id 825e98b0-c114-5add-8e31-739bf29ee9ee
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="github-events" and record=="workflow_run" and run_event=="workflow_run" and (from_fork==true or head_repository is null)
+
+// HUNT-112: Private GitHub repository forked
+// level medium; ATT&CK T1213.003; Sigma id dc7519e3-dcc6-5717-a7ef-78220eae1efc
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="github-events" and record=="event" and type=="ForkEvent" and public==false
+
+// HUNT-113: Git repository connected to a Vercel project
+// level medium; ATT&CK T1195.002; Sigma id eaff664c-e703-5f64-ae07-f8344b5683b6
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="vercel-activity" and type=="project-git-repository-connected"
+
+// HUNT-114: New sign-in method linked to a Vercel account
+// level medium; ATT&CK T1098; Sigma id bc012d78-f899-5e95-9d5b-bbefa25a780e
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="vercel-activity" and type=="login-connection-linked"
+
+// HUNT-115: Stripe account email or account holder's contact details changed
+// level medium; ATT&CK T1098; Sigma id 979bfa42-4549-5af3-8989-19889a5cdaf9
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="stripe-events" and type=="account.updated" and (previous_attributes in ("email", "individual.email", "individual.phone")) and not livemode==false
+
+// HUNT-117: Many sign-ups across the project in ten minutes
+// level low; ATT&CK T1585; Sigma id 24f27299-78d7-508b-a70d-554983a5dfeb
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-auth-audit" and action=="user_signedup"
+| eval timebucket=date_trunc(10minutes, @timestamp) | stats event_count=count() by timebucket
+| where event_count >= 20
+
+// HUNT-118: Many passwords changed across the project in an hour
+// level medium; ATT&CK T1531, T1098; Sigma id 0c9c29b3-e985-50f5-9b9b-55248fb229bc
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-auth-audit" and action=="user_updated_password"
+| eval timebucket=date_trunc(1hours, @timestamp) | stats event_count=count() by timebucket
+| where event_count >= 10
+
+// HUNT-119: One account sent many reset or confirmation emails
+// level low; ATT&CK T1667; Sigma id 97e1a37b-d678-5f78-b901-f58f403ebc27
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-auth-audit" and (action in ("user_recovery_requested", "user_confirmation_requested"))
+| eval timebucket=date_trunc(1hours, @timestamp) | stats event_count=count() by timebucket, actor_id
+| where event_count >= 10
+
+// HUNT-120: Many sign-ups for existing accounts across the project
+// level medium; ATT&CK T1589.002; Sigma id fba6eb04-b50c-5e76-a540-69f03e928704
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-auth-audit" and action=="user_repeated_signup"
+| eval timebucket=date_trunc(10minutes, @timestamp) | stats event_count=count() by timebucket
+| where event_count >= 10
+
+// HUNT-121: One account signs in 20 or more times in an hour
+// level low; ATT&CK T1078; Sigma id 68f3fca1-b64d-574a-a776-5c6ae1ffaed8
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-auth-audit" and action=="login"
+| eval timebucket=date_trunc(1hours, @timestamp) | stats event_count=count() by timebucket, actor_id
+| where event_count >= 20
+
+// HUNT-122: Second factor removed and password changed within an hour
+// level high; ATT&CK T1556.006, T1098; Sigma id 5a713204-a7af-57a2-9b64-35a8887c5939
+from stillopen-* metadata _id, _index, _version | where (stillopen_source=="supabase-auth-audit" and (action in ("factor_unenrolled", "factor_deleted"))) or (stillopen_source=="supabase-auth-audit" and action=="user_updated_password")
+| eval event_type=case(stillopen_source=="supabase-auth-audit" and (action in ("factor_unenrolled", "factor_deleted")), "stillopen_audit_factor_removed", stillopen_source=="supabase-auth-audit" and action=="user_updated_password", "stillopen_audit_password_changed")
+| eval timebucket=date_trunc(1hours, @timestamp) | stats event_type_count=count_distinct(event_type) by timebucket, actor_id
+| where event_type_count >= 2
+
+// HUNT-123: Sign-in method unlinked from an account
+// level low; ATT&CK T1531, T1098; Sigma id fae867e4-37e8-5dd2-be14-b856b47ab299
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-auth-audit" and action=="identity_unlinked"
+
+// HUNT-124: Recovery codes deleted
+// level medium; ATT&CK T1531; Sigma id cc04130d-dd0f-5639-b167-d3cfafdf4efa
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-auth-audit" and action=="recovery_codes_deleted"
+
+// HUNT-125: Account invited or deleted by an admin
+// level low; ATT&CK T1136, T1531; Sigma id 7e0409fe-0851-5630-8e90-9e9bf15414e8
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-auth-audit" and (action in ("user_invited", "user_deleted"))
+
+// HUNT-127: Stripe sign-in that Stripe marked as risky
+// level medium; ATT&CK T1078; Sigma id 72ed3435-4f04-5b8d-b479-0ab11a9e9b2c
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="stripe-activity" and type=="user_access_started" and risk_signal_count>=1
+
+// HUNT-129: One Stripe user signs in from three or more countries in a day
+// level medium; ATT&CK T1078; Sigma id 59611078-06d9-5a22-b946-59ce129bb07d
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="stripe-activity" and type=="user_access_started"
+| eval timebucket=date_trunc(1days, @timestamp) | stats value_count=count_distinct(country) by timebucket, actor_email
+| where value_count >= 3
+
+// HUNT-130: One Stripe user signs in from five or more addresses in a day
+// level low; ATT&CK T1078; Sigma id 27007a69-f7b2-533b-92d6-309ab4a36470
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="stripe-activity" and type=="user_access_started"
+| eval timebucket=date_trunc(1days, @timestamp) | stats value_count=count_distinct(client_ip) by timebucket, actor_email
+| where value_count >= 5
+
+// HUNT-131: Stripe API key created with no expiry or no address limit
+// level low; ATT&CK T1098.001; Sigma id 358a8a94-7b86-5cab-91aa-45ec11aba7da
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="stripe-activity" and type=="api_key_created" and (api_key_expires==false or api_key_ip_allowlist==false) and not api_key_type=="publishable_key" and not livemode==false
+
+// HUNT-132: Stripe secret API key created
+// level low; ATT&CK T1098.001; Sigma id 4d9495dd-113e-5ecb-b232-d012f5a0fa74
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="stripe-activity" and type=="api_key_created" and api_key_type=="secret_key" and not livemode==false
+
+// HUNT-134: Coupon for a large fixed amount off created
+// level medium; ATT&CK T1657; Sigma id 6d45d4f2-2373-5912-b0e2-fbaa6ccfebcb
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="stripe-events" and (type in ("coupon.created", "promotion_code.created")) and ((currency in ("usd", "eur", "gbp", "chf", "cad", "aud", "nzd", "sgd")) and amount_off>=10000 or currency=="jpy" and amount_off>=15000) and not livemode==false
+
+// HUNT-135: Rows changed or deleted without signing in
+// level medium; ATT&CK T1565.001, T1485; Sigma id 69d3eda2-04d7-5555-87df-c9205ef6c805
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-api" and (method in ("PATCH", "PUT", "DELETE")) and table is not null and jwt_role=="anon" and status>=200 and status<300
+
+// HUNT-136: Key or access code sent in a web address
+// level low; ATT&CK T1552; Sigma id 424e9c32-8ebd-56af-b884-a01696bafe6f
+from stillopen-* metadata _id, _index, _version | where (stillopen_source in ("vercel-requests", "webserver")) and (starts_with(cs_uri_query, "api_key=") or starts_with(cs_uri_query, "apikey=") or starts_with(cs_uri_query, "access_token=") or cs_uri_query like "*&api_key=*" or cs_uri_query like "*&apikey=*" or cs_uri_query like "*&access_token=*" or starts_with(cs_uri_query_decoded, "api_key=") or starts_with(cs_uri_query_decoded, "apikey=") or starts_with(cs_uri_query_decoded, "access_token=") or cs_uri_query_decoded like "*&api_key=*" or cs_uri_query_decoded like "*&apikey=*" or cs_uri_query_decoded like "*&access_token=*")
+
+// HUNT-137: Burst of server errors for one address
+// level low; ATT&CK T1595.002; Sigma id 8a86fa32-5971-5c17-8c0f-db3ca23e8bdb
+from stillopen-* metadata _id, _index, _version | where (stillopen_source in ("vercel-requests", "webserver")) and sc_status>=500
+| eval timebucket=date_trunc(5minutes, @timestamp) | stats event_count=count() by timebucket, c_ip
+| where event_count >= 20
+
+// HUNT-151: Service-role key used from a mobile app
+// level medium; ATT&CK T1552.001; Sigma id a5c30834-4634-5dca-aff2-8ca4836d31bf
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-api" and (jwt_role=="service_role" or apikey_role=="service_role") and (starts_with(user_agent, "okhttp/") or starts_with(user_agent, "Dart/") or user_agent like "*CFNetwork/*" or user_agent like "* Darwin/*" or user_agent like "*dart:io*")
+
+// HUNT-159: One address sends many different GraphQL queries in the address
+// level medium; ATT&CK T1595.003; Sigma id 4db3cf4c-dbf6-5f02-83b8-d21286086799
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-api" and api=="graphql" and query is not null and not (query like "*__schema*" or query like "*__type*")
+| eval timebucket=date_trunc(10minutes, @timestamp) | stats value_count=count_distinct(query) by timebucket, client_ip
+| where value_count >= 20
+
+// HUNT-160: Second factors of many accounts removed through the auth admin functions
+// level high; ATT&CK T1556.006; Sigma id a22f6d23-70d7-5f61-bde4-2273171aedfe
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-auth" and method=="DELETE" and path rlike "(/admin/users/[^/]+/factors/[^/]+/?)" and status<400
+| eval timebucket=date_trunc(10minutes, @timestamp) | stats event_count=count() by timebucket
+| where event_count >= 5

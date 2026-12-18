@@ -33,9 +33,9 @@ class RoutesLineTest(unittest.TestCase):
 
     def test_every_get_route_in_the_code_then_how_many_are_asked(self):
         said = self.dry_run()
-        self.assertIn("  Routes    11 GET routes in the code; 10 asked, 9 of them for a signed-in user\n", said)
+        self.assertIn("  Routes    12 GET routes in the code; 10 asked, 9 of them for a signed-in user\n", said)
         said = self.dry_run("--route", "/api/dashboard")
-        self.assertIn("  Routes    11 GET routes in the code; 1 asked, 1 of them for a signed-in user\n", said)
+        self.assertIn("  Routes    12 GET routes in the code; 1 asked, 1 of them for a signed-in user\n", said)
 
 
 class LimitCoverageTest(unittest.TestCase):

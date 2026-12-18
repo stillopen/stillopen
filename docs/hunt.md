@@ -68,7 +68,7 @@ same blocks are in `hunt.json` under `summary`, and on the report's Log hunt pag
 
 ## Other commands
 
-Each reads local files only and prints a table; `--json FILE` writes the same as JSON.
+Each reads local files only and prints a table; `--json FILE` writes the same as JSON (`export` writes a file only).
 
 | Command | What it does |
 |---|---|
@@ -76,9 +76,10 @@ Each reads local files only and prints a table; `--json FILE` writes the same as
 | `hunt.py logins LOGS` | Supabase sign-ins per account and per address: those that worked and those refused, the addresses an account used and the accounts an address reached. A refused sign-in names no account in Supabase's logs, so it counts against the address. Supabase can log one sign-in twice, as the token request and as an audit entry: an audit entry within two seconds of a request that worked, from the same address and account, counts once. `--out DIR` writes two CSV files. |
 | `hunt.py pivot hunt.json` | The addresses, accounts, user agents, hosts and Stripe customers in the hits at or above `--min-level`, one text file a kind with `--out DIR`, ready to search other systems for. |
 | `hunt.py search LOGS` | Every record holding `--keyword` words (all of them, any case), matching `--regex` (`--ignore-case` for any case) or meeting `--field NAME=VALUE` as a rule compares it (`*` and `?` wildcards, any case). A regular expression reads the first 8,192 characters of each record, as in rules. It stops at `--limit` (default 10,000) and says so. `--out DIR` writes `search.csv` and `search.jsonl`. |
+| `hunt.py export LOGS --out DIR` | Every record once, as a line of JSON in `DIR/events.jsonl`: its time as `@timestamp`, its log as `stillopen_source`, and its fields under the names rules read, with a hyphen written as an underscore (`cs_uri_stem`) and secrets hidden. [siem/](../siem/README.md) holds the rules as Splunk, Microsoft Sentinel and Elastic queries over these events. |
 | `hunt.py rules` | The rules a hunt would run after the filters, with why any would not run, counted by level and tactic. |
 
-`metrics`, `logins` and `search` take `--from`, `--to` and `--source` as a hunt does.
+`metrics`, `logins`, `search` and `export` take `--from`, `--to` and `--source` as a hunt does.
 
 ## Getting the logs
 
@@ -362,6 +363,7 @@ older than your newest event. `thresholds` replaces the first number in a correl
 | `app_origins` | Your app's own origins | CFG-001 |
 | `own_preview_hosts` | Your own preview deployment hosts | AUTH-002 |
 | `paid_item_routes` | Routes that serve paid items | PW-004 |
+| `mcp_routes` | The paths of your MCP servers (`/api/mcp`) | AUTH-011 |
 | `approved_price_ids` | The Stripe price ids you sell | PAY-001 |
 | `stripe_webhook_ips` | Stripe's webhook addresses (ships as a dated snapshot) | WH-001 |
 | `certificate_authorities` | The certificate authorities allowed to issue for your domain | MAIL-004 |

@@ -68,8 +68,11 @@ Then these sections:
 
 **5. The demo.** Plant the flaw in `demo/vulnerable-app`, fix it in `demo/fixed-app`, and add a row to `demo/PLANTED.md`. The vulnerable report must show the finding and the fixed report must stay empty.
 
-Then refresh the generated check list with `python3 tools/checks_table.py`, and the list of detections with
-`python3 tools/detections_table.py`.
+Then refresh the generated check list with `python3 tools/checks_table.py`, the list of detections with
+`python3 tools/detections_table.py`, and the SIEM queries with `python3 tools/siem_queries.py` (it needs pySigma's
+converters: `pip install pysigma==2.3.0 pysigma-backend-splunk==3.3.0 pysigma-backend-kusto==0.4.5
+pysigma-backend-elasticsearch==2.2.1`). CI also reads every KQL query with Microsoft's parser:
+`cd tools/kql_check && npm ci --ignore-scripts && node check.js`.
 
 ### Rules for checks and their copy
 

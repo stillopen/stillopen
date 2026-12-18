@@ -835,7 +835,7 @@ class ScanCommandTest(unittest.TestCase):
         self.assertIn("P-05  signed out: up to 21 requests", said)
         self.assertIn("GET /api/reports/[id] not tried: no value for id", said)
         self.assertIn("GET, HEAD and OPTIONS only", said)
-        self.assertIn("Safety    10 only read, 0 change data on a GET, 1 could not be followed to the end; only 10 "
+        self.assertIn("Safety    10 only read, 0 change data on a GET, 2 could not be followed to the end; only 10 "
                       "are asked", said)
         self.assertIn("GET /auth/callback not asked: it calls supabase.auth.exchangeCodeForSession, a method of an "
                       "object from @supabase/supabase-js that is not known to only read (read its code; to ask it, "
@@ -850,7 +850,7 @@ class ScanCommandTest(unittest.TestCase):
         self.assertEqual(fragment["producer"], "probe")
         self.assertEqual(fragment["meta"]["targets"], ["127.0.0.1"])
         self.assertEqual(fragment["meta"]["activity"][0]["action"], "probe.approve")
-        self.assertIn("Sent %d requests; 0 findings. Routes: 10 only read, 0 change data on a GET, 1 could not be "
+        self.assertIn("Sent %d requests; 0 findings. Routes: 10 only read, 0 change data on a GET, 2 could not be "
                       "followed; 10 asked." % fragment["meta"]["requests"], said)
         with open(self.out, encoding="utf-8") as handle:
             self.assertFalse("free-token" in handle.read())

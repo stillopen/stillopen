@@ -1,0 +1,1291 @@
+// stillopen's Sigma rules as KQL for Microsoft Sentinel, over the table StillopenEvents, written by tools/siem_queries.py.
+// Do not edit: run the tool. See siem/README.md.
+
+// AB-001: Many sign-in or sign-up attempts from one address with no limit
+// level medium; ATT&CK T1110; Sigma id 8a4c10fa-c1e8-5a97-8111-5318569f98df
+StillopenEvents
+| where (stillopen_source in~ ("vercel-requests", "webserver")) and ((cs_method =~ "POST" and (cs_uri_stem endswith "/login" or cs_uri_stem endswith "/signin" or cs_uri_stem endswith "/sign-in" or cs_uri_stem endswith "/signup" or cs_uri_stem endswith "/sign-up" or cs_uri_stem endswith "/register" or cs_uri_stem endswith "/forgot-password" or cs_uri_stem endswith "/reset-password" or cs_uri_stem endswith "/magic-link" or cs_uri_stem endswith "/otp" or cs_uri_stem endswith "/verify-otp" or cs_uri_stem endswith "/verify-code")) and (not(sc_status == 429)))
+| where isnotempty(c_ip)
+| summarize event_count = count() by bin(TimeGenerated, 10m), c_ip
+| where event_count >= 30
+
+// AB-002: One address counted under many rate-limit keys
+// level medium; ATT&CK T1110; Sigma id bf9ccb76-2393-5b8c-a0fd-f6021d449acc
+StillopenEvents
+| where stillopen_source =~ "app" and event =~ "rate_limit_checked"
+| where isnotempty(client_ip)
+| summarize value_count = dcount(limit_key) by bin(TimeGenerated, 10m), client_ip
+| where value_count >= 10
+
+// AB-003: Many paid API calls for one user
+// level medium; ATT&CK T1496, T1496.003; Sigma id 4088e4f7-b220-52b1-bc24-1577c535b08d
+StillopenEvents
+| where stillopen_source =~ "app" and event =~ "paid_api_call"
+| where isnotempty(user_id)
+| summarize event_count = count() by bin(TimeGenerated, 1h), user_id
+| where event_count >= 100
+
+// AB-004: Money amount that is not a finite number
+// level high; ATT&CK T1565.001; Sigma id 457f7c91-3ff7-5354-9ee0-afaec351b34c
+StillopenEvents
+| where stillopen_source =~ "app" and ((amount in~ ("nan", "inf", "-inf", "infinity", "-infinity")) or (price in~ ("nan", "inf", "-inf", "infinity", "-infinity")) or (quantity in~ ("nan", "inf", "-inf", "infinity", "-infinity")) or (credits in~ ("nan", "inf", "-inf", "infinity", "-infinity")))
+
+// AB-005: Burst of gateway timeouts on one path
+// level low; ATT&CK T1499.003; Sigma id aac25047-b53d-5c62-a706-e9ec8d36c561
+StillopenEvents
+| where (stillopen_source in~ ("vercel-requests", "webserver")) and sc_status == 504
+| where isnotempty(cs_uri_stem)
+| summarize event_count = count() by bin(TimeGenerated, 5m), cs_uri_stem
+| where event_count >= 5
+
+// APP-001: One event handled by more than one server process
+// level medium; Sigma id ed745014-7fd7-52f0-99ae-722c188c9784
+StillopenEvents
+| where stillopen_source =~ "app" and event =~ "event_processed"
+| where isnotempty(event_id)
+| summarize value_count = dcount(worker_pid) by bin(TimeGenerated, 1h), event_id
+| where value_count >= 2
+
+// APP-002: Profile update changed a field users should not set
+// level high; ATT&CK T1565.001, T1098; Sigma id 59224d3c-150c-518d-a95d-ca5591102df4
+StillopenEvents
+| where stillopen_source =~ "app" and (event =~ "profile_updated" and (changed_fields contains "plan" or changed_fields contains "role" or changed_fields contains "credits" or changed_fields contains "is_admin" or changed_fields contains "tier"))
+
+// APP-003: Link preview or crawler opened an app route
+// level low; ATT&CK T1565.001; Sigma id a46a5965-3172-5bf5-a1ed-3407633b7174
+StillopenEvents
+| where (stillopen_source in~ ("vercel-requests", "webserver")) and (cs_method =~ "GET" and cs_uri_stem startswith "/api/" and (cs_user_agent contains "Slackbot-LinkExpanding" or cs_user_agent contains "facebookexternalhit" or cs_user_agent contains "Googlebot"))
+
+// AUTH-001: One Supabase session refreshed from several addresses
+// level medium; ATT&CK T1550.001; Sigma id f01e1b73-c537-5857-ab69-49315ed8023c
+StillopenEvents
+| where stillopen_source =~ "supabase-auth" and (path =~ "/token" and grant_type =~ "refresh_token")
+| where isnotempty(session_id)
+| summarize value_count = dcount(client_ip) by bin(TimeGenerated, 1h), session_id
+| where value_count >= 2
+
+// AUTH-002: Supabase auth redirect to an unfamiliar shared-hosting domain
+// level high; ATT&CK T1528; Sigma id 1cc62af2-d635-5fb5-b1f3-3ca8bd2ebf6d
+StillopenEvents
+| where stillopen_source =~ "supabase-auth" and (((redirect_to contains ".vercel.app" or redirect_to contains ".netlify.app" or redirect_to contains ".pages.dev") and (not(redirect_host in ((_GetWatchlist('stillopen_own_preview_hosts') | project SearchKey))))) or (((path in~ ("/verify", "/authorize", "/callback", "/signup", "/otp", "/magiclink", "/recover", "/invite", "/resend", "/user")) and (referer_host endswith ".vercel.app" or referer_host endswith ".netlify.app" or referer_host endswith ".pages.dev")) and (not(referer_host in ((_GetWatchlist('stillopen_own_preview_hosts') | project SearchKey))))))
+
+// AUTH-003: Sign-in page asked to redirect to another host
+// level medium; ATT&CK T1566.002; Sigma id 290651e2-83f6-5d8c-9aa6-5e93aff66934
+StillopenEvents
+| where (stillopen_source in~ ("vercel-requests", "webserver")) and ((cs_uri_stem contains "/callback" or cs_uri_stem contains "/login" or cs_uri_stem contains "/signin" or cs_uri_stem contains "/sign-in" or cs_uri_stem contains "/auth") and cs_uri_query matches regex "(?i)(^|&)(next|redirect|redirect_to|redirectto|redirect_url|returnto|return_to|returnurl|callbackurl|continue|goto|dest|destination)=(//|/%5c|/\\\\|%2f%2f|%2f%5c|%2f/|/%2f)")
+
+// AUTH-004: Password changed without the current password
+// level medium; ATT&CK T1098; Sigma id c6274549-6838-59f6-8a80-1d39f270dccf
+StillopenEvents
+| where stillopen_source =~ "app" and (event =~ "password_changed" and current_password_checked == false)
+
+// AUTH-005: Request accepted with an expired token
+// level medium; ATT&CK T1550.001; Sigma id 0162bbaa-5efb-523a-b39e-83c46421506b
+StillopenEvents
+| where stillopen_source =~ "app" and (event =~ "request_authenticated" and token_expired == true)
+
+// AUTH-006: Admin access granted on user-editable data or a default
+// level high; ATT&CK T1078; Sigma id 65effc96-fb3f-545a-92c7-f5846904518b
+StillopenEvents
+| where stillopen_source =~ "app" and (event =~ "admin_access_granted" and (granted_by in~ ("user_metadata", "email", "default")))
+
+// AUTH-007: Burst of sign-in and sign-up requests from one address
+// level medium; ATT&CK T1110.004; Sigma id a5714f0e-c2c6-57b9-a2ae-aff25805794b
+StillopenEvents
+| where stillopen_source =~ "supabase-auth" and ((method =~ "POST" and (path in~ ("/signup", "/otp", "/recover"))) or (method =~ "POST" and path =~ "/token" and grant_type =~ "password"))
+| where isnotempty(client_ip)
+| summarize event_count = count() by bin(TimeGenerated, 10m), client_ip
+| where event_count >= 20
+
+// AUTH-008: Admin route answered for an outside address
+// level high; ATT&CK T1190; Sigma id 26111213-48e4-5bb9-9e59-6d17ed5b14ec
+StillopenEvents
+| where (stillopen_source in~ ("vercel-requests", "webserver")) and ((cs_uri_stem matches regex "(?i)(?:^|/)(?:admin|internal)(?:/|$)" and sc_status >= 200 and sc_status < 300) and (not(cs_uri_stem startswith "/_next/")) and (not(c_ip in ((_GetWatchlist('stillopen_admin_ips') | project SearchKey)))))
+
+// AUTH-009: Password sign-in right after sign-up
+// level low; ATT&CK T1585; Sigma id d2685571-b389-5641-8ff3-37722af792ca
+union
+(StillopenEvents
+| where stillopen_source =~ "supabase-auth" and (path =~ "/signup" and method =~ "POST" and status == 200)
+| extend stillopen_rule = "r1"),
+(StillopenEvents
+| where stillopen_source =~ "supabase-auth" and (path =~ "/token" and grant_type =~ "password" and status == 200)
+| extend stillopen_rule = "r2")
+| where isnotempty(client_ip)
+| summarize stillopen_rules = dcount(stillopen_rule), first_r1 = minif(TimeGenerated, stillopen_rule == "r1"), first_r2 = minif(TimeGenerated, stillopen_rule == "r2") by bin(TimeGenerated, 1m), client_ip
+| where stillopen_rules == 2 and first_r1 < first_r2
+
+// AUTH-010: Burst of anonymous sign-ins
+// level medium; ATT&CK T1078; Sigma id db273fa7-5551-528d-a046-05cb27a14674
+StillopenEvents
+| where stillopen_source =~ "supabase-auth" and (action =~ "login" and login_method =~ "anonymous")
+| summarize event_count = count() by bin(TimeGenerated, 10m)
+| where event_count >= 30
+
+// AUTH-011: MCP tool run for a caller who was not signed in
+// level high; ATT&CK T1190; Sigma id b0e18ef6-e067-57cb-af78-eccda94368e2
+StillopenEvents
+| where stillopen_source =~ "app" and (route in ((_GetWatchlist('stillopen_mcp_routes') | project SearchKey)) and mcp_method =~ "tools/call" and status == 200 and isnull(user_id))
+
+// CFG-001: Credentialed cross-origin request from an unknown origin
+// level high; ATT&CK T1213; Sigma id b5b041f4-761d-570e-9858-05c6923466eb
+StillopenEvents
+| where stillopen_source =~ "app" and ((event =~ "cors_request" and credentials == true) and (not(origin in ((_GetWatchlist('stillopen_app_origins') | project SearchKey)))))
+
+// CFG-002: Framing or script blocked by the content security policy
+// level medium; ATT&CK T1059.007; Sigma id c7a879d4-c0d2-574e-b0ff-f484bde9dc48
+StillopenEvents
+| where stillopen_source =~ "app" and (event =~ "csp_violation" and (effective_directive in~ ("frame-ancestors", "script-src", "script-src-elem")))
+
+// CFG-003: Source map or private file served
+// level medium; ATT&CK T1083; Sigma id a3a59073-7549-547c-a74e-39a9a010faaf
+StillopenEvents
+| where (stillopen_source in~ ("vercel-requests", "webserver")) and (((cs_uri_stem endswith ".js.map" or cs_uri_stem endswith ".css.map") or (cs_uri_stem contains "/.env" or cs_uri_stem contains "/.git/")) and sc_status == 200)
+
+// CFG-004: Burst of server errors for one address
+// level low; ATT&CK T1595.002; Sigma id 7cc44ef4-2256-5fd6-b48a-53c099e27a5c
+StillopenEvents
+| where (stillopen_source in~ ("vercel-requests", "webserver")) and sc_status >= 500
+| where isnotempty(c_ip)
+| summarize event_count = count() by bin(TimeGenerated, 10m), c_ip
+| where event_count >= 10
+
+// CFG-005: API request answered on a vercel.app host
+// level low; ATT&CK T1190; Sigma id 8184675c-21fb-5329-9b9b-766299b37c4b
+StillopenEvents
+| where stillopen_source =~ "vercel-requests" and (cs_host endswith ".vercel.app" and cs_uri_stem startswith "/api/" and sc_status < 400)
+
+// CI-001: CI job ran fork code on a privileged trigger
+// level high; ATT&CK T1195.002; Sigma id dfa44092-78c3-5335-a9ce-384efbc4f2bb
+StillopenEvents
+| where stillopen_source =~ "app" and (event =~ "ci_job_started" and (trigger in~ ("pull_request_target", "workflow_run", "issue_comment")) and head_repo_fork == true)
+
+// CI-002: Issue or pull request text holding shell syntax
+// level medium; ATT&CK T1059.004; Sigma id c48822f7-3f8e-53ee-97de-e0a1808b951a
+StillopenEvents
+| where stillopen_source =~ "app" and ((event in~ ("issue_opened", "pull_request_opened")) and ((['title'] contains "$(" or ['title'] contains "`" or ['title'] contains "${{" or ['title'] contains "; curl" or ['title'] contains "| sh") or (body contains "$(" or body contains "`" or body contains "${{" or body contains "; curl" or body contains "| sh")))
+
+// CI-003: Production deployment from a branch other than main
+// level medium; ATT&CK T1195.002; Sigma id b4314eb2-3b9d-56c4-bf07-ae8a3e5f51ab
+StillopenEvents
+| where stillopen_source =~ "app" and ((event =~ "deployment_created" and environment =~ "production") and (not((ref in~ ("refs/heads/main", "main")))))
+
+// CI-004: Repository protection turned off
+// level medium; ATT&CK T1685; Sigma id f547d69e-2713-55d8-8f35-1ef4cc9bf06c
+StillopenEvents
+| where stillopen_source =~ "app" and (event =~ "repo_setting_changed" and (setting in~ ("secret_scanning", "secret_scanning_push_protection", "branch_protection")) and enabled == false)
+
+// DB-001: Anonymous REST access to a private Supabase table
+// level high; ATT&CK T1213; Sigma id 2973e6a2-22b0-5e85-9ae0-cae21fd59d96
+StillopenEvents
+| where stillopen_source =~ "supabase-api" and (jwt_role =~ "anon" and table in ((_GetWatchlist('stillopen_server_only_tables') | project SearchKey)))
+
+// DB-002: Anonymous write through the Supabase REST API
+// level high; ATT&CK T1565.001; Sigma id f0688bb2-b028-535f-b96a-488228da066a
+StillopenEvents
+| where stillopen_source =~ "supabase-api" and (api =~ "rest" and jwt_role =~ "anon" and isnotempty(table) and (method in~ ("POST", "PUT")) and status < 400)
+
+// DB-003: Entitlement changed by the user themselves
+// level critical; ATT&CK T1078; Sigma id 40adc4ea-f80e-5bb7-9450-e3e46aecc446
+StillopenEvents
+| where stillopen_source =~ "app" and (event =~ "entitlement_changed" and source =~ "client")
+
+// DB-004: Firestore write by someone who does not own the document
+// level high; ATT&CK T1565.001; Sigma id 10edd0af-d414-5069-80d7-40320791dfb6
+StillopenEvents
+| where stillopen_source =~ "app" and (event =~ "firestore_write" and writer_is_owner == false and writer_is_staff == false)
+
+// DB-005: Database function called with the anonymous key
+// level medium; ATT&CK T1068; Sigma id 65d9c008-b2af-5d2f-ae58-20fcefabe03c
+StillopenEvents
+| where stillopen_source =~ "supabase-api" and (jwt_role =~ "anon" and isnotempty(rpc) and status < 400)
+
+// DB-006: Storage bucket listed without signing in
+// level medium; ATT&CK T1530; Sigma id e99ca2df-cf2c-59e5-bd37-ffc44536353a
+StillopenEvents
+| where stillopen_source =~ "supabase-api" and (path startswith "/storage/v1/object/list/" and jwt_role =~ "anon" and status < 400)
+
+// MAIL-001: Mail in the domain's name failed SPF and DKIM and was delivered
+// level medium; ATT&CK T1566; Sigma id 668219e4-7a6a-5b8e-9f60-70cc392f64ce
+StillopenEvents
+| where stillopen_source =~ "app" and (event =~ "dmarc_record" and dkim =~ "fail" and spf =~ "fail" and disposition =~ "none")
+
+// MAIL-002: Custom domain removed from a hosting project
+// level medium; ATT&CK T1584.001; Sigma id c125a493-380b-50e8-b781-d7f8119e96ed
+StillopenEvents
+| where stillopen_source =~ "app" and event =~ "custom_domain_removed"
+
+// MAIL-003: Certificate renewal failed
+// level medium; Sigma id afe07dfa-ca94-5266-9a42-93f018b6264b
+StillopenEvents
+| where stillopen_source =~ "app" and (event =~ "certificate_renewal" and outcome =~ "failure")
+
+// MAIL-004: Certificate issued for the domain by another authority
+// level medium; ATT&CK T1588.004; Sigma id f328aac2-602a-573b-8483-74929547125c
+StillopenEvents
+| where stillopen_source =~ "app" and (event =~ "certificate_issued" and (not(issuer in ((_GetWatchlist('stillopen_certificate_authorities') | project SearchKey)))))
+
+// PAY-001: Subscription on an unexpected Stripe price
+// level medium; ATT&CK T1657; Sigma id 3f29e020-9f16-5792-96e8-9ed20bf83185
+StillopenEvents
+| where stillopen_source =~ "stripe-events" and ((type in~ ("customer.subscription.created", "customer.subscription.updated")) and (not(price_id in ((_GetWatchlist('stillopen_approved_price_ids') | project SearchKey)))))
+
+// PAY-002: Checkout completed before the payment went through
+// level medium; ATT&CK T1657; Sigma id f135c490-003e-53ca-8483-cb093dbb4119
+StillopenEvents
+| where stillopen_source =~ "stripe-events" and (type =~ "checkout.session.completed" and payment_status =~ "unpaid")
+
+// PAY-003: Paid feature served with no known plan
+// level high; ATT&CK T1548; Sigma id 9a8bec58-82a9-54a7-8239-58143d230ea5
+StillopenEvents
+| where stillopen_source =~ "app" and (event =~ "premium_access_granted" and (not((user_plan in~ ("pro", "premium", "business", "team", "enterprise")))))
+
+// PAY-004: Sandbox store purchase granted access in production
+// level high; ATT&CK T1657; Sigma id 6e00c0e0-89d6-5b67-a777-dc82e049bb06
+StillopenEvents
+| where stillopen_source =~ "app" and (event =~ "store_purchase" and environment =~ "SANDBOX" and granted == true)
+
+// PAY-008: Paid plan granted without a confirmed payment
+// level high; ATT&CK T1565.001; Sigma id b0daf821-6ab1-5c11-924d-a714cd7b0cbf
+StillopenEvents
+| where stillopen_source =~ "app" and (event =~ "entitlement_changed" and payment_verified == false)
+
+// PAY-011: Account deleted with a live subscription
+// level medium; Sigma id c5ae0111-3e4d-5735-b9ef-d11c545b7194
+StillopenEvents
+| where stillopen_source =~ "app" and (event =~ "account_deleted" and (subscription_status in~ ("active", "trialing", "past_due")))
+
+// PW-001: Premium field served to a free-plan account
+// level high; ATT&CK T1213; Sigma id 4f35c47d-f87f-58e9-b172-a4885e6bdb7e
+StillopenEvents
+| where stillopen_source =~ "app" and (event =~ "premium_field_served" and user_plan =~ "free")
+
+// PW-004: Free-plan account read a paid item by id
+// level medium; ATT&CK T1213; Sigma id ee0db446-a29e-542f-b8f6-8ce69863014e
+StillopenEvents
+| where stillopen_source =~ "app" and (route in ((_GetWatchlist('stillopen_paid_item_routes') | project SearchKey)) and user_plan =~ "free" and status == 200)
+
+// PW-005: Request sends a paid plan in its query string
+// level medium; ATT&CK T1190; Sigma id 64d6c570-2dee-5667-8352-126facb095b0
+StillopenEvents
+| where (stillopen_source in~ ("vercel-requests", "webserver")) and (((cs_uri_query contains "plan=pro" or cs_uri_query contains "plan=premium" or cs_uri_query contains "plan=paid" or cs_uri_query contains "tier=pro" or cs_uri_query contains "tier=premium" or cs_uri_query contains "premium=true" or cs_uri_query contains "ispro=true" or cs_uri_query contains "pro=true" or cs_uri_query contains "pro=1") and sc_status == 200) and (not((cs_uri_stem contains "checkout" or cs_uri_stem contains "billing" or cs_uri_stem contains "pricing"))))
+
+// PW-011: One address reading many different records by id
+// level medium; ATT&CK T1213.006; Sigma id 5df66318-b13a-5aeb-b860-f839dfa4ff0e
+StillopenEvents
+| where (stillopen_source in~ ("vercel-requests", "webserver")) and (cs_method =~ "GET" and cs_uri_stem matches regex "^/api/(?:[^/]+/)+[^/]*[0-9][^/]*$" and sc_status == 200)
+| where isnotempty(c_ip)
+| summarize value_count = dcount(cs_uri_stem) by bin(TimeGenerated, 10m), c_ip
+| where value_count >= 50
+
+// SEC-001: Supabase service-role key used from outside the servers
+// level high; ATT&CK T1552.001; Sigma id eb4f74e1-48c3-5194-bdda-7abadc52b7c8
+StillopenEvents
+| where stillopen_source =~ "supabase-api" and (jwt_role =~ "service_role" and (not(client_ip in ((_GetWatchlist('stillopen_server_egress_ips') | project SearchKey)))))
+
+// SEC-002: Service-role key used from many addresses
+// level medium; ATT&CK T1552.001; Sigma id 8502fbc1-1774-5194-9faa-5f0b8db9cb73
+StillopenEvents
+| where stillopen_source =~ "supabase-api" and jwt_role =~ "service_role"
+| where isnotempty(jwt_role)
+| summarize value_count = dcount(client_ip) by bin(TimeGenerated, 1h), jwt_role
+| where value_count >= 5
+
+// SEC-003: Secret scan found leaks but did not block the build
+// level high; ATT&CK T1552.001; Sigma id 47c1f5e7-731d-5771-bee2-ed5174ead86a
+StillopenEvents
+| where stillopen_source =~ "app" and (event =~ "secret_scan_completed" and leaks > 0 and blocked == false)
+
+// SEC-004: Secret sent in a query string
+// level low; ATT&CK T1552; Sigma id f5079a1a-82fa-5053-9ae2-1c9b52da1149
+StillopenEvents
+| where (stillopen_source in~ ("vercel-requests", "webserver")) and cs_uri_query matches regex "(?i)(^|&)(api_key|apikey|api-key|access_token|client_secret|secret|password|passwd)=[^&]{8,}"
+
+// WH-001: Stripe webhook endpoint called from outside Stripe
+// level high; ATT&CK T1190; Sigma id 9ea4e487-ba25-588b-8cb2-5044de085566
+StillopenEvents
+| where (stillopen_source in~ ("vercel-requests", "webserver")) and ((cs_method =~ "POST" and cs_uri_stem matches regex "(?i)/(?:webhooks?/stripe|stripe/webhooks?|stripe[-_]webhooks?)/?$") and (not(c_ip in ((_GetWatchlist('stillopen_stripe_webhook_ips') | project SearchKey)))))
+
+// WH-002: Webhook processed without a working signature check
+// level critical; ATT&CK T1190; Sigma id c0139a5a-ad39-5d29-833b-b78c2d2bffda
+StillopenEvents
+| where stillopen_source =~ "app" and (event =~ "stripe_webhook_processed" and signature_checked == false)
+
+// WH-003: Stripe event processed more than once
+// level medium; Sigma id dcb1fefb-e914-5184-ac00-65b24fe35848
+StillopenEvents
+| where stillopen_source =~ "app" and event =~ "stripe_webhook_processed"
+| where isnotempty(stripe_event_id)
+| summarize event_count = count() by bin(TimeGenerated, 3d), stripe_event_id
+| where event_count >= 2
+
+// WH-004: Webhook failure answered as success
+// level medium; Sigma id e7373ef0-d338-531b-a006-1dac378ceb0d
+StillopenEvents
+| where stillopen_source =~ "app" and (event =~ "stripe_webhook_failed" and status == 200)
+
+// WH-005: Subscription update rejected by a database constraint
+// level medium; Sigma id f1670e60-9d7b-5db3-8384-5e7bb951dd4d
+StillopenEvents
+| where stillopen_source =~ "app" and (event =~ "stripe_webhook_failed" and error contains "violates check constraint")
+
+// WH-008: Webhook event of a type nothing handles
+// level low; Sigma id 309005ae-ea12-5347-bd47-d3991db0f104
+StillopenEvents
+| where stillopen_source =~ "app" and event =~ "stripe_webhook_unhandled"
+
+// HUNT-001: Many failed logins from one address
+// level medium; ATT&CK T1110; Sigma id 9d5f9c58-c97e-531f-b63c-13b5d99c8caa
+StillopenEvents
+| where stillopen_source =~ "supabase-auth" and (path =~ "/token" and grant_type =~ "password" and status >= 400)
+| where isnotempty(client_ip)
+| summarize event_count = count() by bin(TimeGenerated, 10m), client_ip
+| where event_count >= 20
+
+// HUNT-002: Password login works right after many failures
+// level high; ATT&CK T1110, T1078; Sigma id fc5d43cc-c394-53fd-a038-3d8b73810290
+union
+(StillopenEvents
+| where stillopen_source =~ "supabase-auth" and (path =~ "/token" and grant_type =~ "password" and status >= 400)
+| where isnotempty(client_ip)
+| summarize event_count = count() by bin(TimeGenerated, 10m), client_ip
+| where event_count >= 20
+| extend stillopen_rule = "r1"),
+(StillopenEvents
+| where stillopen_source =~ "supabase-auth" and (path =~ "/token" and grant_type =~ "password" and status == 200)
+| extend stillopen_rule = "r2")
+| where isnotempty(client_ip)
+| summarize stillopen_rules = dcount(stillopen_rule), first_r1 = minif(TimeGenerated, stillopen_rule == "r1"), first_r2 = minif(TimeGenerated, stillopen_rule == "r2") by bin(TimeGenerated, 30m), client_ip
+| where stillopen_rules == 2 and first_r1 < first_r2
+
+// HUNT-003: Many sign-ups from one address
+// level medium; ATT&CK T1585; Sigma id cc45cb58-9ce7-54b6-ac02-7e38282b1082
+StillopenEvents
+| where stillopen_source =~ "supabase-auth" and (path =~ "/signup" and method =~ "POST" and status == 200)
+| where isnotempty(client_ip)
+| summarize event_count = count() by bin(TimeGenerated, 1h), client_ip
+| where event_count >= 20
+
+// HUNT-004: Many login or reset emails requested from one address
+// level medium; ATT&CK T1621; Sigma id 618d044f-af38-5fd6-b5c8-63a3be4441e3
+StillopenEvents
+| where stillopen_source =~ "supabase-auth" and ((path in~ ("/recover", "/otp", "/magiclink")) and method =~ "POST")
+| where isnotempty(client_ip)
+| summarize event_count = count() by bin(TimeGenerated, 10m), client_ip
+| where event_count >= 10
+
+// HUNT-005: Many wrong one-time codes from one address
+// level high; ATT&CK T1110; Sigma id 25e5a7fc-888c-5f3f-a2c0-8a75ef8ece98
+StillopenEvents
+| where stillopen_source =~ "supabase-auth" and (path =~ "/verify" and status >= 400)
+| where isnotempty(client_ip)
+| summarize event_count = count() by bin(TimeGenerated, 10m), client_ip
+| where event_count >= 10
+
+// HUNT-006: Auth admin functions called from outside your servers
+// level high; ATT&CK T1098; Sigma id 5f2e60ee-ab30-58bd-a572-9fee7df1db01
+StillopenEvents
+| where stillopen_source =~ "supabase-auth" and (path startswith "/admin" and (not(client_ip in ((_GetWatchlist('stillopen_server_egress_ips') | project SearchKey)))))
+
+// HUNT-007: Database schema downloaded through the REST API
+// level low; ATT&CK T1526; Sigma id e5bae802-c8ab-5908-8f0f-76a00d8bf269
+StillopenEvents
+| where stillopen_source =~ "supabase-api" and ((path in~ ("/rest/v1/", "/rest/v1")) and method =~ "GET" and status == 200)
+
+// HUNT-008: One address reads many different tables
+// level high; ATT&CK T1213; Sigma id 89ff4465-15af-5f05-9c9f-1f1ef0766be2
+StillopenEvents
+| where stillopen_source =~ "supabase-api" and ((api =~ "rest" and method =~ "GET" and isnotempty(table)) and (not(client_ip in ((_GetWatchlist('stillopen_server_egress_ips') | project SearchKey)))))
+| where isnotempty(client_ip)
+| summarize value_count = dcount(table) by bin(TimeGenerated, 5m), client_ip
+| where value_count >= 10
+
+// HUNT-009: One address pages through a whole table
+// level medium; ATT&CK T1213; Sigma id 2c05f819-f601-530c-901d-0c2823656df0
+StillopenEvents
+| where stillopen_source =~ "supabase-api" and (api =~ "rest" and method =~ "GET" and isnotempty(table) and (query contains "offset=" or query contains "limit="))
+| where isnotempty(client_ip) and isnotempty(table)
+| summarize value_count = dcount(query) by bin(TimeGenerated, 10m), client_ip, table
+| where value_count >= 100
+
+// HUNT-010: Denied requests on a table, then one that works
+// level high; ATT&CK T1190; Sigma id de1c6a26-5325-5d9c-a260-0440932b1006
+union
+(StillopenEvents
+| where stillopen_source =~ "supabase-api" and (api =~ "rest" and isnotempty(table) and (status in (401, 403)))
+| where isnotempty(client_ip) and isnotempty(table) and isnotempty(method)
+| summarize event_count = count() by bin(TimeGenerated, 10m), client_ip, table, method
+| where event_count >= 5
+| extend stillopen_rule = "r1"),
+(StillopenEvents
+| where stillopen_source =~ "supabase-api" and (api =~ "rest" and isnotempty(table) and status >= 200 and status < 300)
+| extend stillopen_rule = "r2")
+| where isnotempty(client_ip) and isnotempty(table) and isnotempty(method)
+| summarize stillopen_rules = dcount(stillopen_rule), first_r1 = minif(TimeGenerated, stillopen_rule == "r1"), first_r2 = minif(TimeGenerated, stillopen_rule == "r2") by bin(TimeGenerated, 30m), client_ip, table, method
+| where stillopen_rules == 2 and first_r1 < first_r2
+
+// HUNT-011: Many failing database function calls from one address
+// level medium; ATT&CK T1190; Sigma id 5b1e32c5-ecd7-55c4-824f-3992aa55d2c0
+StillopenEvents
+| where stillopen_source =~ "supabase-api" and (isnotempty(rpc) and status >= 400)
+| where isnotempty(client_ip)
+| summarize event_count = count() by bin(TimeGenerated, 10m), client_ip
+| where event_count >= 20
+
+// HUNT-012: Known attack tool in the user agent
+// level low; ATT&CK T1595; Sigma id 3c221750-fd61-5574-a2e5-b71ffa177887
+StillopenEvents
+| where (stillopen_source in~ ("vercel-requests", "webserver")) and (cs_user_agent contains "sqlmap" or cs_user_agent contains "nuclei" or cs_user_agent contains "nikto" or cs_user_agent contains "ffuf" or cs_user_agent contains "Fuzz Faster U Fool" or cs_user_agent contains "gobuster" or cs_user_agent contains "dirbuster" or cs_user_agent contains "feroxbuster" or cs_user_agent contains "wpscan" or cs_user_agent contains "masscan" or cs_user_agent contains "zgrab")
+
+// HUNT-013: Secret settings file served
+// level critical; ATT&CK T1552.001; Sigma id e54a398b-3ae3-5b9e-bc99-3c631214ce7d
+StillopenEvents
+| where (stillopen_source in~ ("vercel-requests", "webserver")) and ((((cs_uri_stem contains "/.env" or cs_uri_stem contains "/.git/") and sc_status == 200) or ((cs_uri_stem_decoded contains "/.env" or cs_uri_stem_decoded contains "/.git/") and sc_status == 200)) and (not(cs_host in ((_GetWatchlist('stillopen_spa_catch_all_hosts') | project SearchKey)))) and (not(sc_bytes in ((_GetWatchlist('stillopen_spa_index_bytes') | project SearchKey)))))
+
+// HUNT-014: Attack strings in a web address
+// level low; ATT&CK T1190; Sigma id d50211a6-d599-516c-9f37-636f0cbc1fd6
+StillopenEvents
+| where (stillopen_source in~ ("vercel-requests", "webserver")) and ((cs_uri_stem contains "../" or cs_uri_stem contains "..%2f" or cs_uri_stem contains "%2e%2e" or cs_uri_stem contains "union select" or cs_uri_stem contains "union%20select" or cs_uri_stem contains "union+select" or cs_uri_stem contains "<script" or cs_uri_stem contains "%3cscript" or cs_uri_stem contains "/etc/passwd" or cs_uri_stem contains "sleep(") or (cs_uri_query contains "../" or cs_uri_query contains "..%2f" or cs_uri_query contains "%2e%2e" or cs_uri_query contains "union select" or cs_uri_query contains "union%20select" or cs_uri_query contains "union+select" or cs_uri_query contains "<script" or cs_uri_query contains "%3cscript" or cs_uri_query contains "/etc/passwd" or cs_uri_query contains "sleep(") or (cs_uri_stem_decoded contains "../" or cs_uri_stem_decoded contains "..%2f" or cs_uri_stem_decoded contains "%2e%2e" or cs_uri_stem_decoded contains "union select" or cs_uri_stem_decoded contains "union%20select" or cs_uri_stem_decoded contains "union+select" or cs_uri_stem_decoded contains "<script" or cs_uri_stem_decoded contains "%3cscript" or cs_uri_stem_decoded contains "/etc/passwd" or cs_uri_stem_decoded contains "sleep(") or (cs_uri_query_decoded contains "../" or cs_uri_query_decoded contains "..%2f" or cs_uri_query_decoded contains "%2e%2e" or cs_uri_query_decoded contains "union select" or cs_uri_query_decoded contains "union%20select" or cs_uri_query_decoded contains "union+select" or cs_uri_query_decoded contains "<script" or cs_uri_query_decoded contains "%3cscript" or cs_uri_query_decoded contains "/etc/passwd" or cs_uri_query_decoded contains "sleep("))
+
+// HUNT-015: Burst of not-found answers to one address
+// level low; ATT&CK T1595.003; Sigma id e8136897-038f-5985-9025-23a18bfd0f91
+StillopenEvents
+| where (stillopen_source in~ ("vercel-requests", "webserver")) and sc_status == 404
+| where isnotempty(c_ip)
+| summarize event_count = count() by bin(TimeGenerated, 5m), c_ip
+| where event_count >= 100
+
+// HUNT-016: Burst of rejected webhook calls from one address
+// level medium; ATT&CK T1190; Sigma id 0e3f4e51-a9af-5a18-ad2a-5d005e14b3e5
+StillopenEvents
+| where (stillopen_source in~ ("vercel-requests", "webserver")) and ((cs_method =~ "POST" and cs_uri_stem contains "webhook" and sc_status >= 400) and (not(sc_status >= 500)))
+| where isnotempty(c_ip)
+| summarize event_count = count() by bin(TimeGenerated, 10m), c_ip
+| where event_count >= 10
+
+// HUNT-017: Burst of failed card payments
+// level high; ATT&CK T1657; Sigma id 3fd9d731-f4f2-5920-b33e-5128a18fae5e
+StillopenEvents
+| where stillopen_source =~ "stripe-events" and (type =~ "charge.failed" and (not(livemode == false)))
+| summarize event_count = count() by bin(TimeGenerated, 10m)
+| where event_count >= 20
+
+// HUNT-018: Stripe early fraud warning
+// level medium; ATT&CK T1657; Sigma id de66d542-80aa-5172-bfa8-6545a855dde3
+StillopenEvents
+| where stillopen_source =~ "stripe-events" and (type =~ "radar.early_fraud_warning.created" and (not(livemode == false)))
+
+// HUNT-019: Coupon or promotion code for 100% off created
+// level high; ATT&CK T1657; Sigma id 36911a8c-9ffd-57fb-aad0-236d202b7050
+StillopenEvents
+| where stillopen_source =~ "stripe-events" and (((type in~ ("coupon.created", "promotion_code.created")) and percent_off >= 100) and (not(livemode == false)))
+
+// HUNT-020: Burst of refunds
+// level high; ATT&CK T1657; Sigma id ba1d7a7f-2dad-5c9a-8513-8f60868ede18
+StillopenEvents
+| where stillopen_source =~ "stripe-events" and (type =~ "charge.refunded" and (not(livemode == false)))
+| summarize event_count = count() by bin(TimeGenerated, 1h)
+| where event_count >= 10
+
+// HUNT-021: Many failed database logins from one address
+// level medium; ATT&CK T1110.001; Sigma id de1844be-9fde-57ad-9f63-4c0074796b9e
+StillopenEvents
+| where stillopen_source =~ "supabase-postgres" and (sql_state_code =~ "28P01" or event_message contains "password authentication failed for user")
+| where isnotempty(client_ip)
+| summarize event_count = count() by bin(TimeGenerated, 10m), client_ip
+| where event_count >= 5
+
+// HUNT-022: Failed database login as one of Supabase's own roles
+// level high; ATT&CK T1110.001; Sigma id d4fb34f7-9130-5398-a34a-2c4d26bfa451
+StillopenEvents
+| where stillopen_source =~ "supabase-postgres" and ((sql_state_code =~ "28P01" or event_message contains "password authentication failed for user") and (user_name in~ ("supabase_admin", "supabase_auth_admin", "supabase_storage_admin", "supabase_realtime_admin", "supabase_functions_admin", "supabase_replication_admin", "supabase_read_only_user", "authenticator", "pgbouncer", "dashboard_user", "anon", "authenticated", "service_role")))
+
+// HUNT-023: Many unknown users tried on the connection pooler
+// level medium; ATT&CK T1110; Sigma id 266d0e62-609a-5290-a3ef-903cf08d2138
+StillopenEvents
+| where stillopen_source =~ "supabase-pooler" and event_message contains "Tenant or user not found"
+| summarize event_count = count() by bin(TimeGenerated, 10m)
+| where event_count >= 10
+
+// HUNT-024: Row-level security turned off on a table
+// level high; ATT&CK T1685; Sigma id 61051e88-a213-559b-b549-8a18bad110c0
+StillopenEvents
+| where stillopen_source =~ "supabase-postgres" and (line_kind =~ "statement" and statement matches regex "(?i)\\bdisable(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+row(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+level(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+security\\b" and (not((user_name in~ ("supabase_admin", "supabase_auth_admin", "supabase_storage_admin", "supabase_realtime_admin", "supabase_functions_admin", "supabase_replication_admin")))))
+
+// HUNT-025: Access policy dropped
+// level low; ATT&CK T1685; Sigma id 0fcc9934-5a0b-5cc2-83bc-0ea2c099f9c2
+StillopenEvents
+| where stillopen_source =~ "supabase-postgres" and (line_kind =~ "statement" and statement matches regex "(?i)\\bdrop(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+policy\\b" and (not((user_name in~ ("supabase_admin", "supabase_auth_admin", "supabase_storage_admin", "supabase_realtime_admin", "supabase_functions_admin", "supabase_replication_admin")))))
+
+// HUNT-026: Policy lets every caller change or delete rows
+// level high; ATT&CK T1685; Sigma id feaaae12-7623-5ffd-8131-3260e409c15b
+StillopenEvents
+| where stillopen_source =~ "supabase-postgres" and (line_kind =~ "statement" and statement matches regex "(?i)\\b(?:create|alter)(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+policy(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:\"(?:[^\"]|\"\")*\"|[\\w$]+)(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+on(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:\"(?:[^\"]|\"\")*\"|[\\w$]+)(?:(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*\\.(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*(?:\"(?:[^\"]|\"\")*\"|[\\w$]+))?(?:(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+as(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+permissive)?(?:(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+for(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:all|update|delete))?(?:(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+to(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:(?:\"(?:[^\"]|\"\")*\"|[\\w$]+)(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*,(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*)*\"?(?:anon|authenticated|public)\\b\"?(?:(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*,(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*(?:\"(?:[^\"]|\"\")*\"|[\\w$]+))*)?(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:using|with(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+check)(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*\\((?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*\\(?(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*(?:true|\\'(?:true|t|on|yes|y|1)\\'(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*::(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*bool(?:ean)?|1(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*=(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*1)(?:(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*\\)?(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*\\)|(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+or\\b)" and (not((user_name in~ ("supabase_admin", "supabase_auth_admin", "supabase_storage_admin", "supabase_realtime_admin", "supabase_functions_admin", "supabase_replication_admin")))))
+
+// HUNT-027: New database role created
+// level medium; ATT&CK T1136; Sigma id 58fadfe8-afa3-59aa-ba7d-e6dab673147e
+StillopenEvents
+| where stillopen_source =~ "supabase-postgres" and (line_kind =~ "statement" and (statement matches regex "(?i)\\bcreate(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:role|group)(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+" or (statement matches regex "(?i)\\bcreate(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+user(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+" and (not(statement matches regex "(?i)\\b(?:create|alter)(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+user(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+mapping\\b")))) and (not((user_name in~ ("supabase_admin", "supabase_auth_admin", "supabase_storage_admin", "supabase_realtime_admin", "supabase_functions_admin", "supabase_replication_admin")))))
+
+// HUNT-028: Database role given superuser, bypass, replication or role-creation rights
+// level high; ATT&CK T1098; Sigma id 72077cbb-6a66-5dcd-b232-e39b40af746e
+StillopenEvents
+| where stillopen_source =~ "supabase-postgres" and (line_kind =~ "statement" and statement matches regex "(?i)\\b(?:create|alter)(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:role|user|group)(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+[^;]{0,1000}?\\b(?:superuser|bypassrls|createrole|replication)\\b" and (not(statement matches regex "(?i)\\b(?:create|alter)(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+user(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+mapping\\b")) and (not((user_name in~ ("supabase_admin", "supabase_auth_admin", "supabase_storage_admin", "supabase_realtime_admin", "supabase_functions_admin", "supabase_replication_admin")))))
+
+// HUNT-029: Database role made a member of a powerful role
+// level high; ATT&CK T1098; Sigma id 317d59ae-2302-540b-aa5b-257d6606d01a
+StillopenEvents
+| where stillopen_source =~ "supabase-postgres" and (line_kind =~ "statement" and (statement matches regex "(?i)\\bgrant(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:(?:\"(?:[^\"]|\"\")*\"|[\\w$]+)(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*,(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*)*\"?(?:postgres|service_role|supabase_admin|supabase_auth_admin|supabase_storage_admin|authenticator|pg_read_server_files|pg_write_server_files|pg_execute_server_program|pg_read_all_data|pg_write_all_data)\\b\"?(?:(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*,(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*(?:\"(?:[^\"]|\"\")*\"|[\\w$]+))*(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+to\\b" or statement matches regex "(?i)\\balter(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+group(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+\"?(?:postgres|service_role|supabase_admin|supabase_auth_admin|supabase_storage_admin|authenticator|pg_read_server_files|pg_write_server_files|pg_execute_server_program|pg_read_all_data|pg_write_all_data)\\b\"?(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+add(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+user\\b" or statement matches regex "(?i)\\bcreate(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:role|user|group)(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:\"(?:[^\"]|\"\")*\"|[\\w$]+)[^;]{0,1000}?\\bin(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:role|group)(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:(?:\"(?:[^\"]|\"\")*\"|[\\w$]+)(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*,(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*)*\"?(?:postgres|service_role|supabase_admin|supabase_auth_admin|supabase_storage_admin|authenticator|pg_read_server_files|pg_write_server_files|pg_execute_server_program|pg_read_all_data|pg_write_all_data)\\b\"?") and (not((user_name in~ ("supabase_admin", "supabase_auth_admin", "supabase_storage_admin", "supabase_realtime_admin", "supabase_functions_admin", "supabase_replication_admin")))))
+
+// HUNT-030: Rights outside the public schema given to the API roles
+// level medium; ATT&CK T1098; Sigma id 3bb121c4-316d-5faf-9542-8ca1e8f8feed
+StillopenEvents
+| where stillopen_source =~ "supabase-postgres" and (line_kind =~ "statement" and statement matches regex "(?i)\\bgrant\\b[^;]{0,1000}?\\bto(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:(?:\"(?:[^\"]|\"\")*\"|[\\w$]+)(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*,(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*)*\"?(?:anon|authenticated|public)\\b\"?" and (statement matches regex "(?i)\\bon(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:(?:table|sequence|function|procedure|routine|foreign(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+table)(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+)?(?:(?:\"(?:[^\"]|\"\")*\"|[\\w$]+)(?:(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*\\.(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*(?:\"(?:[^\"]|\"\")*\"|[\\w$]+))?(?:(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*\\([^)]{0,500}\\))?(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*,(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*)*\"?(?:[a-oq-z_$][\\w$]*|p(?:[a-tv-z0-9_$][\\w$]*|u(?:[ac-z0-9_$][\\w$]*|b(?:[a-km-z0-9_$][\\w$]*|l(?:[a-hj-z0-9_$][\\w$]*|i(?:[abd-z0-9_$][\\w$]*|c[\\w$]+)?)?)?)?)?)\"?(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*\\." or statement matches regex "(?i)\\b(?:on|in)(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+schema(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:(?:\"(?:[^\"]|\"\")*\"|[\\w$]+)(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*,(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*)*\"?(?:[a-oq-z_$][\\w$]*|p(?:[a-tv-z0-9_$][\\w$]*|u(?:[ac-z0-9_$][\\w$]*|b(?:[a-km-z0-9_$][\\w$]*|l(?:[a-hj-z0-9_$][\\w$]*|i(?:[abd-z0-9_$][\\w$]*|c[\\w$]+)?)?)?)?)?)\\b" or statement matches regex "(?i)\\balter(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+default(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+privileges(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:for(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:role|user)(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:(?:\"(?:[^\"]|\"\")*\"|[\\w$]+)(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*,(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*)*(?:\"(?:[^\"]|\"\")*\"|[\\w$]+)(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+)?grant\\b") and (not((user_name in~ ("supabase_admin", "supabase_auth_admin", "supabase_storage_admin", "supabase_realtime_admin", "supabase_functions_admin", "supabase_replication_admin")))))
+
+// HUNT-031: Table rights given to the API roles
+// level low; ATT&CK T1098; Sigma id c66d3b16-eae7-58c3-9163-c14164536246
+StillopenEvents
+| where stillopen_source =~ "supabase-postgres" and (line_kind =~ "statement" and statement matches regex "(?i)\\bgrant\\b[^;]{0,1000}?\\bto(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:(?:\"(?:[^\"]|\"\")*\"|[\\w$]+)(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*,(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*)*\"?(?:anon|authenticated|public)\\b\"?" and (not((statement matches regex "(?i)\\bon(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:(?:table|sequence|function|procedure|routine|foreign(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+table)(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+)?(?:(?:\"(?:[^\"]|\"\")*\"|[\\w$]+)(?:(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*\\.(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*(?:\"(?:[^\"]|\"\")*\"|[\\w$]+))?(?:(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*\\([^)]{0,500}\\))?(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*,(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*)*\"?(?:[a-oq-z_$][\\w$]*|p(?:[a-tv-z0-9_$][\\w$]*|u(?:[ac-z0-9_$][\\w$]*|b(?:[a-km-z0-9_$][\\w$]*|l(?:[a-hj-z0-9_$][\\w$]*|i(?:[abd-z0-9_$][\\w$]*|c[\\w$]+)?)?)?)?)?)\"?(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*\\." or statement matches regex "(?i)\\b(?:on|in)(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+schema(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:(?:\"(?:[^\"]|\"\")*\"|[\\w$]+)(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*,(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*)*\"?(?:[a-oq-z_$][\\w$]*|p(?:[a-tv-z0-9_$][\\w$]*|u(?:[ac-z0-9_$][\\w$]*|b(?:[a-km-z0-9_$][\\w$]*|l(?:[a-hj-z0-9_$][\\w$]*|i(?:[abd-z0-9_$][\\w$]*|c[\\w$]+)?)?)?)?)?)\\b" or statement matches regex "(?i)\\balter(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+default(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+privileges(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:for(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:role|user)(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:(?:\"(?:[^\"]|\"\")*\"|[\\w$]+)(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*,(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*)*(?:\"(?:[^\"]|\"\")*\"|[\\w$]+)(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+)?grant\\b"))) and (not((user_name in~ ("supabase_admin", "supabase_auth_admin", "supabase_storage_admin", "supabase_realtime_admin", "supabase_functions_admin", "supabase_replication_admin")))))
+
+// HUNT-032: SECURITY DEFINER function created
+// level low; ATT&CK T1505.001; Sigma id f353a2dc-cdab-5ab3-8c3e-180510526606
+StillopenEvents
+| where stillopen_source =~ "supabase-postgres" and (line_kind =~ "statement" and (statement matches regex "(?is)\\bcreate(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:or(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+replace(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+)?(?:function|procedure)\\b.*?\\bsecurity(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+definer\\b" or statement matches regex "(?i)\\balter(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:function|procedure)\\b[^;]{0,1000}?\\bsecurity(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+definer\\b") and (not((user_name in~ ("supabase_admin", "supabase_auth_admin", "supabase_storage_admin", "supabase_realtime_admin", "supabase_functions_admin", "supabase_replication_admin")))))
+
+// HUNT-033: Extension that reaches other servers turned on
+// level medium; ATT&CK T1048; Sigma id d0b8ad5f-3be6-5376-a4ef-40845da7b39d
+StillopenEvents
+| where stillopen_source =~ "supabase-postgres" and (line_kind =~ "statement" and statement matches regex "(?i)\\bcreate(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+extension(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:if(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+not(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+exists(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+)?\"?(?:dblink|pg_net|http|postgres_fdw|wrappers)\\b" and (not((user_name in~ ("supabase_admin", "supabase_auth_admin", "supabase_storage_admin", "supabase_realtime_admin", "supabase_functions_admin", "supabase_replication_admin")))))
+
+// HUNT-034: Table or schema dropped
+// level medium; ATT&CK T1485; Sigma id 4444c423-ef0f-50d0-980a-2da72d8747a9
+StillopenEvents
+| where stillopen_source =~ "supabase-postgres" and (line_kind =~ "statement" and statement matches regex "(?i)(?:^|;)(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*drop(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:table|schema|owned(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+by)\\b" and (not(statement matches regex "(?i)\\bdrop(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+table(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:if(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+exists(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+)?\"?pg_temp\"?(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*\\.")) and (not((user_name in~ ("supabase_admin", "supabase_auth_admin", "supabase_storage_admin", "supabase_realtime_admin", "supabase_functions_admin", "supabase_replication_admin")))))
+
+// HUNT-035: Refused attempt to read the database server's files
+// level high; ATT&CK T1083, T1005; Sigma id 24e91ad4-f4cf-5db7-b2f2-59cf96042c53
+StillopenEvents
+| where stillopen_source =~ "supabase-postgres" and (sql_state_code =~ "42501" and ((event_message contains "pg_read_file" or event_message contains "pg_read_binary_file" or event_message contains "pg_ls_" or event_message contains "pg_stat_file" or event_message contains "lo_import" or event_message contains "lo_export" or event_message contains "pg_read_server_files" or event_message contains "pg_write_server_files" or event_message contains "pg_execute_server_program" or event_message contains "COPY from a file" or event_message contains "COPY to a file" or event_message contains "COPY to or from") or (statement contains "pg_read_file" or statement contains "pg_read_binary_file" or statement contains "pg_ls_" or statement contains "pg_stat_file" or statement contains "lo_import" or statement contains "lo_export")))
+
+// HUNT-036: Storm of database statement timeouts
+// level medium; ATT&CK T1499.003; Sigma id 6e1a5e4a-c5ea-5545-a474-a850e6a21961
+StillopenEvents
+| where stillopen_source =~ "supabase-postgres" and event_message contains "canceling statement due to statement timeout"
+| summarize event_count = count() by bin(TimeGenerated, 5m)
+| where event_count >= 20
+
+// HUNT-037: Database password written to the logs
+// level medium; ATT&CK T1552; Sigma id 66597dc5-1087-5737-bfbf-8a377f5a386b
+StillopenEvents
+| where stillopen_source =~ "supabase-postgres" and ((password_redacted == true and (line_kind in~ ("statement", "other"))) or ((password_redacted == true and (line_kind in~ ("error", "audit"))) and (not(statement matches regex "(?i)^\\s*(?:create|alter)\\b"))))
+
+// HUNT-038: Table emptied with TRUNCATE (needs pgAudit)
+// level medium; ATT&CK T1485; Sigma id f8efeba9-e666-54b7-a158-73110532654f
+StillopenEvents
+| where stillopen_source =~ "supabase-postgres" and (audit_command startswith "TRUNCATE" and (not((user_name in~ ("supabase_admin", "supabase_auth_admin", "supabase_storage_admin", "supabase_realtime_admin", "supabase_functions_admin", "supabase_replication_admin")))))
+
+// HUNT-039: Every row deleted from a table (needs pgAudit)
+// level medium; ATT&CK T1485; Sigma id e674b6d4-ac00-57c5-ad26-919203e0f0e2
+StillopenEvents
+| where stillopen_source =~ "supabase-postgres" and ((audit_command =~ "DELETE" and statement matches regex "(?i)\\bdelete(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+from(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:only(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+)?(?:\"(?:[^\"]|\"\")*\"|[\\w$]+)(?:(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*\\.(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*(?:\"(?:[^\"]|\"\")*\"|[\\w$]+))?(?:(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:as(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+)?[\\w$]+)?(?:(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+using(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:\"(?:[^\"]|\"\")*\"|[\\w$]+)(?:(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*\\.(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*(?:\"(?:[^\"]|\"\")*\"|[\\w$]+))?(?:(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:as(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+)?[\\w$]+)?(?:(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*,(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*(?:\"(?:[^\"]|\"\")*\"|[\\w$]+)(?:(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*\\.(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*(?:\"(?:[^\"]|\"\")*\"|[\\w$]+))?(?:(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:as(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+)?[\\w$]+)?)*)?(?:(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+where(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:true|1(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*=(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*1|\\'(?:true|t)\\'(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*::(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*bool(?:ean)?))?(?:(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+returning\\b[^;()]{0,1000})?(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*(?:;|\\)|$)") and (not((user_name in~ ("supabase_admin", "supabase_auth_admin", "supabase_storage_admin", "supabase_realtime_admin", "supabase_functions_admin", "supabase_replication_admin")))))
+
+// HUNT-040: One address downloads many private files
+// level medium; ATT&CK T1530; Sigma id c1c3f8e8-a1e6-5fcf-82ad-8e8f432f2f98
+StillopenEvents
+| where stillopen_source =~ "supabase-storage" and (method =~ "GET" and (access in~ ("sign", "authenticated", "object", "s3")) and status < 400 and isnotempty(object))
+| where isnotempty(client_ip)
+| summarize value_count = dcount(object) by bin(TimeGenerated, 10m), client_ip
+| where value_count >= 200
+
+// HUNT-041: One address lists storage folders over and over
+// level medium; ATT&CK T1619; Sigma id af4d51c2-e664-5551-b65d-18042b32954e
+StillopenEvents
+| where stillopen_source =~ "supabase-storage" and (access in~ ("list", "s3_list"))
+| where isnotempty(client_ip)
+| summarize event_count = count() by bin(TimeGenerated, 10m), client_ip
+| where event_count >= 30
+
+// HUNT-042: One signed file link used from three or more addresses
+// level low; ATT&CK T1550.001, T1530; Sigma id f9b6facf-bf95-52fe-87ff-0632b67f8702
+StillopenEvents
+| where stillopen_source =~ "supabase-storage" and ((method =~ "GET" and access =~ "sign" and isnotempty(signed_link)) and (not(path contains "/render/image/")))
+| where isnotempty(signed_link)
+| summarize value_count = dcount(client_ip) by bin(TimeGenerated, 24h), signed_link
+| where value_count >= 3
+
+// HUNT-043: One address gets many storage refusals
+// level medium; ATT&CK T1595.003; Sigma id b3be46c3-50ef-5a4e-8a70-45647efd98d3
+StillopenEvents
+| where stillopen_source =~ "supabase-storage" and ((status >= 400 and status < 500) and (not(access =~ "public")))
+| where isnotempty(client_ip)
+| summarize event_count = count() by bin(TimeGenerated, 10m), client_ip
+| where event_count >= 50
+
+// HUNT-044: Web page or program uploaded to a public bucket
+// level medium; ATT&CK T1608.001, T1608.005; Sigma id b784b03f-923d-5825-a575-127538433111
+StillopenEvents
+| where stillopen_source =~ "supabase-storage" and ((method in~ ("POST", "PUT")) and (access in~ ("object", "upload_sign", "s3")) and status < 400 and bucket in ((_GetWatchlist('stillopen_public_buckets') | project SearchKey)) and object matches regex "(?i)(?:\\.|%2e)(?:html?|xhtml|shtml|svgz?|exe|msi|scr|bat|cmd|ps1|vbs|hta|jar|apk|dmg|iso)$")
+
+// HUNT-045: Burst of errors from one edge function
+// level medium; ATT&CK T1499.003; Sigma id 817aa693-91de-5254-abe9-185f244fbbf5
+StillopenEvents
+| where stillopen_source =~ "supabase-functions" and (log_type =~ "request" and status >= 500)
+| where isnotempty(function_name)
+| summarize event_count = count() by bin(TimeGenerated, 5m), function_name
+| where event_count >= 20
+
+// HUNT-046: One address tries many edge function names that do not exist
+// level medium; ATT&CK T1595.003; Sigma id 37c03229-6ee0-593e-810e-1efe432ba2c8
+union
+(StillopenEvents
+    | where stillopen_source =~ "supabase-api" and (api =~ "functions" and status == 404 and path matches regex "^/functions/v1/[^/]+$")
+    | where isnotempty(client_ip)
+    | summarize value_count = dcount(path) by bin(TimeGenerated, 10m), client_ip
+    | where value_count >= 10),
+(StillopenEvents
+    | where stillopen_source =~ "supabase-api" and (api =~ "functions" and status == 404 and path matches regex "^/functions/v1/[^/]+/$")
+    | where isnotempty(client_ip)
+    | summarize value_count = dcount(path) by bin(TimeGenerated, 10m), client_ip
+    | where value_count >= 10)
+| where isnotempty(client_ip)
+| summarize event_count = count() by bin(TimeGenerated, 10m), client_ip
+| where event_count >= 1
+
+// HUNT-047: Attack strings sent to an edge function
+// level low; ATT&CK T1190; Sigma id b6afc07f-b596-5564-9e6d-233a49496dc9
+StillopenEvents
+| where stillopen_source =~ "supabase-functions" and (log_type =~ "request" and ((query contains "../" or query contains "..%2f" or query contains "..%5c" or query contains "%2e%2e" or query contains "%252e%252e" or query contains "%252f" or query contains "%c0%af" or query contains "<script" or query contains "%3cscript" or query contains "<svg" or query contains "%3csvg" or query contains "javascript:" or query contains "javascript%3a" or query contains "/etc/passwd" or query contains "%2fetc%2fpasswd" or query contains "${jndi:" or query contains "%24%7bjndi" or query contains "${${" or query contains "%24%7b%24%7b" or query contains "${::-" or query contains "%24%7b%3a%3a-" or query contains "__proto__[" or query contains "__proto__." or query contains "__proto__%5b" or query contains "[__proto__]" or query contains "%5b__proto__%5d" or query contains "constructor[prototype]" or query contains "constructor%5bprototype%5d" or query contains "169.254.169.254" or query contains "fd00:ec2::254" or query contains "fd00%3aec2%3a%3a254" or query contains "metadata.google.internal" or query contains "100.100.100.200" or query contains "{{7*7}}" or query contains "%7b%7b7*7%7d%7d" or query contains "${7*7}" or query contains "%24%7b7*7%7d") or (query matches regex "(?i)union(?:\\s|\\+|%20|%09|%0a|%0d|/\\*.*?\\*/|%2f%2a.*?%2a%2f)+(?:all(?:\\s|\\+|%20|%09|%0a|%0d|/\\*.*?\\*/|%2f%2a.*?%2a%2f)+)?select\\b" or query matches regex "(?i)(?:'|%27)(?:\\s|\\+|%20|\\)|%29)*or(?:\\s|\\+|%20)+(?:'|%27)?\\w+(?:'|%27)?(?:\\s|\\+|%20)*(?:=|%3d)" or query matches regex "(?i)(?:https?:|https?%3a)(?://|%2f%2f)(?:2852039166|0xa9fea9fe)\\b") or (path contains "../" or path contains "..%2f" or path contains "..%5c" or path contains "%2e%2e" or path contains "%252e%252e" or path contains "%252f" or path contains "%c0%af" or path contains "<script" or path contains "%3cscript" or path contains "<svg" or path contains "%3csvg" or path contains "javascript:" or path contains "javascript%3a" or path contains "/etc/passwd" or path contains "%2fetc%2fpasswd" or path contains "${jndi:" or path contains "%24%7bjndi" or path contains "${${" or path contains "%24%7b%24%7b" or path contains "${::-" or path contains "%24%7b%3a%3a-" or path contains "__proto__[" or path contains "__proto__." or path contains "__proto__%5b" or path contains "[__proto__]" or path contains "%5b__proto__%5d" or path contains "constructor[prototype]" or path contains "constructor%5bprototype%5d" or path contains "169.254.169.254" or path contains "fd00:ec2::254" or path contains "fd00%3aec2%3a%3a254" or path contains "metadata.google.internal" or path contains "100.100.100.200" or path contains "{{7*7}}" or path contains "%7b%7b7*7%7d%7d" or path contains "${7*7}" or path contains "%24%7b7*7%7d") or (path matches regex "(?i)union(?:\\s|\\+|%20|%09|%0a|%0d|/\\*.*?\\*/|%2f%2a.*?%2a%2f)+(?:all(?:\\s|\\+|%20|%09|%0a|%0d|/\\*.*?\\*/|%2f%2a.*?%2a%2f)+)?select\\b" or path matches regex "(?i)(?:'|%27)(?:\\s|\\+|%20|\\)|%29)*or(?:\\s|\\+|%20)+(?:'|%27)?\\w+(?:'|%27)?(?:\\s|\\+|%20)*(?:=|%3d)" or path matches regex "(?i)(?:https?:|https?%3a)(?://|%2f%2f)(?:2852039166|0xa9fea9fe)\\b")))
+
+// HUNT-048: Edge function served by a new version
+// level informational; ATT&CK T1648; Sigma id e9648f9e-4990-5b97-ae09-11231fc999aa
+StillopenEvents
+| where stillopen_source =~ "supabase-functions" and (log_type =~ "request" and isnotempty(version))
+| where isnotempty(function_name)
+| summarize value_count = dcount(version) by bin(TimeGenerated, 1d), function_name
+| where value_count >= 2
+
+// HUNT-049: Failed logins from many different addresses
+// level medium; ATT&CK T1110.004; Sigma id 628f0d60-3b71-5c39-98b8-9029abf78055
+StillopenEvents
+| where stillopen_source =~ "supabase-auth" and (path =~ "/token" and grant_type =~ "password" and status >= 400)
+| summarize value_count = dcount(client_ip) by bin(TimeGenerated, 1h)
+| where value_count >= 50
+
+// HUNT-050: Many answers that show whether an account exists, for one address
+// level medium; ATT&CK T1589.002; Sigma id 4626764c-2ecf-5169-bcd7-2585da033abe
+StillopenEvents
+| where stillopen_source =~ "supabase-auth" and ((path =~ "/signup" and action =~ "user_repeated_signup") or (path =~ "/signup" and status >= 400 and (error contains "user_already_exists" or error contains "email_exists" or error contains "phone_exists" or error contains "User already registered")) or ((path in~ ("/otp", "/magiclink")) and status >= 400 and (error contains "otp_disabled" or error contains "signup_disabled" or error contains "Signups not allowed")))
+| where isnotempty(client_ip)
+| summarize event_count = count() by bin(TimeGenerated, 10m), client_ip
+| where event_count >= 10
+
+// HUNT-051: Many wrong second-factor codes from one address
+// level high; ATT&CK T1110; Sigma id 4d7994c7-d2d1-532e-afd9-d6a93941ffcc
+StillopenEvents
+| where stillopen_source =~ "supabase-auth" and (path startswith "/factors/" and path endswith "/verify" and status >= 400)
+| where isnotempty(client_ip)
+| summarize event_count = count() by bin(TimeGenerated, 10m), client_ip
+| where event_count >= 5
+
+// HUNT-052: Second factor removed after a failure burst and a login
+// level high; ATT&CK T1556.006; Sigma id 9cc7bbe1-4876-5f36-8daa-edbb9d8ad069
+union
+(StillopenEvents
+| where stillopen_source =~ "supabase-auth" and (path =~ "/token" and grant_type =~ "password" and status >= 400)
+| where isnotempty(client_ip)
+| summarize event_count = count() by bin(TimeGenerated, 10m), client_ip
+| where event_count >= 20
+| extend stillopen_rule = "r1"),
+(StillopenEvents
+| where stillopen_source =~ "supabase-auth" and (path =~ "/token" and grant_type =~ "password" and status == 200)
+| extend stillopen_rule = "r2"),
+(StillopenEvents
+| where stillopen_source =~ "supabase-auth" and (method =~ "DELETE" and path startswith "/factors/" and status < 400)
+| extend stillopen_rule = "r3")
+| where isnotempty(client_ip)
+| summarize stillopen_rules = dcount(stillopen_rule), first_r1 = minif(TimeGenerated, stillopen_rule == "r1"), first_r2 = minif(TimeGenerated, stillopen_rule == "r2"), first_r3 = minif(TimeGenerated, stillopen_rule == "r3") by bin(TimeGenerated, 1h), client_ip
+| where stillopen_rules == 3 and first_r1 < first_r2 and first_r2 < first_r3
+
+// HUNT-053: Refresh token used again after it was spent
+// level low; ATT&CK T1550.001; Sigma id bec54343-0458-508b-8b20-fb83efafc39c
+StillopenEvents
+| where stillopen_source =~ "supabase-auth" and (error contains "refresh_token_already_used" or error contains "Invalid Refresh Token: Already Used")
+
+// HUNT-054: Many accounts deleted through the auth admin functions
+// level high; ATT&CK T1531; Sigma id 1cc49c42-fa2b-51ab-9d10-d118349b392f
+StillopenEvents
+| where stillopen_source =~ "supabase-auth" and (method =~ "DELETE" and path matches regex "^/admin/users/[^/]+/?$" and status < 400)
+| summarize event_count = count() by bin(TimeGenerated, 10m)
+| where event_count >= 10
+
+// HUNT-055: Many accounts changed through the auth admin functions
+// level medium; ATT&CK T1098; Sigma id af6ecc94-9a1c-58a0-bb8c-cc01f4fcdf32
+StillopenEvents
+| where stillopen_source =~ "supabase-auth" and (method =~ "PUT" and path matches regex "^/admin/users/[^/]+/?$" and status < 400)
+| summarize event_count = count() by bin(TimeGenerated, 10m)
+| where event_count >= 20
+
+// HUNT-056: Service-role key used from a web browser
+// level high; ATT&CK T1552.001; Sigma id f02d9453-9f22-5684-a3eb-382bee61d11a
+StillopenEvents
+| where stillopen_source =~ "supabase-api" and ((jwt_role =~ "service_role" or apikey_role =~ "service_role") and user_agent startswith "Mozilla/")
+
+// HUNT-057: One address counts the rows of many tables
+// level medium; ATT&CK T1580; Sigma id 3d428b79-dfc2-5039-9ace-7bae5912ba01
+StillopenEvents
+| where stillopen_source =~ "supabase-api" and (api =~ "rest" and method =~ "HEAD" and isnotempty(table))
+| where isnotempty(client_ip)
+| summarize value_count = dcount(table) by bin(TimeGenerated, 5m), client_ip
+| where value_count >= 10
+
+// HUNT-058: One address tries many database function names that do not exist
+// level medium; ATT&CK T1595.003; Sigma id 15f299e8-2ebb-5df8-b994-160f46e23e63
+StillopenEvents
+| where stillopen_source =~ "supabase-api" and (isnotempty(rpc) and status == 404)
+| where isnotempty(client_ip)
+| summarize value_count = dcount(rpc) by bin(TimeGenerated, 10m), client_ip
+| where value_count >= 10
+
+// HUNT-059: Many wrong database passwords at the connection pooler
+// level medium; ATT&CK T1110.001; Sigma id 07b4c694-4eb2-55f7-90ec-bab5a2f57de7
+StillopenEvents
+| where stillopen_source =~ "supabase-pooler" and event_message contains "password authentication failed for user"
+| summarize event_count = count() by bin(TimeGenerated, 10m)
+| where event_count >= 5
+
+// HUNT-060: Environment variables read by someone outside the expected list
+// level high; ATT&CK T1555.006; Sigma id 1af00031-2f9c-5934-b648-580656ad2681
+StillopenEvents
+| where stillopen_source =~ "vercel-activity" and ((type startswith "env-variable-read" or type startswith "shared-env-variable-read") and (not((principal in ((_GetWatchlist('stillopen_vercel_expected_principals') | project SearchKey)) or principal_id in ((_GetWatchlist('stillopen_vercel_expected_principals') | project SearchKey)) or principal_email in ((_GetWatchlist('stillopen_vercel_expected_principals') | project SearchKey))))))
+
+// HUNT-061: Environment variable added, changed or deleted
+// level low; ATT&CK T1098; Sigma id a53f85f4-7d6d-51ec-b8c5-052f5b5239bc
+StillopenEvents
+| where stillopen_source =~ "vercel-activity" and ((type in~ ("env-variable-add", "env-variable-edit", "env-variable-delete")) or (type startswith "shared-env-variable-" and (not(type startswith "shared-env-variable-read"))))
+
+// HUNT-062: Vercel member added, invited or promoted, or an access token created
+// level medium; ATT&CK T1098.001, T1098.003, T1136.003; Sigma id e9d5dfff-8b16-5c6a-bf17-10d3372b681d
+StillopenEvents
+| where stillopen_source =~ "vercel-activity" and (type in~ ("team-member-add", "team-member-join", "team-member-role-update", "team-invite-link-created", "project-member-added", "project-member-invited", "user-token-created"))
+
+// HUNT-063: Vercel deployment protection changed or bypassed
+// level medium; ATT&CK T1685; Sigma id d576953e-a746-53de-ac85-ec47215a4121
+StillopenEvents
+| where stillopen_source =~ "vercel-activity" and (type in~ ("project-password-protection", "project-sso-protection", "password-protection-disabled", "default-password-protection", "default-sso-protection", "project-automation-bypass", "alias-protection-bypass-created"))
+
+// HUNT-064: Vercel firewall bypassed, attack mode turned off or rules changed
+// level medium; ATT&CK T1686.001; Sigma id 9ebf0106-a8c1-5ba0-9f44-d001f832d977
+StillopenEvents
+| where stillopen_source =~ "vercel-activity" and (type in~ ("firewall-bypass-created", "firewall-conditional-bypass-created", "attack-mode-disabled", "firewall-config-modified", "firewall-config-removed", "team-firewall-config-modified", "team-ip-blocking-rules-removed"))
+
+// HUNT-065: Log drain, webhook or deploy hook created in Vercel
+// level medium; ATT&CK T1020, T1098; Sigma id e09eabff-403a-5fa5-b3a0-d7eed7613789
+StillopenEvents
+| where stillopen_source =~ "vercel-activity" and (type in~ ("drain-created", "log-drain-created", "webhook-created", "deploy-hook-created"))
+
+// HUNT-066: Vercel project transfer or domain move out of the team
+// level high; ATT&CK T1531, T1584.001; Sigma id 4818cf65-005b-59dc-9e80-d312a56b2b8b
+StillopenEvents
+| where stillopen_source =~ "vercel-activity" and (type in~ ("project-transfer-request-created", "project-move-out-success", "domain-move-out", "domain-move-out-request-sent"))
+
+// HUNT-067: DNS record added or changed in Vercel
+// level low; ATT&CK T1584.001; Sigma id b213075c-5521-5dac-97f1-e625d868a741
+StillopenEvents
+| where stillopen_source =~ "vercel-activity" and (type in~ ("dns-add", "dns-update"))
+
+// HUNT-068: Two-step sign-in removed from a Vercel account
+// level high; ATT&CK T1556.006; Sigma id 88e8305b-5a71-5dc0-92c9-741619c4f4a3
+StillopenEvents
+| where stillopen_source =~ "vercel-activity" and type =~ "user-mfa-removed"
+
+// HUNT-069: Repeated failed two-step challenges on a Vercel account
+// level medium; ATT&CK T1110; Sigma id 8f9d899e-4c96-554a-add0-0a8b8515c9d8
+StillopenEvents
+| where stillopen_source =~ "vercel-activity" and type =~ "user-mfa-challenge-failed"
+| where isnotempty(principal_id)
+| summarize event_count = count() by bin(TimeGenerated, 1h), principal_id
+| where event_count >= 3
+
+// HUNT-070: Log4Shell lookup strings in a request
+// level low; ATT&CK T1190; Sigma id 6aa6ad6c-610e-5903-aad9-ad75f3d600c7
+StillopenEvents
+| where (stillopen_source in~ ("vercel-requests", "webserver")) and (cs_uri_stem matches regex "(?i)(?:\\$|%24|%2524)(?:\\{|%7b|%257b)[^}]{0,80}(?:jndi|(?::|%3a|%253a){2}-|(?:lower|upper|env|sys|date|base64|k8s|main|java)(?::|%3a|%253a)|(?:\\$|%24|%2524)(?:\\{|%7b|%257b))" or cs_uri_query matches regex "(?i)(?:\\$|%24|%2524)(?:\\{|%7b|%257b)[^}]{0,80}(?:jndi|(?::|%3a|%253a){2}-|(?:lower|upper|env|sys|date|base64|k8s|main|java)(?::|%3a|%253a)|(?:\\$|%24|%2524)(?:\\{|%7b|%257b))" or cs_user_agent matches regex "(?i)(?:\\$|%24|%2524)(?:\\{|%7b|%257b)[^}]{0,80}(?:jndi|(?::|%3a|%253a){2}-|(?:lower|upper|env|sys|date|base64|k8s|main|java)(?::|%3a|%253a)|(?:\\$|%24|%2524)(?:\\{|%7b|%257b))" or cs_referer matches regex "(?i)(?:\\$|%24|%2524)(?:\\{|%7b|%257b)[^}]{0,80}(?:jndi|(?::|%3a|%253a){2}-|(?:lower|upper|env|sys|date|base64|k8s|main|java)(?::|%3a|%253a)|(?:\\$|%24|%2524)(?:\\{|%7b|%257b))" or cs_uri_stem_decoded matches regex "(?i)(?:\\$|%24|%2524)(?:\\{|%7b|%257b)[^}]{0,80}(?:jndi|(?::|%3a|%253a){2}-|(?:lower|upper|env|sys|date|base64|k8s|main|java)(?::|%3a|%253a)|(?:\\$|%24|%2524)(?:\\{|%7b|%257b))" or cs_uri_query_decoded matches regex "(?i)(?:\\$|%24|%2524)(?:\\{|%7b|%257b)[^}]{0,80}(?:jndi|(?::|%3a|%253a){2}-|(?:lower|upper|env|sys|date|base64|k8s|main|java)(?::|%3a|%253a)|(?:\\$|%24|%2524)(?:\\{|%7b|%257b))")
+
+// HUNT-071: Template injection probe in a request
+// level low; ATT&CK T1190; Sigma id 7fa13d4b-eed9-57f1-9898-41269e860b2c
+StillopenEvents
+| where (stillopen_source in~ ("vercel-requests", "webserver")) and (((cs_uri_stem matches regex "(?i)(?:(?:\\x7b|%7b|%257b)(?:\\x7b|%7b|%257b)|(?:\\x24|%24|%2524)(?:\\x7b|%7b|%257b)|(?:\\x23|%23|%2523)(?:\\x7b|%7b|%257b)|(?:\\x3c|%3c|%253c)(?:\\x25|%25|%2525)(?:\\x3d|%3d|%253d))(?:\\s|\\+|%20|%2520|%09)*(?:'|\\x22|%27|%22|%2527|%2522)?\\d+(?:'|\\x22|%27|%22|%2527|%2522)?(?:\\s|\\+|%20|%2520|%09)*(?:\\x2a|%2a|%252a)(?:\\s|\\+|%20|%2520|%09)*(?:'|\\x22|%27|%22|%2527|%2522)?\\d+(?:'|\\x22|%27|%22|%2527|%2522)?(?:\\s|\\+|%20|%2520|%09)*(?:(?:\\x7d|%7d|%257d)|(?:\\x25|%25|%2525)(?:\\x3e|%3e|%253e))" or cs_uri_stem matches regex "(?i)(?:\\x7b|%7b|%257b)(?:\\x7b|%7b|%257b)(?:c|%63|%2563)(?:o|%6f|%256f)(?:n|%6e|%256e)(?:s|%73|%2573)(?:t|%74|%2574)(?:r|%72|%2572)(?:u|%75|%2575)(?:c|%63|%2563)(?:t|%74|%2574)(?:o|%6f|%256f)(?:r|%72|%2572)(?:\\x2e|%2e|%252e)(?:c|%63|%2563)(?:o|%6f|%256f)(?:n|%6e|%256e)(?:s|%73|%2573)(?:t|%74|%2574)(?:r|%72|%2572)(?:u|%75|%2575)(?:c|%63|%2563)(?:t|%74|%2574)(?:o|%6f|%256f)(?:r|%72|%2572)" or cs_uri_stem matches regex "(?i)(?:\\x7b|%7b|%257b)(?:\\x7b|%7b|%257b)(?:s|%73|%2573)(?:e|%65|%2565)(?:l|%6c|%256c)(?:f|%66|%2566)(?:\\x2e|%2e|%252e)(?:\\x5f|%5f|%255f)(?:\\x5f|%5f|%255f)" or cs_uri_stem matches regex "(?i)(?:\\x7b|%7b|%257b)(?:\\x7b|%7b|%257b)(?:c|%63|%2563)(?:o|%6f|%256f)(?:n|%6e|%256e)(?:f|%66|%2566)(?:i|%69|%2569)(?:g|%67|%2567)(?:\\x2e|%2e|%252e)(?:i|%69|%2569)(?:t|%74|%2574)(?:e|%65|%2565)(?:m|%6d|%256d)(?:s|%73|%2573)" or cs_uri_stem matches regex "(?i)(?:\\x5f|%5f|%255f)(?:\\x5f|%5f|%255f)(?:c|%63|%2563)(?:l|%6c|%256c)(?:a|%61|%2561)(?:s|%73|%2573)(?:s|%73|%2573)(?:\\x5f|%5f|%255f)(?:\\x5f|%5f|%255f)(?:\\x2e|%2e|%252e)(?:\\x5f|%5f|%255f)(?:\\x5f|%5f|%255f)(?:m|%6d|%256d)(?:r|%72|%2572)(?:o|%6f|%256f)(?:\\x5f|%5f|%255f)(?:\\x5f|%5f|%255f)" or cs_uri_stem matches regex "(?i)(?:\\x5f|%5f|%255f)(?:\\x5f|%5f|%255f)(?:g|%67|%2567)(?:l|%6c|%256c)(?:o|%6f|%256f)(?:b|%62|%2562)(?:a|%61|%2561)(?:l|%6c|%256c)(?:s|%73|%2573)(?:\\x5f|%5f|%255f)(?:\\x5f|%5f|%255f)") or (cs_uri_query matches regex "(?i)(?:(?:\\x7b|%7b|%257b)(?:\\x7b|%7b|%257b)|(?:\\x24|%24|%2524)(?:\\x7b|%7b|%257b)|(?:\\x23|%23|%2523)(?:\\x7b|%7b|%257b)|(?:\\x3c|%3c|%253c)(?:\\x25|%25|%2525)(?:\\x3d|%3d|%253d))(?:\\s|\\+|%20|%2520|%09)*(?:'|\\x22|%27|%22|%2527|%2522)?\\d+(?:'|\\x22|%27|%22|%2527|%2522)?(?:\\s|\\+|%20|%2520|%09)*(?:\\x2a|%2a|%252a)(?:\\s|\\+|%20|%2520|%09)*(?:'|\\x22|%27|%22|%2527|%2522)?\\d+(?:'|\\x22|%27|%22|%2527|%2522)?(?:\\s|\\+|%20|%2520|%09)*(?:(?:\\x7d|%7d|%257d)|(?:\\x25|%25|%2525)(?:\\x3e|%3e|%253e))" or cs_uri_query matches regex "(?i)(?:\\x7b|%7b|%257b)(?:\\x7b|%7b|%257b)(?:c|%63|%2563)(?:o|%6f|%256f)(?:n|%6e|%256e)(?:s|%73|%2573)(?:t|%74|%2574)(?:r|%72|%2572)(?:u|%75|%2575)(?:c|%63|%2563)(?:t|%74|%2574)(?:o|%6f|%256f)(?:r|%72|%2572)(?:\\x2e|%2e|%252e)(?:c|%63|%2563)(?:o|%6f|%256f)(?:n|%6e|%256e)(?:s|%73|%2573)(?:t|%74|%2574)(?:r|%72|%2572)(?:u|%75|%2575)(?:c|%63|%2563)(?:t|%74|%2574)(?:o|%6f|%256f)(?:r|%72|%2572)" or cs_uri_query matches regex "(?i)(?:\\x7b|%7b|%257b)(?:\\x7b|%7b|%257b)(?:s|%73|%2573)(?:e|%65|%2565)(?:l|%6c|%256c)(?:f|%66|%2566)(?:\\x2e|%2e|%252e)(?:\\x5f|%5f|%255f)(?:\\x5f|%5f|%255f)" or cs_uri_query matches regex "(?i)(?:\\x7b|%7b|%257b)(?:\\x7b|%7b|%257b)(?:c|%63|%2563)(?:o|%6f|%256f)(?:n|%6e|%256e)(?:f|%66|%2566)(?:i|%69|%2569)(?:g|%67|%2567)(?:\\x2e|%2e|%252e)(?:i|%69|%2569)(?:t|%74|%2574)(?:e|%65|%2565)(?:m|%6d|%256d)(?:s|%73|%2573)" or cs_uri_query matches regex "(?i)(?:\\x5f|%5f|%255f)(?:\\x5f|%5f|%255f)(?:c|%63|%2563)(?:l|%6c|%256c)(?:a|%61|%2561)(?:s|%73|%2573)(?:s|%73|%2573)(?:\\x5f|%5f|%255f)(?:\\x5f|%5f|%255f)(?:\\x2e|%2e|%252e)(?:\\x5f|%5f|%255f)(?:\\x5f|%5f|%255f)(?:m|%6d|%256d)(?:r|%72|%2572)(?:o|%6f|%256f)(?:\\x5f|%5f|%255f)(?:\\x5f|%5f|%255f)" or cs_uri_query matches regex "(?i)(?:\\x5f|%5f|%255f)(?:\\x5f|%5f|%255f)(?:g|%67|%2567)(?:l|%6c|%256c)(?:o|%6f|%256f)(?:b|%62|%2562)(?:a|%61|%2561)(?:l|%6c|%256c)(?:s|%73|%2573)(?:\\x5f|%5f|%255f)(?:\\x5f|%5f|%255f)") or (cs_uri_stem_decoded matches regex "(?i)(?:(?:\\x7b|%7b|%257b)(?:\\x7b|%7b|%257b)|(?:\\x24|%24|%2524)(?:\\x7b|%7b|%257b)|(?:\\x23|%23|%2523)(?:\\x7b|%7b|%257b)|(?:\\x3c|%3c|%253c)(?:\\x25|%25|%2525)(?:\\x3d|%3d|%253d))(?:\\s|\\+|%20|%2520|%09)*(?:'|\\x22|%27|%22|%2527|%2522)?\\d+(?:'|\\x22|%27|%22|%2527|%2522)?(?:\\s|\\+|%20|%2520|%09)*(?:\\x2a|%2a|%252a)(?:\\s|\\+|%20|%2520|%09)*(?:'|\\x22|%27|%22|%2527|%2522)?\\d+(?:'|\\x22|%27|%22|%2527|%2522)?(?:\\s|\\+|%20|%2520|%09)*(?:(?:\\x7d|%7d|%257d)|(?:\\x25|%25|%2525)(?:\\x3e|%3e|%253e))" or cs_uri_stem_decoded matches regex "(?i)(?:\\x7b|%7b|%257b)(?:\\x7b|%7b|%257b)(?:c|%63|%2563)(?:o|%6f|%256f)(?:n|%6e|%256e)(?:s|%73|%2573)(?:t|%74|%2574)(?:r|%72|%2572)(?:u|%75|%2575)(?:c|%63|%2563)(?:t|%74|%2574)(?:o|%6f|%256f)(?:r|%72|%2572)(?:\\x2e|%2e|%252e)(?:c|%63|%2563)(?:o|%6f|%256f)(?:n|%6e|%256e)(?:s|%73|%2573)(?:t|%74|%2574)(?:r|%72|%2572)(?:u|%75|%2575)(?:c|%63|%2563)(?:t|%74|%2574)(?:o|%6f|%256f)(?:r|%72|%2572)" or cs_uri_stem_decoded matches regex "(?i)(?:\\x7b|%7b|%257b)(?:\\x7b|%7b|%257b)(?:s|%73|%2573)(?:e|%65|%2565)(?:l|%6c|%256c)(?:f|%66|%2566)(?:\\x2e|%2e|%252e)(?:\\x5f|%5f|%255f)(?:\\x5f|%5f|%255f)" or cs_uri_stem_decoded matches regex "(?i)(?:\\x7b|%7b|%257b)(?:\\x7b|%7b|%257b)(?:c|%63|%2563)(?:o|%6f|%256f)(?:n|%6e|%256e)(?:f|%66|%2566)(?:i|%69|%2569)(?:g|%67|%2567)(?:\\x2e|%2e|%252e)(?:i|%69|%2569)(?:t|%74|%2574)(?:e|%65|%2565)(?:m|%6d|%256d)(?:s|%73|%2573)" or cs_uri_stem_decoded matches regex "(?i)(?:\\x5f|%5f|%255f)(?:\\x5f|%5f|%255f)(?:c|%63|%2563)(?:l|%6c|%256c)(?:a|%61|%2561)(?:s|%73|%2573)(?:s|%73|%2573)(?:\\x5f|%5f|%255f)(?:\\x5f|%5f|%255f)(?:\\x2e|%2e|%252e)(?:\\x5f|%5f|%255f)(?:\\x5f|%5f|%255f)(?:m|%6d|%256d)(?:r|%72|%2572)(?:o|%6f|%256f)(?:\\x5f|%5f|%255f)(?:\\x5f|%5f|%255f)" or cs_uri_stem_decoded matches regex "(?i)(?:\\x5f|%5f|%255f)(?:\\x5f|%5f|%255f)(?:g|%67|%2567)(?:l|%6c|%256c)(?:o|%6f|%256f)(?:b|%62|%2562)(?:a|%61|%2561)(?:l|%6c|%256c)(?:s|%73|%2573)(?:\\x5f|%5f|%255f)(?:\\x5f|%5f|%255f)") or (cs_uri_query_decoded matches regex "(?i)(?:(?:\\x7b|%7b|%257b)(?:\\x7b|%7b|%257b)|(?:\\x24|%24|%2524)(?:\\x7b|%7b|%257b)|(?:\\x23|%23|%2523)(?:\\x7b|%7b|%257b)|(?:\\x3c|%3c|%253c)(?:\\x25|%25|%2525)(?:\\x3d|%3d|%253d))(?:\\s|\\+|%20|%2520|%09)*(?:'|\\x22|%27|%22|%2527|%2522)?\\d+(?:'|\\x22|%27|%22|%2527|%2522)?(?:\\s|\\+|%20|%2520|%09)*(?:\\x2a|%2a|%252a)(?:\\s|\\+|%20|%2520|%09)*(?:'|\\x22|%27|%22|%2527|%2522)?\\d+(?:'|\\x22|%27|%22|%2527|%2522)?(?:\\s|\\+|%20|%2520|%09)*(?:(?:\\x7d|%7d|%257d)|(?:\\x25|%25|%2525)(?:\\x3e|%3e|%253e))" or cs_uri_query_decoded matches regex "(?i)(?:\\x7b|%7b|%257b)(?:\\x7b|%7b|%257b)(?:c|%63|%2563)(?:o|%6f|%256f)(?:n|%6e|%256e)(?:s|%73|%2573)(?:t|%74|%2574)(?:r|%72|%2572)(?:u|%75|%2575)(?:c|%63|%2563)(?:t|%74|%2574)(?:o|%6f|%256f)(?:r|%72|%2572)(?:\\x2e|%2e|%252e)(?:c|%63|%2563)(?:o|%6f|%256f)(?:n|%6e|%256e)(?:s|%73|%2573)(?:t|%74|%2574)(?:r|%72|%2572)(?:u|%75|%2575)(?:c|%63|%2563)(?:t|%74|%2574)(?:o|%6f|%256f)(?:r|%72|%2572)" or cs_uri_query_decoded matches regex "(?i)(?:\\x7b|%7b|%257b)(?:\\x7b|%7b|%257b)(?:s|%73|%2573)(?:e|%65|%2565)(?:l|%6c|%256c)(?:f|%66|%2566)(?:\\x2e|%2e|%252e)(?:\\x5f|%5f|%255f)(?:\\x5f|%5f|%255f)" or cs_uri_query_decoded matches regex "(?i)(?:\\x7b|%7b|%257b)(?:\\x7b|%7b|%257b)(?:c|%63|%2563)(?:o|%6f|%256f)(?:n|%6e|%256e)(?:f|%66|%2566)(?:i|%69|%2569)(?:g|%67|%2567)(?:\\x2e|%2e|%252e)(?:i|%69|%2569)(?:t|%74|%2574)(?:e|%65|%2565)(?:m|%6d|%256d)(?:s|%73|%2573)" or cs_uri_query_decoded matches regex "(?i)(?:\\x5f|%5f|%255f)(?:\\x5f|%5f|%255f)(?:c|%63|%2563)(?:l|%6c|%256c)(?:a|%61|%2561)(?:s|%73|%2573)(?:s|%73|%2573)(?:\\x5f|%5f|%255f)(?:\\x5f|%5f|%255f)(?:\\x2e|%2e|%252e)(?:\\x5f|%5f|%255f)(?:\\x5f|%5f|%255f)(?:m|%6d|%256d)(?:r|%72|%2572)(?:o|%6f|%256f)(?:\\x5f|%5f|%255f)(?:\\x5f|%5f|%255f)" or cs_uri_query_decoded matches regex "(?i)(?:\\x5f|%5f|%255f)(?:\\x5f|%5f|%255f)(?:g|%67|%2567)(?:l|%6c|%256c)(?:o|%6f|%256f)(?:b|%62|%2562)(?:a|%61|%2561)(?:l|%6c|%256c)(?:s|%73|%2573)(?:\\x5f|%5f|%255f)(?:\\x5f|%5f|%255f)")) and (not(sc_status == 404)))
+
+// HUNT-072: Prototype pollution probe in a request
+// level low; ATT&CK T1190; Sigma id 3d791dbf-ab50-5eb7-8ede-682ccfd3e6a8
+StillopenEvents
+| where (stillopen_source in~ ("vercel-requests", "webserver")) and ((cs_uri_stem matches regex "(?i)(?:\\x5f|%5f|%255f)(?:\\x5f|%5f|%255f)(?:p|%70|%2570)(?:r|%72|%2572)(?:o|%6f|%256f)(?:t|%74|%2574)(?:o|%6f|%256f)(?:\\x5f|%5f|%255f)(?:\\x5f|%5f|%255f)" or cs_uri_stem matches regex "(?i)(?:c|%63|%2563)(?:o|%6f|%256f)(?:n|%6e|%256e)(?:s|%73|%2573)(?:t|%74|%2574)(?:r|%72|%2572)(?:u|%75|%2575)(?:c|%63|%2563)(?:t|%74|%2574)(?:o|%6f|%256f)(?:r|%72|%2572)(?:\\x5b|%5b|%255b)(?:p|%70|%2570)(?:r|%72|%2572)(?:o|%6f|%256f)(?:t|%74|%2574)(?:o|%6f|%256f)(?:t|%74|%2574)(?:y|%79|%2579)(?:p|%70|%2570)(?:e|%65|%2565)(?:\\x5d|%5d|%255d)" or cs_uri_stem matches regex "(?i)(?:c|%63|%2563)(?:o|%6f|%256f)(?:n|%6e|%256e)(?:s|%73|%2573)(?:t|%74|%2574)(?:r|%72|%2572)(?:u|%75|%2575)(?:c|%63|%2563)(?:t|%74|%2574)(?:o|%6f|%256f)(?:r|%72|%2572)(?:\\x2e|%2e|%252e)(?:p|%70|%2570)(?:r|%72|%2572)(?:o|%6f|%256f)(?:t|%74|%2574)(?:o|%6f|%256f)(?:t|%74|%2574)(?:y|%79|%2579)(?:p|%70|%2570)(?:e|%65|%2565)") or (cs_uri_query matches regex "(?i)(?:\\x5f|%5f|%255f)(?:\\x5f|%5f|%255f)(?:p|%70|%2570)(?:r|%72|%2572)(?:o|%6f|%256f)(?:t|%74|%2574)(?:o|%6f|%256f)(?:\\x5f|%5f|%255f)(?:\\x5f|%5f|%255f)" or cs_uri_query matches regex "(?i)(?:c|%63|%2563)(?:o|%6f|%256f)(?:n|%6e|%256e)(?:s|%73|%2573)(?:t|%74|%2574)(?:r|%72|%2572)(?:u|%75|%2575)(?:c|%63|%2563)(?:t|%74|%2574)(?:o|%6f|%256f)(?:r|%72|%2572)(?:\\x5b|%5b|%255b)(?:p|%70|%2570)(?:r|%72|%2572)(?:o|%6f|%256f)(?:t|%74|%2574)(?:o|%6f|%256f)(?:t|%74|%2574)(?:y|%79|%2579)(?:p|%70|%2570)(?:e|%65|%2565)(?:\\x5d|%5d|%255d)" or cs_uri_query matches regex "(?i)(?:c|%63|%2563)(?:o|%6f|%256f)(?:n|%6e|%256e)(?:s|%73|%2573)(?:t|%74|%2574)(?:r|%72|%2572)(?:u|%75|%2575)(?:c|%63|%2563)(?:t|%74|%2574)(?:o|%6f|%256f)(?:r|%72|%2572)(?:\\x2e|%2e|%252e)(?:p|%70|%2570)(?:r|%72|%2572)(?:o|%6f|%256f)(?:t|%74|%2574)(?:o|%6f|%256f)(?:t|%74|%2574)(?:y|%79|%2579)(?:p|%70|%2570)(?:e|%65|%2565)") or (cs_uri_stem_decoded matches regex "(?i)(?:\\x5f|%5f|%255f)(?:\\x5f|%5f|%255f)(?:p|%70|%2570)(?:r|%72|%2572)(?:o|%6f|%256f)(?:t|%74|%2574)(?:o|%6f|%256f)(?:\\x5f|%5f|%255f)(?:\\x5f|%5f|%255f)" or cs_uri_stem_decoded matches regex "(?i)(?:c|%63|%2563)(?:o|%6f|%256f)(?:n|%6e|%256e)(?:s|%73|%2573)(?:t|%74|%2574)(?:r|%72|%2572)(?:u|%75|%2575)(?:c|%63|%2563)(?:t|%74|%2574)(?:o|%6f|%256f)(?:r|%72|%2572)(?:\\x5b|%5b|%255b)(?:p|%70|%2570)(?:r|%72|%2572)(?:o|%6f|%256f)(?:t|%74|%2574)(?:o|%6f|%256f)(?:t|%74|%2574)(?:y|%79|%2579)(?:p|%70|%2570)(?:e|%65|%2565)(?:\\x5d|%5d|%255d)" or cs_uri_stem_decoded matches regex "(?i)(?:c|%63|%2563)(?:o|%6f|%256f)(?:n|%6e|%256e)(?:s|%73|%2573)(?:t|%74|%2574)(?:r|%72|%2572)(?:u|%75|%2575)(?:c|%63|%2563)(?:t|%74|%2574)(?:o|%6f|%256f)(?:r|%72|%2572)(?:\\x2e|%2e|%252e)(?:p|%70|%2570)(?:r|%72|%2572)(?:o|%6f|%256f)(?:t|%74|%2574)(?:o|%6f|%256f)(?:t|%74|%2574)(?:y|%79|%2579)(?:p|%70|%2570)(?:e|%65|%2565)") or (cs_uri_query_decoded matches regex "(?i)(?:\\x5f|%5f|%255f)(?:\\x5f|%5f|%255f)(?:p|%70|%2570)(?:r|%72|%2572)(?:o|%6f|%256f)(?:t|%74|%2574)(?:o|%6f|%256f)(?:\\x5f|%5f|%255f)(?:\\x5f|%5f|%255f)" or cs_uri_query_decoded matches regex "(?i)(?:c|%63|%2563)(?:o|%6f|%256f)(?:n|%6e|%256e)(?:s|%73|%2573)(?:t|%74|%2574)(?:r|%72|%2572)(?:u|%75|%2575)(?:c|%63|%2563)(?:t|%74|%2574)(?:o|%6f|%256f)(?:r|%72|%2572)(?:\\x5b|%5b|%255b)(?:p|%70|%2570)(?:r|%72|%2572)(?:o|%6f|%256f)(?:t|%74|%2574)(?:o|%6f|%256f)(?:t|%74|%2574)(?:y|%79|%2579)(?:p|%70|%2570)(?:e|%65|%2565)(?:\\x5d|%5d|%255d)" or cs_uri_query_decoded matches regex "(?i)(?:c|%63|%2563)(?:o|%6f|%256f)(?:n|%6e|%256e)(?:s|%73|%2573)(?:t|%74|%2574)(?:r|%72|%2572)(?:u|%75|%2575)(?:c|%63|%2563)(?:t|%74|%2574)(?:o|%6f|%256f)(?:r|%72|%2572)(?:\\x2e|%2e|%252e)(?:p|%70|%2570)(?:r|%72|%2572)(?:o|%6f|%256f)(?:t|%74|%2574)(?:o|%6f|%256f)(?:t|%74|%2574)(?:y|%79|%2579)(?:p|%70|%2570)(?:e|%65|%2565)"))
+
+// HUNT-073: GraphQL schema requested by introspection
+// level low; ATT&CK T1595.002; Sigma id be80b1b9-612c-5a91-ac4d-b098d826ccb9
+StillopenEvents
+| where (stillopen_source in~ ("vercel-requests", "webserver")) and ((cs_uri_stem endswith "/graphql" or cs_uri_stem endswith "/graphql/" or cs_uri_stem endswith "/gql" or cs_uri_stem endswith "/graphql/v1") and (cs_uri_query matches regex "(?i)(?:\\x5f|%5f|%255f)(?:\\x5f|%5f|%255f)(?:s|%73|%2573)(?:c|%63|%2563)(?:h|%68|%2568)(?:e|%65|%2565)(?:m|%6d|%256d)(?:a|%61|%2561)" or cs_uri_query matches regex "(?i)(?:\\x5f|%5f|%255f)(?:\\x5f|%5f|%255f)(?:t|%74|%2574)(?:y|%79|%2579)(?:p|%70|%2570)(?:e|%65|%2565)(?:\\x28|%28|%2528)" or cs_uri_query matches regex "(?i)(?:i|%69|%2569)(?:n|%6e|%256e)(?:t|%74|%2574)(?:r|%72|%2572)(?:o|%6f|%256f)(?:s|%73|%2573)(?:p|%70|%2570)(?:e|%65|%2565)(?:c|%63|%2563)(?:t|%74|%2574)(?:i|%69|%2569)(?:o|%6f|%256f)(?:n|%6e|%256e)(?:q|%71|%2571)(?:u|%75|%2575)(?:e|%65|%2565)(?:r|%72|%2572)(?:y|%79|%2579)") and sc_status == 200)
+
+// HUNT-074: Encoded path traversal in a request
+// level low; ATT&CK T1190; Sigma id 06260ade-0615-50b0-abcc-37db6e602efc
+StillopenEvents
+| where (stillopen_source in~ ("vercel-requests", "webserver")) and (((cs_uri_stem contains "..%252f" or cs_uri_stem contains "..%255c" or cs_uri_stem contains "%252e%252e" or cs_uri_stem contains "..%5c" or cs_uri_stem contains "..\\" or cs_uri_stem contains "..%c0%af" or cs_uri_stem contains "..%c1%9c" or cs_uri_stem contains "%c0%ae%c0%ae" or cs_uri_stem contains "%e0%80%ae" or cs_uri_stem contains "%uff0e%uff0e" or cs_uri_stem contains "..%u2215" or cs_uri_stem contains "..%u2216") or (cs_uri_query contains "..%252f" or cs_uri_query contains "..%255c" or cs_uri_query contains "%252e%252e" or cs_uri_query contains "..%5c" or cs_uri_query contains "..\\" or cs_uri_query contains "..%c0%af" or cs_uri_query contains "..%c1%9c" or cs_uri_query contains "%c0%ae%c0%ae" or cs_uri_query contains "%e0%80%ae" or cs_uri_query contains "%uff0e%uff0e" or cs_uri_query contains "..%u2215" or cs_uri_query contains "..%u2216")) or ((cs_uri_stem_decoded contains "../" or cs_uri_stem_decoded contains "..\\") and (not((cs_uri_stem contains "../" or cs_uri_stem contains "..\\")))) or ((cs_uri_query_decoded contains "../" or cs_uri_query_decoded contains "..\\") and (not((cs_uri_query contains "../" or cs_uri_query contains "..\\")))))
+
+// HUNT-075: Cloud metadata address in a request
+// level medium; ATT&CK T1552.005, T1190; Sigma id 1e9240cb-a355-5319-b5d0-6b9a846ec9ed
+StillopenEvents
+| where (stillopen_source in~ ("vercel-requests", "webserver")) and ((cs_uri_stem matches regex "(?i)(?:1|%31|%2531)(?:6|%36|%2536)(?:9|%39|%2539)(?:\\x2e|%2e|%252e)(?:2|%32|%2532)(?:5|%35|%2535)(?:4|%34|%2534)(?:\\x2e|%2e|%252e)(?:1|%31|%2531)(?:6|%36|%2536)(?:9|%39|%2539)(?:\\x2e|%2e|%252e)(?:2|%32|%2532)(?:5|%35|%2535)(?:4|%34|%2534)" or cs_uri_stem matches regex "(?i)(?:f|%66|%2566)(?:d|%64|%2564)(?:0|%30|%2530)(?:0|%30|%2530)(?:\\x3a|%3a|%253a)(?:e|%65|%2565)(?:c|%63|%2563)(?:2|%32|%2532)(?:\\x3a|%3a|%253a)(?:\\x3a|%3a|%253a)(?:2|%32|%2532)(?:5|%35|%2535)(?:4|%34|%2534)" or cs_uri_stem matches regex "(?i)(?:m|%6d|%256d)(?:e|%65|%2565)(?:t|%74|%2574)(?:a|%61|%2561)(?:d|%64|%2564)(?:a|%61|%2561)(?:t|%74|%2574)(?:a|%61|%2561)(?:\\x2e|%2e|%252e)(?:g|%67|%2567)(?:o|%6f|%256f)(?:o|%6f|%256f)(?:g|%67|%2567)(?:l|%6c|%256c)(?:e|%65|%2565)(?:\\x2e|%2e|%252e)(?:i|%69|%2569)(?:n|%6e|%256e)(?:t|%74|%2574)(?:e|%65|%2565)(?:r|%72|%2572)(?:n|%6e|%256e)(?:a|%61|%2561)(?:l|%6c|%256c)" or cs_uri_stem matches regex "(?i)(?:1|%31|%2531)(?:0|%30|%2530)(?:0|%30|%2530)(?:\\x2e|%2e|%252e)(?:1|%31|%2531)(?:0|%30|%2530)(?:0|%30|%2530)(?:\\x2e|%2e|%252e)(?:1|%31|%2531)(?:0|%30|%2530)(?:0|%30|%2530)(?:\\x2e|%2e|%252e)(?:2|%32|%2532)(?:0|%30|%2530)(?:0|%30|%2530)" or cs_uri_stem matches regex "(?i)(?:1|%31|%2531)(?:6|%36|%2536)(?:9|%39|%2539)(?:\\x2e|%2e|%252e)(?:2|%32|%2532)(?:5|%35|%2535)(?:4|%34|%2534)(?:\\x2e|%2e|%252e)(?:1|%31|%2531)(?:7|%37|%2537)(?:0|%30|%2530)(?:\\x2e|%2e|%252e)(?:2|%32|%2532)" or cs_uri_stem matches regex "(?i)(?:\\x2f|%2f|%252f)(?:\\x2f|%2f|%252f)(?:2|%32|%2532)(?:8|%38|%2538)(?:5|%35|%2535)(?:2|%32|%2532)(?:0|%30|%2530)(?:3|%33|%2533)(?:9|%39|%2539)(?:1|%31|%2531)(?:6|%36|%2536)(?:6|%36|%2536)" or cs_uri_stem matches regex "(?i)(?:0|%30|%2530)(?:x|%78|%2578)(?:a|%61|%2561)(?:9|%39|%2539)(?:f|%66|%2566)(?:e|%65|%2565)(?:a|%61|%2561)(?:9|%39|%2539)(?:f|%66|%2566)(?:e|%65|%2565)" or cs_uri_stem matches regex "(?i)(?:0|%30|%2530)(?:x|%78|%2578)(?:a|%61|%2561)(?:9|%39|%2539)(?:\\x2e|%2e|%252e)(?:0|%30|%2530)(?:x|%78|%2578)(?:f|%66|%2566)(?:e|%65|%2565)(?:\\x2e|%2e|%252e)(?:0|%30|%2530)(?:x|%78|%2578)(?:a|%61|%2561)(?:9|%39|%2539)(?:\\x2e|%2e|%252e)(?:0|%30|%2530)(?:x|%78|%2578)(?:f|%66|%2566)(?:e|%65|%2565)" or cs_uri_stem matches regex "(?i)(?:0|%30|%2530)(?:2|%32|%2532)(?:5|%35|%2535)(?:1|%31|%2531)(?:\\x2e|%2e|%252e)(?:0|%30|%2530)(?:3|%33|%2533)(?:7|%37|%2537)(?:6|%36|%2536)(?:\\x2e|%2e|%252e)(?:0|%30|%2530)(?:2|%32|%2532)(?:5|%35|%2535)(?:1|%31|%2531)(?:\\x2e|%2e|%252e)(?:0|%30|%2530)(?:3|%33|%2533)(?:7|%37|%2537)(?:6|%36|%2536)" or cs_uri_stem matches regex "(?i)(?:\\x3a|%3a|%253a)(?:\\x3a|%3a|%253a)(?:f|%66|%2566)(?:f|%66|%2566)(?:f|%66|%2566)(?:f|%66|%2566)(?:\\x3a|%3a|%253a)(?:a|%61|%2561)(?:9|%39|%2539)(?:f|%66|%2566)(?:e|%65|%2565)(?:\\x3a|%3a|%253a)(?:a|%61|%2561)(?:9|%39|%2539)(?:f|%66|%2566)(?:e|%65|%2565)" or cs_uri_stem matches regex "(?i)(?:i|%69|%2569)(?:n|%6e|%256e)(?:s|%73|%2573)(?:t|%74|%2574)(?:a|%61|%2561)(?:n|%6e|%256e)(?:c|%63|%2563)(?:e|%65|%2565)(?:\\x2d|%2d|%252d)(?:d|%64|%2564)(?:a|%61|%2561)(?:t|%74|%2574)(?:a|%61|%2561)(?:\\x2f|%2f|%252f)(?:l|%6c|%256c)(?:a|%61|%2561)(?:t|%74|%2574)(?:e|%65|%2565)(?:s|%73|%2573)(?:t|%74|%2574)" or cs_uri_stem matches regex "(?i)(?:\\x2f|%2f|%252f)(?:l|%6c|%256c)(?:a|%61|%2561)(?:t|%74|%2574)(?:e|%65|%2565)(?:s|%73|%2573)(?:t|%74|%2574)(?:\\x2f|%2f|%252f)(?:m|%6d|%256d)(?:e|%65|%2565)(?:t|%74|%2574)(?:a|%61|%2561)(?:\\x2d|%2d|%252d)(?:d|%64|%2564)(?:a|%61|%2561)(?:t|%74|%2574)(?:a|%61|%2561)" or cs_uri_stem matches regex "(?i)(?:\\x2f|%2f|%252f)(?:l|%6c|%256c)(?:a|%61|%2561)(?:t|%74|%2574)(?:e|%65|%2565)(?:s|%73|%2573)(?:t|%74|%2574)(?:\\x2f|%2f|%252f)(?:u|%75|%2575)(?:s|%73|%2573)(?:e|%65|%2565)(?:r|%72|%2572)(?:\\x2d|%2d|%252d)(?:d|%64|%2564)(?:a|%61|%2561)(?:t|%74|%2574)(?:a|%61|%2561)" or cs_uri_stem matches regex "(?i)(?:\\x2f|%2f|%252f)(?:l|%6c|%256c)(?:a|%61|%2561)(?:t|%74|%2574)(?:e|%65|%2565)(?:s|%73|%2573)(?:t|%74|%2574)(?:\\x2f|%2f|%252f)(?:a|%61|%2561)(?:p|%70|%2570)(?:i|%69|%2569)(?:\\x2f|%2f|%252f)(?:t|%74|%2574)(?:o|%6f|%256f)(?:k|%6b|%256b)(?:e|%65|%2565)(?:n|%6e|%256e)" or cs_uri_stem matches regex "(?i)(?:c|%63|%2563)(?:o|%6f|%256f)(?:m|%6d|%256d)(?:p|%70|%2570)(?:u|%75|%2575)(?:t|%74|%2574)(?:e|%65|%2565)(?:m|%6d|%256d)(?:e|%65|%2565)(?:t|%74|%2574)(?:a|%61|%2561)(?:d|%64|%2564)(?:a|%61|%2561)(?:t|%74|%2574)(?:a|%61|%2561)(?:\\x2f|%2f|%252f)(?:v|%76|%2576)(?:1|%31|%2531)") or (cs_uri_query matches regex "(?i)(?:1|%31|%2531)(?:6|%36|%2536)(?:9|%39|%2539)(?:\\x2e|%2e|%252e)(?:2|%32|%2532)(?:5|%35|%2535)(?:4|%34|%2534)(?:\\x2e|%2e|%252e)(?:1|%31|%2531)(?:6|%36|%2536)(?:9|%39|%2539)(?:\\x2e|%2e|%252e)(?:2|%32|%2532)(?:5|%35|%2535)(?:4|%34|%2534)" or cs_uri_query matches regex "(?i)(?:f|%66|%2566)(?:d|%64|%2564)(?:0|%30|%2530)(?:0|%30|%2530)(?:\\x3a|%3a|%253a)(?:e|%65|%2565)(?:c|%63|%2563)(?:2|%32|%2532)(?:\\x3a|%3a|%253a)(?:\\x3a|%3a|%253a)(?:2|%32|%2532)(?:5|%35|%2535)(?:4|%34|%2534)" or cs_uri_query matches regex "(?i)(?:m|%6d|%256d)(?:e|%65|%2565)(?:t|%74|%2574)(?:a|%61|%2561)(?:d|%64|%2564)(?:a|%61|%2561)(?:t|%74|%2574)(?:a|%61|%2561)(?:\\x2e|%2e|%252e)(?:g|%67|%2567)(?:o|%6f|%256f)(?:o|%6f|%256f)(?:g|%67|%2567)(?:l|%6c|%256c)(?:e|%65|%2565)(?:\\x2e|%2e|%252e)(?:i|%69|%2569)(?:n|%6e|%256e)(?:t|%74|%2574)(?:e|%65|%2565)(?:r|%72|%2572)(?:n|%6e|%256e)(?:a|%61|%2561)(?:l|%6c|%256c)" or cs_uri_query matches regex "(?i)(?:1|%31|%2531)(?:0|%30|%2530)(?:0|%30|%2530)(?:\\x2e|%2e|%252e)(?:1|%31|%2531)(?:0|%30|%2530)(?:0|%30|%2530)(?:\\x2e|%2e|%252e)(?:1|%31|%2531)(?:0|%30|%2530)(?:0|%30|%2530)(?:\\x2e|%2e|%252e)(?:2|%32|%2532)(?:0|%30|%2530)(?:0|%30|%2530)" or cs_uri_query matches regex "(?i)(?:1|%31|%2531)(?:6|%36|%2536)(?:9|%39|%2539)(?:\\x2e|%2e|%252e)(?:2|%32|%2532)(?:5|%35|%2535)(?:4|%34|%2534)(?:\\x2e|%2e|%252e)(?:1|%31|%2531)(?:7|%37|%2537)(?:0|%30|%2530)(?:\\x2e|%2e|%252e)(?:2|%32|%2532)" or cs_uri_query matches regex "(?i)(?:\\x2f|%2f|%252f)(?:\\x2f|%2f|%252f)(?:2|%32|%2532)(?:8|%38|%2538)(?:5|%35|%2535)(?:2|%32|%2532)(?:0|%30|%2530)(?:3|%33|%2533)(?:9|%39|%2539)(?:1|%31|%2531)(?:6|%36|%2536)(?:6|%36|%2536)" or cs_uri_query matches regex "(?i)(?:0|%30|%2530)(?:x|%78|%2578)(?:a|%61|%2561)(?:9|%39|%2539)(?:f|%66|%2566)(?:e|%65|%2565)(?:a|%61|%2561)(?:9|%39|%2539)(?:f|%66|%2566)(?:e|%65|%2565)" or cs_uri_query matches regex "(?i)(?:0|%30|%2530)(?:x|%78|%2578)(?:a|%61|%2561)(?:9|%39|%2539)(?:\\x2e|%2e|%252e)(?:0|%30|%2530)(?:x|%78|%2578)(?:f|%66|%2566)(?:e|%65|%2565)(?:\\x2e|%2e|%252e)(?:0|%30|%2530)(?:x|%78|%2578)(?:a|%61|%2561)(?:9|%39|%2539)(?:\\x2e|%2e|%252e)(?:0|%30|%2530)(?:x|%78|%2578)(?:f|%66|%2566)(?:e|%65|%2565)" or cs_uri_query matches regex "(?i)(?:0|%30|%2530)(?:2|%32|%2532)(?:5|%35|%2535)(?:1|%31|%2531)(?:\\x2e|%2e|%252e)(?:0|%30|%2530)(?:3|%33|%2533)(?:7|%37|%2537)(?:6|%36|%2536)(?:\\x2e|%2e|%252e)(?:0|%30|%2530)(?:2|%32|%2532)(?:5|%35|%2535)(?:1|%31|%2531)(?:\\x2e|%2e|%252e)(?:0|%30|%2530)(?:3|%33|%2533)(?:7|%37|%2537)(?:6|%36|%2536)" or cs_uri_query matches regex "(?i)(?:\\x3a|%3a|%253a)(?:\\x3a|%3a|%253a)(?:f|%66|%2566)(?:f|%66|%2566)(?:f|%66|%2566)(?:f|%66|%2566)(?:\\x3a|%3a|%253a)(?:a|%61|%2561)(?:9|%39|%2539)(?:f|%66|%2566)(?:e|%65|%2565)(?:\\x3a|%3a|%253a)(?:a|%61|%2561)(?:9|%39|%2539)(?:f|%66|%2566)(?:e|%65|%2565)" or cs_uri_query matches regex "(?i)(?:i|%69|%2569)(?:n|%6e|%256e)(?:s|%73|%2573)(?:t|%74|%2574)(?:a|%61|%2561)(?:n|%6e|%256e)(?:c|%63|%2563)(?:e|%65|%2565)(?:\\x2d|%2d|%252d)(?:d|%64|%2564)(?:a|%61|%2561)(?:t|%74|%2574)(?:a|%61|%2561)(?:\\x2f|%2f|%252f)(?:l|%6c|%256c)(?:a|%61|%2561)(?:t|%74|%2574)(?:e|%65|%2565)(?:s|%73|%2573)(?:t|%74|%2574)" or cs_uri_query matches regex "(?i)(?:\\x2f|%2f|%252f)(?:l|%6c|%256c)(?:a|%61|%2561)(?:t|%74|%2574)(?:e|%65|%2565)(?:s|%73|%2573)(?:t|%74|%2574)(?:\\x2f|%2f|%252f)(?:m|%6d|%256d)(?:e|%65|%2565)(?:t|%74|%2574)(?:a|%61|%2561)(?:\\x2d|%2d|%252d)(?:d|%64|%2564)(?:a|%61|%2561)(?:t|%74|%2574)(?:a|%61|%2561)" or cs_uri_query matches regex "(?i)(?:\\x2f|%2f|%252f)(?:l|%6c|%256c)(?:a|%61|%2561)(?:t|%74|%2574)(?:e|%65|%2565)(?:s|%73|%2573)(?:t|%74|%2574)(?:\\x2f|%2f|%252f)(?:u|%75|%2575)(?:s|%73|%2573)(?:e|%65|%2565)(?:r|%72|%2572)(?:\\x2d|%2d|%252d)(?:d|%64|%2564)(?:a|%61|%2561)(?:t|%74|%2574)(?:a|%61|%2561)" or cs_uri_query matches regex "(?i)(?:\\x2f|%2f|%252f)(?:l|%6c|%256c)(?:a|%61|%2561)(?:t|%74|%2574)(?:e|%65|%2565)(?:s|%73|%2573)(?:t|%74|%2574)(?:\\x2f|%2f|%252f)(?:a|%61|%2561)(?:p|%70|%2570)(?:i|%69|%2569)(?:\\x2f|%2f|%252f)(?:t|%74|%2574)(?:o|%6f|%256f)(?:k|%6b|%256b)(?:e|%65|%2565)(?:n|%6e|%256e)" or cs_uri_query matches regex "(?i)(?:c|%63|%2563)(?:o|%6f|%256f)(?:m|%6d|%256d)(?:p|%70|%2570)(?:u|%75|%2575)(?:t|%74|%2574)(?:e|%65|%2565)(?:m|%6d|%256d)(?:e|%65|%2565)(?:t|%74|%2574)(?:a|%61|%2561)(?:d|%64|%2564)(?:a|%61|%2561)(?:t|%74|%2574)(?:a|%61|%2561)(?:\\x2f|%2f|%252f)(?:v|%76|%2576)(?:1|%31|%2531)") or (cs_uri_stem_decoded matches regex "(?i)(?:1|%31|%2531)(?:6|%36|%2536)(?:9|%39|%2539)(?:\\x2e|%2e|%252e)(?:2|%32|%2532)(?:5|%35|%2535)(?:4|%34|%2534)(?:\\x2e|%2e|%252e)(?:1|%31|%2531)(?:6|%36|%2536)(?:9|%39|%2539)(?:\\x2e|%2e|%252e)(?:2|%32|%2532)(?:5|%35|%2535)(?:4|%34|%2534)" or cs_uri_stem_decoded matches regex "(?i)(?:f|%66|%2566)(?:d|%64|%2564)(?:0|%30|%2530)(?:0|%30|%2530)(?:\\x3a|%3a|%253a)(?:e|%65|%2565)(?:c|%63|%2563)(?:2|%32|%2532)(?:\\x3a|%3a|%253a)(?:\\x3a|%3a|%253a)(?:2|%32|%2532)(?:5|%35|%2535)(?:4|%34|%2534)" or cs_uri_stem_decoded matches regex "(?i)(?:m|%6d|%256d)(?:e|%65|%2565)(?:t|%74|%2574)(?:a|%61|%2561)(?:d|%64|%2564)(?:a|%61|%2561)(?:t|%74|%2574)(?:a|%61|%2561)(?:\\x2e|%2e|%252e)(?:g|%67|%2567)(?:o|%6f|%256f)(?:o|%6f|%256f)(?:g|%67|%2567)(?:l|%6c|%256c)(?:e|%65|%2565)(?:\\x2e|%2e|%252e)(?:i|%69|%2569)(?:n|%6e|%256e)(?:t|%74|%2574)(?:e|%65|%2565)(?:r|%72|%2572)(?:n|%6e|%256e)(?:a|%61|%2561)(?:l|%6c|%256c)" or cs_uri_stem_decoded matches regex "(?i)(?:1|%31|%2531)(?:0|%30|%2530)(?:0|%30|%2530)(?:\\x2e|%2e|%252e)(?:1|%31|%2531)(?:0|%30|%2530)(?:0|%30|%2530)(?:\\x2e|%2e|%252e)(?:1|%31|%2531)(?:0|%30|%2530)(?:0|%30|%2530)(?:\\x2e|%2e|%252e)(?:2|%32|%2532)(?:0|%30|%2530)(?:0|%30|%2530)" or cs_uri_stem_decoded matches regex "(?i)(?:1|%31|%2531)(?:6|%36|%2536)(?:9|%39|%2539)(?:\\x2e|%2e|%252e)(?:2|%32|%2532)(?:5|%35|%2535)(?:4|%34|%2534)(?:\\x2e|%2e|%252e)(?:1|%31|%2531)(?:7|%37|%2537)(?:0|%30|%2530)(?:\\x2e|%2e|%252e)(?:2|%32|%2532)" or cs_uri_stem_decoded matches regex "(?i)(?:\\x2f|%2f|%252f)(?:\\x2f|%2f|%252f)(?:2|%32|%2532)(?:8|%38|%2538)(?:5|%35|%2535)(?:2|%32|%2532)(?:0|%30|%2530)(?:3|%33|%2533)(?:9|%39|%2539)(?:1|%31|%2531)(?:6|%36|%2536)(?:6|%36|%2536)" or cs_uri_stem_decoded matches regex "(?i)(?:0|%30|%2530)(?:x|%78|%2578)(?:a|%61|%2561)(?:9|%39|%2539)(?:f|%66|%2566)(?:e|%65|%2565)(?:a|%61|%2561)(?:9|%39|%2539)(?:f|%66|%2566)(?:e|%65|%2565)" or cs_uri_stem_decoded matches regex "(?i)(?:0|%30|%2530)(?:x|%78|%2578)(?:a|%61|%2561)(?:9|%39|%2539)(?:\\x2e|%2e|%252e)(?:0|%30|%2530)(?:x|%78|%2578)(?:f|%66|%2566)(?:e|%65|%2565)(?:\\x2e|%2e|%252e)(?:0|%30|%2530)(?:x|%78|%2578)(?:a|%61|%2561)(?:9|%39|%2539)(?:\\x2e|%2e|%252e)(?:0|%30|%2530)(?:x|%78|%2578)(?:f|%66|%2566)(?:e|%65|%2565)" or cs_uri_stem_decoded matches regex "(?i)(?:0|%30|%2530)(?:2|%32|%2532)(?:5|%35|%2535)(?:1|%31|%2531)(?:\\x2e|%2e|%252e)(?:0|%30|%2530)(?:3|%33|%2533)(?:7|%37|%2537)(?:6|%36|%2536)(?:\\x2e|%2e|%252e)(?:0|%30|%2530)(?:2|%32|%2532)(?:5|%35|%2535)(?:1|%31|%2531)(?:\\x2e|%2e|%252e)(?:0|%30|%2530)(?:3|%33|%2533)(?:7|%37|%2537)(?:6|%36|%2536)" or cs_uri_stem_decoded matches regex "(?i)(?:\\x3a|%3a|%253a)(?:\\x3a|%3a|%253a)(?:f|%66|%2566)(?:f|%66|%2566)(?:f|%66|%2566)(?:f|%66|%2566)(?:\\x3a|%3a|%253a)(?:a|%61|%2561)(?:9|%39|%2539)(?:f|%66|%2566)(?:e|%65|%2565)(?:\\x3a|%3a|%253a)(?:a|%61|%2561)(?:9|%39|%2539)(?:f|%66|%2566)(?:e|%65|%2565)" or cs_uri_stem_decoded matches regex "(?i)(?:i|%69|%2569)(?:n|%6e|%256e)(?:s|%73|%2573)(?:t|%74|%2574)(?:a|%61|%2561)(?:n|%6e|%256e)(?:c|%63|%2563)(?:e|%65|%2565)(?:\\x2d|%2d|%252d)(?:d|%64|%2564)(?:a|%61|%2561)(?:t|%74|%2574)(?:a|%61|%2561)(?:\\x2f|%2f|%252f)(?:l|%6c|%256c)(?:a|%61|%2561)(?:t|%74|%2574)(?:e|%65|%2565)(?:s|%73|%2573)(?:t|%74|%2574)" or cs_uri_stem_decoded matches regex "(?i)(?:\\x2f|%2f|%252f)(?:l|%6c|%256c)(?:a|%61|%2561)(?:t|%74|%2574)(?:e|%65|%2565)(?:s|%73|%2573)(?:t|%74|%2574)(?:\\x2f|%2f|%252f)(?:m|%6d|%256d)(?:e|%65|%2565)(?:t|%74|%2574)(?:a|%61|%2561)(?:\\x2d|%2d|%252d)(?:d|%64|%2564)(?:a|%61|%2561)(?:t|%74|%2574)(?:a|%61|%2561)" or cs_uri_stem_decoded matches regex "(?i)(?:\\x2f|%2f|%252f)(?:l|%6c|%256c)(?:a|%61|%2561)(?:t|%74|%2574)(?:e|%65|%2565)(?:s|%73|%2573)(?:t|%74|%2574)(?:\\x2f|%2f|%252f)(?:u|%75|%2575)(?:s|%73|%2573)(?:e|%65|%2565)(?:r|%72|%2572)(?:\\x2d|%2d|%252d)(?:d|%64|%2564)(?:a|%61|%2561)(?:t|%74|%2574)(?:a|%61|%2561)" or cs_uri_stem_decoded matches regex "(?i)(?:\\x2f|%2f|%252f)(?:l|%6c|%256c)(?:a|%61|%2561)(?:t|%74|%2574)(?:e|%65|%2565)(?:s|%73|%2573)(?:t|%74|%2574)(?:\\x2f|%2f|%252f)(?:a|%61|%2561)(?:p|%70|%2570)(?:i|%69|%2569)(?:\\x2f|%2f|%252f)(?:t|%74|%2574)(?:o|%6f|%256f)(?:k|%6b|%256b)(?:e|%65|%2565)(?:n|%6e|%256e)" or cs_uri_stem_decoded matches regex "(?i)(?:c|%63|%2563)(?:o|%6f|%256f)(?:m|%6d|%256d)(?:p|%70|%2570)(?:u|%75|%2575)(?:t|%74|%2574)(?:e|%65|%2565)(?:m|%6d|%256d)(?:e|%65|%2565)(?:t|%74|%2574)(?:a|%61|%2561)(?:d|%64|%2564)(?:a|%61|%2561)(?:t|%74|%2574)(?:a|%61|%2561)(?:\\x2f|%2f|%252f)(?:v|%76|%2576)(?:1|%31|%2531)") or (cs_uri_query_decoded matches regex "(?i)(?:1|%31|%2531)(?:6|%36|%2536)(?:9|%39|%2539)(?:\\x2e|%2e|%252e)(?:2|%32|%2532)(?:5|%35|%2535)(?:4|%34|%2534)(?:\\x2e|%2e|%252e)(?:1|%31|%2531)(?:6|%36|%2536)(?:9|%39|%2539)(?:\\x2e|%2e|%252e)(?:2|%32|%2532)(?:5|%35|%2535)(?:4|%34|%2534)" or cs_uri_query_decoded matches regex "(?i)(?:f|%66|%2566)(?:d|%64|%2564)(?:0|%30|%2530)(?:0|%30|%2530)(?:\\x3a|%3a|%253a)(?:e|%65|%2565)(?:c|%63|%2563)(?:2|%32|%2532)(?:\\x3a|%3a|%253a)(?:\\x3a|%3a|%253a)(?:2|%32|%2532)(?:5|%35|%2535)(?:4|%34|%2534)" or cs_uri_query_decoded matches regex "(?i)(?:m|%6d|%256d)(?:e|%65|%2565)(?:t|%74|%2574)(?:a|%61|%2561)(?:d|%64|%2564)(?:a|%61|%2561)(?:t|%74|%2574)(?:a|%61|%2561)(?:\\x2e|%2e|%252e)(?:g|%67|%2567)(?:o|%6f|%256f)(?:o|%6f|%256f)(?:g|%67|%2567)(?:l|%6c|%256c)(?:e|%65|%2565)(?:\\x2e|%2e|%252e)(?:i|%69|%2569)(?:n|%6e|%256e)(?:t|%74|%2574)(?:e|%65|%2565)(?:r|%72|%2572)(?:n|%6e|%256e)(?:a|%61|%2561)(?:l|%6c|%256c)" or cs_uri_query_decoded matches regex "(?i)(?:1|%31|%2531)(?:0|%30|%2530)(?:0|%30|%2530)(?:\\x2e|%2e|%252e)(?:1|%31|%2531)(?:0|%30|%2530)(?:0|%30|%2530)(?:\\x2e|%2e|%252e)(?:1|%31|%2531)(?:0|%30|%2530)(?:0|%30|%2530)(?:\\x2e|%2e|%252e)(?:2|%32|%2532)(?:0|%30|%2530)(?:0|%30|%2530)" or cs_uri_query_decoded matches regex "(?i)(?:1|%31|%2531)(?:6|%36|%2536)(?:9|%39|%2539)(?:\\x2e|%2e|%252e)(?:2|%32|%2532)(?:5|%35|%2535)(?:4|%34|%2534)(?:\\x2e|%2e|%252e)(?:1|%31|%2531)(?:7|%37|%2537)(?:0|%30|%2530)(?:\\x2e|%2e|%252e)(?:2|%32|%2532)" or cs_uri_query_decoded matches regex "(?i)(?:\\x2f|%2f|%252f)(?:\\x2f|%2f|%252f)(?:2|%32|%2532)(?:8|%38|%2538)(?:5|%35|%2535)(?:2|%32|%2532)(?:0|%30|%2530)(?:3|%33|%2533)(?:9|%39|%2539)(?:1|%31|%2531)(?:6|%36|%2536)(?:6|%36|%2536)" or cs_uri_query_decoded matches regex "(?i)(?:0|%30|%2530)(?:x|%78|%2578)(?:a|%61|%2561)(?:9|%39|%2539)(?:f|%66|%2566)(?:e|%65|%2565)(?:a|%61|%2561)(?:9|%39|%2539)(?:f|%66|%2566)(?:e|%65|%2565)" or cs_uri_query_decoded matches regex "(?i)(?:0|%30|%2530)(?:x|%78|%2578)(?:a|%61|%2561)(?:9|%39|%2539)(?:\\x2e|%2e|%252e)(?:0|%30|%2530)(?:x|%78|%2578)(?:f|%66|%2566)(?:e|%65|%2565)(?:\\x2e|%2e|%252e)(?:0|%30|%2530)(?:x|%78|%2578)(?:a|%61|%2561)(?:9|%39|%2539)(?:\\x2e|%2e|%252e)(?:0|%30|%2530)(?:x|%78|%2578)(?:f|%66|%2566)(?:e|%65|%2565)" or cs_uri_query_decoded matches regex "(?i)(?:0|%30|%2530)(?:2|%32|%2532)(?:5|%35|%2535)(?:1|%31|%2531)(?:\\x2e|%2e|%252e)(?:0|%30|%2530)(?:3|%33|%2533)(?:7|%37|%2537)(?:6|%36|%2536)(?:\\x2e|%2e|%252e)(?:0|%30|%2530)(?:2|%32|%2532)(?:5|%35|%2535)(?:1|%31|%2531)(?:\\x2e|%2e|%252e)(?:0|%30|%2530)(?:3|%33|%2533)(?:7|%37|%2537)(?:6|%36|%2536)" or cs_uri_query_decoded matches regex "(?i)(?:\\x3a|%3a|%253a)(?:\\x3a|%3a|%253a)(?:f|%66|%2566)(?:f|%66|%2566)(?:f|%66|%2566)(?:f|%66|%2566)(?:\\x3a|%3a|%253a)(?:a|%61|%2561)(?:9|%39|%2539)(?:f|%66|%2566)(?:e|%65|%2565)(?:\\x3a|%3a|%253a)(?:a|%61|%2561)(?:9|%39|%2539)(?:f|%66|%2566)(?:e|%65|%2565)" or cs_uri_query_decoded matches regex "(?i)(?:i|%69|%2569)(?:n|%6e|%256e)(?:s|%73|%2573)(?:t|%74|%2574)(?:a|%61|%2561)(?:n|%6e|%256e)(?:c|%63|%2563)(?:e|%65|%2565)(?:\\x2d|%2d|%252d)(?:d|%64|%2564)(?:a|%61|%2561)(?:t|%74|%2574)(?:a|%61|%2561)(?:\\x2f|%2f|%252f)(?:l|%6c|%256c)(?:a|%61|%2561)(?:t|%74|%2574)(?:e|%65|%2565)(?:s|%73|%2573)(?:t|%74|%2574)" or cs_uri_query_decoded matches regex "(?i)(?:\\x2f|%2f|%252f)(?:l|%6c|%256c)(?:a|%61|%2561)(?:t|%74|%2574)(?:e|%65|%2565)(?:s|%73|%2573)(?:t|%74|%2574)(?:\\x2f|%2f|%252f)(?:m|%6d|%256d)(?:e|%65|%2565)(?:t|%74|%2574)(?:a|%61|%2561)(?:\\x2d|%2d|%252d)(?:d|%64|%2564)(?:a|%61|%2561)(?:t|%74|%2574)(?:a|%61|%2561)" or cs_uri_query_decoded matches regex "(?i)(?:\\x2f|%2f|%252f)(?:l|%6c|%256c)(?:a|%61|%2561)(?:t|%74|%2574)(?:e|%65|%2565)(?:s|%73|%2573)(?:t|%74|%2574)(?:\\x2f|%2f|%252f)(?:u|%75|%2575)(?:s|%73|%2573)(?:e|%65|%2565)(?:r|%72|%2572)(?:\\x2d|%2d|%252d)(?:d|%64|%2564)(?:a|%61|%2561)(?:t|%74|%2574)(?:a|%61|%2561)" or cs_uri_query_decoded matches regex "(?i)(?:\\x2f|%2f|%252f)(?:l|%6c|%256c)(?:a|%61|%2561)(?:t|%74|%2574)(?:e|%65|%2565)(?:s|%73|%2573)(?:t|%74|%2574)(?:\\x2f|%2f|%252f)(?:a|%61|%2561)(?:p|%70|%2570)(?:i|%69|%2569)(?:\\x2f|%2f|%252f)(?:t|%74|%2574)(?:o|%6f|%256f)(?:k|%6b|%256b)(?:e|%65|%2565)(?:n|%6e|%256e)" or cs_uri_query_decoded matches regex "(?i)(?:c|%63|%2563)(?:o|%6f|%256f)(?:m|%6d|%256d)(?:p|%70|%2570)(?:u|%75|%2575)(?:t|%74|%2574)(?:e|%65|%2565)(?:m|%6d|%256d)(?:e|%65|%2565)(?:t|%74|%2574)(?:a|%61|%2561)(?:d|%64|%2564)(?:a|%61|%2561)(?:t|%74|%2574)(?:a|%61|%2561)(?:\\x2f|%2f|%252f)(?:v|%76|%2576)(?:1|%31|%2531)"))
+
+// HUNT-076: Sweep for secret, backup and source files from one address
+// level low; ATT&CK T1595.003; Sigma id a8e0cb4a-1a0a-59a7-8f1e-9c8280315900
+StillopenEvents
+| where (stillopen_source in~ ("vercel-requests", "webserver")) and ((cs_uri_stem contains "/.env" or cs_uri_stem contains "/.git/" or cs_uri_stem contains "/.svn/" or cs_uri_stem contains "/.hg/" or cs_uri_stem contains "/.bzr/" or cs_uri_stem contains "/.ds_store" or cs_uri_stem contains "/.aws/" or cs_uri_stem contains "/.ssh/" or cs_uri_stem contains "/.npmrc" or cs_uri_stem contains "/.pypirc" or cs_uri_stem contains "/.htpasswd" or cs_uri_stem contains "/.docker/config.json" or cs_uri_stem contains "/.kube/config" or cs_uri_stem contains "/.netrc" or cs_uri_stem contains "/.git-credentials" or cs_uri_stem contains "/.vscode/sftp.json" or cs_uri_stem contains "/id_rsa" or cs_uri_stem contains "/id_ed25519") or cs_uri_stem endswith "/.git" or (cs_uri_stem endswith ".sql" or cs_uri_stem endswith ".sql.gz" or cs_uri_stem endswith ".sql.zip" or cs_uri_stem endswith ".dump" or cs_uri_stem endswith ".bak" or cs_uri_stem endswith ".swp" or cs_uri_stem endswith ".sqlite" or cs_uri_stem endswith ".sqlite3" or cs_uri_stem endswith ".old") or cs_uri_stem matches regex "(?i)/(?:[a-z0-9]+[-_.])?(?:backups?|db|database|dump|www|wwwroot|public_html|htdocs|site|web|html)(?:[-_.]?[0-9][0-9._-]*)?\\.(?:zip|tar|tar\\.gz|tgz|7z|rar|gz)$")
+| where isnotempty(c_ip)
+| summarize value_count = dcount(cs_uri_stem) by bin(TimeGenerated, 10m), c_ip
+| where value_count >= 5
+
+// HUNT-077: Backup, dump or credential file possibly served
+// level medium; ATT&CK T1552.001; Sigma id 2238681e-eb52-5e5e-90df-c4debef93e15
+StillopenEvents
+| where (stillopen_source in~ ("vercel-requests", "webserver")) and (((cs_uri_stem contains "/.svn/" or cs_uri_stem contains "/.hg/" or cs_uri_stem contains "/.bzr/" or cs_uri_stem contains "/.ds_store" or cs_uri_stem contains "/.aws/" or cs_uri_stem contains "/.ssh/" or cs_uri_stem contains "/.npmrc" or cs_uri_stem contains "/.pypirc" or cs_uri_stem contains "/.htpasswd" or cs_uri_stem contains "/.docker/config.json" or cs_uri_stem contains "/.kube/config" or cs_uri_stem contains "/.netrc" or cs_uri_stem contains "/.git-credentials" or cs_uri_stem contains "/.vscode/sftp.json" or cs_uri_stem contains "/id_rsa" or cs_uri_stem contains "/id_ed25519") or (cs_uri_stem endswith ".sql" or cs_uri_stem endswith ".sql.gz" or cs_uri_stem endswith ".sql.zip" or cs_uri_stem endswith ".dump" or cs_uri_stem endswith ".bak" or cs_uri_stem endswith ".swp" or cs_uri_stem endswith ".sqlite" or cs_uri_stem endswith ".sqlite3") or cs_uri_stem matches regex "(?i)/(?:[a-z0-9]+[-_.])?(?:backups?|db|database|dump|www|wwwroot|public_html|htdocs|site|web|html)(?:[-_.]?[0-9][0-9._-]*)?\\.(?:zip|tar|tar\\.gz|tgz|7z|rar|gz)$") and sc_status == 200 and (not(cs_host in ((_GetWatchlist('stillopen_spa_catch_all_hosts') | project SearchKey)))) and (not(sc_bytes in ((_GetWatchlist('stillopen_spa_index_bytes') | project SearchKey)))))
+
+// HUNT-078: Script injection strings in a request
+// level low; ATT&CK T1190, T1059.007; Sigma id d2905fab-db63-59cf-b51d-5085a9ff251d
+StillopenEvents
+| where (stillopen_source in~ ("vercel-requests", "webserver")) and ((cs_uri_stem contains "javascript:" or cs_uri_stem contains "javascript%3a" or cs_uri_stem contains "onerror=" or cs_uri_stem contains "onerror%3d" or cs_uri_stem contains "onload=" or cs_uri_stem contains "onload%3d" or cs_uri_stem contains "onmouseover=" or cs_uri_stem contains "onmouseover%3d" or cs_uri_stem contains "onfocus=" or cs_uri_stem contains "onfocus%3d" or cs_uri_stem contains "ontoggle=" or cs_uri_stem contains "ontoggle%3d" or cs_uri_stem contains "<svg" or cs_uri_stem contains "%3csvg" or cs_uri_stem contains "<img" or cs_uri_stem contains "%3cimg" or cs_uri_stem contains "<iframe" or cs_uri_stem contains "%3ciframe" or cs_uri_stem contains "<body" or cs_uri_stem contains "%3cbody" or cs_uri_stem contains "alert(" or cs_uri_stem contains "alert%28" or cs_uri_stem contains "prompt(" or cs_uri_stem contains "prompt%28" or cs_uri_stem contains "document.cookie" or cs_uri_stem contains "document.domain" or cs_uri_stem contains "fromcharcode(") or (cs_uri_query contains "javascript:" or cs_uri_query contains "javascript%3a" or cs_uri_query contains "onerror=" or cs_uri_query contains "onerror%3d" or cs_uri_query contains "onload=" or cs_uri_query contains "onload%3d" or cs_uri_query contains "onmouseover=" or cs_uri_query contains "onmouseover%3d" or cs_uri_query contains "onfocus=" or cs_uri_query contains "onfocus%3d" or cs_uri_query contains "ontoggle=" or cs_uri_query contains "ontoggle%3d" or cs_uri_query contains "<svg" or cs_uri_query contains "%3csvg" or cs_uri_query contains "<img" or cs_uri_query contains "%3cimg" or cs_uri_query contains "<iframe" or cs_uri_query contains "%3ciframe" or cs_uri_query contains "<body" or cs_uri_query contains "%3cbody" or cs_uri_query contains "alert(" or cs_uri_query contains "alert%28" or cs_uri_query contains "prompt(" or cs_uri_query contains "prompt%28" or cs_uri_query contains "document.cookie" or cs_uri_query contains "document.domain" or cs_uri_query contains "fromcharcode(") or (cs_uri_stem_decoded contains "javascript:" or cs_uri_stem_decoded contains "javascript%3a" or cs_uri_stem_decoded contains "onerror=" or cs_uri_stem_decoded contains "onerror%3d" or cs_uri_stem_decoded contains "onload=" or cs_uri_stem_decoded contains "onload%3d" or cs_uri_stem_decoded contains "onmouseover=" or cs_uri_stem_decoded contains "onmouseover%3d" or cs_uri_stem_decoded contains "onfocus=" or cs_uri_stem_decoded contains "onfocus%3d" or cs_uri_stem_decoded contains "ontoggle=" or cs_uri_stem_decoded contains "ontoggle%3d" or cs_uri_stem_decoded contains "<svg" or cs_uri_stem_decoded contains "%3csvg" or cs_uri_stem_decoded contains "<img" or cs_uri_stem_decoded contains "%3cimg" or cs_uri_stem_decoded contains "<iframe" or cs_uri_stem_decoded contains "%3ciframe" or cs_uri_stem_decoded contains "<body" or cs_uri_stem_decoded contains "%3cbody" or cs_uri_stem_decoded contains "alert(" or cs_uri_stem_decoded contains "alert%28" or cs_uri_stem_decoded contains "prompt(" or cs_uri_stem_decoded contains "prompt%28" or cs_uri_stem_decoded contains "document.cookie" or cs_uri_stem_decoded contains "document.domain" or cs_uri_stem_decoded contains "fromcharcode(") or (cs_uri_query_decoded contains "javascript:" or cs_uri_query_decoded contains "javascript%3a" or cs_uri_query_decoded contains "onerror=" or cs_uri_query_decoded contains "onerror%3d" or cs_uri_query_decoded contains "onload=" or cs_uri_query_decoded contains "onload%3d" or cs_uri_query_decoded contains "onmouseover=" or cs_uri_query_decoded contains "onmouseover%3d" or cs_uri_query_decoded contains "onfocus=" or cs_uri_query_decoded contains "onfocus%3d" or cs_uri_query_decoded contains "ontoggle=" or cs_uri_query_decoded contains "ontoggle%3d" or cs_uri_query_decoded contains "<svg" or cs_uri_query_decoded contains "%3csvg" or cs_uri_query_decoded contains "<img" or cs_uri_query_decoded contains "%3cimg" or cs_uri_query_decoded contains "<iframe" or cs_uri_query_decoded contains "%3ciframe" or cs_uri_query_decoded contains "<body" or cs_uri_query_decoded contains "%3cbody" or cs_uri_query_decoded contains "alert(" or cs_uri_query_decoded contains "alert%28" or cs_uri_query_decoded contains "prompt(" or cs_uri_query_decoded contains "prompt%28" or cs_uri_query_decoded contains "document.cookie" or cs_uri_query_decoded contains "document.domain" or cs_uri_query_decoded contains "fromcharcode("))
+
+// HUNT-079: Sweep of missing API routes from one address
+// level low; ATT&CK T1595.003; Sigma id 7ff31219-d3b2-52dd-be03-5f9fe4c616bf
+StillopenEvents
+| where (stillopen_source in~ ("vercel-requests", "webserver")) and (cs_uri_stem startswith "/api/" and sc_status == 404)
+| where isnotempty(c_ip)
+| summarize value_count = dcount(cs_uri_stem) by bin(TimeGenerated, 10m), c_ip
+| where value_count >= 20
+
+// HUNT-080: Rare HTTP method or very long address
+// level low; ATT&CK T1595.002, T1190; Sigma id 82ebd0f5-accb-51d3-b933-3ea7c4adcf15
+StillopenEvents
+| where (stillopen_source in~ ("vercel-requests", "webserver")) and ((cs_method in~ ("TRACE", "TRACK", "CONNECT", "DEBUG", "PROPFIND", "PROPPATCH", "MKCOL", "COPY", "MOVE", "LOCK", "UNLOCK")) or cs_uri_stem matches regex "^.{1000}.{1000}.{1000}" or cs_uri_query matches regex "^.{1000}.{1000}.{1000}")
+
+// HUNT-083: New payout bank account or card on a Stripe account
+// level medium; ATT&CK T1657, T1098; Sigma id 0f798d93-3add-558c-b692-0e1748fc8c4f
+StillopenEvents
+| where stillopen_source =~ "stripe-events" and ((type =~ "account.external_account.created" or (type =~ "account.external_account.updated" and previous_attributes =~ "default_for_currency")) and (not(livemode == false)))
+
+// HUNT-084: Payout to a bank account added shortly before
+// level high; ATT&CK T1657; Sigma id 1c76bac5-0984-598e-9aee-83235e43cd71
+union
+(StillopenEvents
+| where stillopen_source =~ "stripe-events" and (type =~ "account.external_account.created" and (not(livemode == false)))
+| extend stillopen_rule = "r1"),
+(StillopenEvents
+| where stillopen_source =~ "stripe-events" and (type =~ "payout.created" and (not(livemode == false)))
+| extend stillopen_rule = "r2")
+| where isnotempty(destination)
+| summarize stillopen_rules = dcount(stillopen_rule), first_r1 = minif(TimeGenerated, stillopen_rule == "r1"), first_r2 = minif(TimeGenerated, stillopen_rule == "r2") by bin(TimeGenerated, 72h), destination
+| where stillopen_rules == 2 and first_r1 < first_r2
+
+// HUNT-085: Stripe payout settings or capabilities changed
+// level medium; ATT&CK T1657, T1098; Sigma id 38560757-7859-58d0-b481-ecc05a4ad43a
+StillopenEvents
+| where stillopen_source =~ "stripe-events" and (((type =~ "account.updated" and (previous_attributes in~ ("external_accounts", "settings.payouts"))) or (type =~ "account.updated" and previous_attributes =~ "payouts_enabled" and payouts_enabled == true) or (type =~ "capability.updated" and previous_attributes =~ "requested")) and (not(livemode == false)))
+
+// HUNT-086: Several fraud warnings or fraud disputes in a day
+// level high; ATT&CK T1657; Sigma id a75e4845-957c-5968-8f12-caff06121a53
+StillopenEvents
+| where stillopen_source =~ "stripe-events" and ((type =~ "radar.early_fraud_warning.created" or (type =~ "charge.dispute.created" and reason =~ "fraudulent")) and (not(livemode == false)))
+| summarize event_count = count() by bin(TimeGenerated, 24h)
+| where event_count >= 3
+
+// HUNT-087: Burst of failed card setups
+// level high; ATT&CK T1657; Sigma id 9f7e712e-1b2f-5876-b046-7498e8b0df92
+StillopenEvents
+| where stillopen_source =~ "stripe-events" and (type =~ "setup_intent.setup_failed" and (not(livemode == false)))
+| summarize event_count = count() by bin(TimeGenerated, 10m)
+| where event_count >= 20
+
+// HUNT-088: Many different cards attached to one customer
+// level high; ATT&CK T1657; Sigma id 7234b0c8-b22b-577b-a5f0-7b720f2d5626
+StillopenEvents
+| where stillopen_source =~ "stripe-events" and (type =~ "payment_method.attached" and (not(livemode == false)))
+| where isnotempty(customer)
+| summarize value_count = dcount(card_fingerprint) by bin(TimeGenerated, 24h), customer
+| where value_count >= 5
+
+// HUNT-089: Coupon for half price or more, forever or for two years or more
+// level medium; ATT&CK T1657; Sigma id 521345cd-a738-57b5-9cb7-124c12d946d9
+StillopenEvents
+| where stillopen_source =~ "stripe-events" and (((type in~ ("coupon.created", "promotion_code.created")) and percent_off >= 50 and percent_off < 100) and (duration =~ "forever" or (duration =~ "repeating" and duration_in_months >= 24)) and (not(livemode == false)))
+
+// HUNT-090: Promotion code with no redemption limit
+// level low; ATT&CK T1657; Sigma id b1993f71-e51b-5c15-ae51-f8b2d5935c0d
+StillopenEvents
+| where stillopen_source =~ "stripe-events" and (((type =~ "promotion_code.created" and isnull(max_redemptions)) and (not(isnotempty(customer)))) and (not(livemode == false)))
+
+// HUNT-091: Price of zero created
+// level low; ATT&CK T1657; Sigma id 8f849948-25bc-5a3c-a21d-91f43a360b5d
+StillopenEvents
+| where stillopen_source =~ "stripe-events" and ((type =~ "price.created" and unit_amount == 0) and (not(livemode == false)))
+
+// HUNT-092: Live Stripe API key created or revealed
+// level high; ATT&CK T1098.001, T1552; Sigma id 4babef14-996d-58f6-a056-47875d731d36
+StillopenEvents
+| where stillopen_source =~ "stripe-activity" and ((type in~ ("api_key_created", "api_key_viewed")) and (not(livemode == false)))
+
+// HUNT-093: Stripe user invited or given new roles
+// level medium; ATT&CK T1098.003, T1136.003; Sigma id 747f7407-ae39-5e60-bcb3-150b691131d5
+StillopenEvents
+| where stillopen_source =~ "stripe-activity" and (type in~ ("user_invite_created", "user_roles_updated"))
+
+// HUNT-094: Stripe two-step authentication removed, reset or not required
+// level high; ATT&CK T1556.006; Sigma id 2ccd6731-a91b-5142-88a8-2efb52eb04a3
+StillopenEvents
+| where stillopen_source =~ "stripe-activity" and (type in~ ("user_two_step_authentication_method_removed", "user_two_step_authentication_method_reset", "user_two_step_authentication_backup_code_used", "user_two_step_authentication_reset_requested", "two_step_authentication_mandate_disabled"))
+
+// HUNT-095: Stripe event destination added or changed
+// level medium; ATT&CK T1567.004; Sigma id 1842ad1e-0f1d-55bd-b6eb-6f3713652dc7
+StillopenEvents
+| where stillopen_source =~ "stripe-activity" and ((type in~ ("event_destination_added", "event_destination_updated")) and (not(livemode == false)))
+
+// HUNT-096: Stripe Radar rule removed or disabled
+// level medium; ATT&CK T1685; Sigma id 6a76a0b3-e06c-5bd9-b5bb-8f1820932258
+StillopenEvents
+| where stillopen_source =~ "stripe-activity" and (((type contains "radar_" and type contains "_removed") or (type contains "radar_" and type contains "_disabled")) and (not(livemode == false)))
+
+// HUNT-097: Stripe data export requested
+// level medium; ATT&CK T1213; Sigma id 31a67787-5ee7-56dc-9cd4-f49f75a7cce9
+StillopenEvents
+| where stillopen_source =~ "stripe-activity" and (type =~ "data_export_requested" and (not(export_type =~ "metric_query")))
+
+// HUNT-098: Stripe payout destination added or changed
+// level high; ATT&CK T1657, T1098; Sigma id 97ed8853-62b4-5542-b0c3-f562f0142b70
+StillopenEvents
+| where stillopen_source =~ "stripe-activity" and ((type in~ ("payout_destination_added", "payout_destination_updated")) and (not(livemode == false)))
+
+// HUNT-099: GitHub repository made public
+// level high; ATT&CK T1567.001; Sigma id 9408e96d-3944-523b-a1d3-84875de07cf7
+StillopenEvents
+| where stillopen_source =~ "github-events" and (record =~ "event" and type =~ "PublicEvent")
+
+// HUNT-100: Collaborator added to a GitHub repository
+// level medium; ATT&CK T1098; Sigma id c510de84-ef82-59d6-a4b7-3e2492cf20e0
+StillopenEvents
+| where stillopen_source =~ "github-events" and (record =~ "event" and type =~ "MemberEvent" and action =~ "added")
+
+// HUNT-101: Main branch or release tag deleted
+// level medium; ATT&CK T1485, T1195.002; Sigma id 45dab47e-1eba-5504-8b6f-e4698841287a
+StillopenEvents
+| where stillopen_source =~ "github-events" and ((record =~ "event" and type =~ "DeleteEvent") and (ref_type =~ "tag" or (ref_type =~ "branch" and (ref in~ ("main", "master", "production", "prod", "release") or ref startswith "release/"))))
+
+// HUNT-102: Push, release or workflow run by someone outside the list
+// level high; ATT&CK T1195.002, T1078; Sigma id 409ba73c-4e2c-592a-a683-ce4cd9d3db74
+StillopenEvents
+| where stillopen_source =~ "github-events" and (((record =~ "event" and (type in~ ("PushEvent", "ReleaseEvent"))) and (not(actor in ((_GetWatchlist('stillopen_github_expected_actors') | project SearchKey))))) or ((record =~ "workflow_run" and (run_event in~ ("push", "workflow_dispatch", "schedule", "release", "repository_dispatch", "deployment"))) and (not(triggering_actor in ((_GetWatchlist('stillopen_github_expected_actors') | project SearchKey))))))
+
+// HUNT-103: Deploy key that can push to the repository
+// level medium; ATT&CK T1098.001; Sigma id 1d8cd4a8-d05c-557e-be96-f3f0e819f40c
+StillopenEvents
+| where stillopen_source =~ "github-events" and (record =~ "deploy_key" and read_only == false)
+
+// HUNT-104: GitHub webhook with certificate checks turned off
+// level medium; ATT&CK T1685; Sigma id e8106810-9f83-56aa-91a9-dade304e8c36
+StillopenEvents
+| where stillopen_source =~ "github-events" and (record =~ "webhook" and insecure_ssl == true)
+
+// HUNT-105: GitHub webhook added or changed
+// level low; ATT&CK T1567.004; Sigma id 583da64b-8fb6-5fd4-aa06-d1caf375c546
+StillopenEvents
+| where stillopen_source =~ "github-events" and record =~ "webhook"
+
+// HUNT-106: GitHub Actions secret changed
+// level medium; ATT&CK T1098.001; Sigma id a67c466d-c4f3-59ff-a685-c46ba55600dc
+StillopenEvents
+| where stillopen_source =~ "github-events" and (record =~ "secret" and secret_changed == true)
+
+// HUNT-107: Workflow run on pull_request_target from a fork
+// level medium; ATT&CK T1195.002; Sigma id 27a0aa87-0d87-544f-9fa8-6be7027888e3
+StillopenEvents
+| where stillopen_source =~ "github-events" and ((record =~ "workflow_run" and run_event =~ "pull_request_target") and (from_fork == true or isnull(head_repository)))
+
+// HUNT-108: Service-role key used from a browser, then many tables read
+// level critical; ATT&CK T1552.001, T1213; Sigma id 2160fa1d-a10e-5988-9ce1-7b27d5c7a610
+union
+(StillopenEvents
+| where stillopen_source =~ "supabase-api" and ((jwt_role =~ "service_role" or apikey_role =~ "service_role") and user_agent startswith "Mozilla/")
+| extend stillopen_rule = "r1"),
+(StillopenEvents
+| where stillopen_source =~ "supabase-api" and (api =~ "rest" and method =~ "GET" and isnotempty(table) and jwt_role =~ "service_role")
+| where isnotempty(client_ip)
+| summarize value_count = dcount(table) by bin(TimeGenerated, 5m), client_ip
+| where value_count >= 10
+| extend stillopen_rule = "r2")
+| where isnotempty(client_ip)
+| summarize stillopen_rules = dcount(stillopen_rule), first_r1 = minif(TimeGenerated, stillopen_rule == "r1"), first_r2 = minif(TimeGenerated, stillopen_rule == "r2") by bin(TimeGenerated, 1h), client_ip
+| where stillopen_rules == 2 and first_r1 < first_r2
+
+// HUNT-109: Collaborator added, then a workflow run by someone outside the list
+// level high; ATT&CK T1098, T1195.002; Sigma id 40aa15e7-3233-5277-9df6-36e58e469777
+union
+(StillopenEvents
+| where stillopen_source =~ "github-events" and (record =~ "event" and type =~ "MemberEvent" and action =~ "added")
+| extend stillopen_rule = "r1"),
+(StillopenEvents
+| where stillopen_source =~ "github-events" and ((record =~ "workflow_run" and (run_event in~ ("push", "workflow_dispatch", "schedule", "release", "repository_dispatch", "deployment"))) and (not(triggering_actor in ((_GetWatchlist('stillopen_github_expected_actors') | project SearchKey)))))
+| extend stillopen_rule = "r2")
+| where isnotempty(repo)
+| summarize stillopen_rules = dcount(stillopen_rule), first_r1 = minif(TimeGenerated, stillopen_rule == "r1"), first_r2 = minif(TimeGenerated, stillopen_rule == "r2") by bin(TimeGenerated, 3d), repo
+| where stillopen_rules == 2 and first_r1 < first_r2
+
+// HUNT-110: Release tag deleted and created again
+// level high; ATT&CK T1195.002; Sigma id a3805ea2-8153-5825-b602-cbef8aa4b2e3
+union
+(StillopenEvents
+| where stillopen_source =~ "github-events" and (record =~ "event" and type =~ "DeleteEvent" and ref_type =~ "tag")
+| extend stillopen_rule = "r1"),
+(StillopenEvents
+| where stillopen_source =~ "github-events" and (record =~ "event" and type =~ "CreateEvent" and ref_type =~ "tag")
+| extend stillopen_rule = "r2")
+| where isnotempty(repo) and isnotempty(ref)
+| summarize stillopen_rules = dcount(stillopen_rule), first_r1 = minif(TimeGenerated, stillopen_rule == "r1"), first_r2 = minif(TimeGenerated, stillopen_rule == "r2") by bin(TimeGenerated, 1d), repo, ref
+| where stillopen_rules == 2 and first_r1 < first_r2
+
+// HUNT-111: Workflow started by workflow_run after a fork's run
+// level medium; ATT&CK T1195.002; Sigma id 825e98b0-c114-5add-8e31-739bf29ee9ee
+StillopenEvents
+| where stillopen_source =~ "github-events" and ((record =~ "workflow_run" and run_event =~ "workflow_run") and (from_fork == true or isnull(head_repository)))
+
+// HUNT-112: Private GitHub repository forked
+// level medium; ATT&CK T1213.003; Sigma id dc7519e3-dcc6-5717-a7ef-78220eae1efc
+StillopenEvents
+| where stillopen_source =~ "github-events" and (record =~ "event" and type =~ "ForkEvent" and public == false)
+
+// HUNT-113: Git repository connected to a Vercel project
+// level medium; ATT&CK T1195.002; Sigma id eaff664c-e703-5f64-ae07-f8344b5683b6
+StillopenEvents
+| where stillopen_source =~ "vercel-activity" and type =~ "project-git-repository-connected"
+
+// HUNT-114: New sign-in method linked to a Vercel account
+// level medium; ATT&CK T1098; Sigma id bc012d78-f899-5e95-9d5b-bbefa25a780e
+StillopenEvents
+| where stillopen_source =~ "vercel-activity" and type =~ "login-connection-linked"
+
+// HUNT-115: Stripe account email or account holder's contact details changed
+// level medium; ATT&CK T1098; Sigma id 979bfa42-4549-5af3-8989-19889a5cdaf9
+StillopenEvents
+| where stillopen_source =~ "stripe-events" and ((type =~ "account.updated" and (previous_attributes in~ ("email", "individual.email", "individual.phone"))) and (not(livemode == false)))
+
+// HUNT-116: Supabase GraphQL schema requested by introspection
+// level low; ATT&CK T1595.002; Sigma id ee2fb25c-c5f9-509b-823f-27d467f07c6d
+StillopenEvents
+| where stillopen_source =~ "supabase-api" and ((path startswith "/graphql/v1" and status == 200) and (query matches regex "(?i)(?:\\x5f|%5f|%255f)(?:\\x5f|%5f|%255f)(?:s|%73|%2573)(?:c|%63|%2563)(?:h|%68|%2568)(?:e|%65|%2565)(?:m|%6d|%256d)(?:a|%61|%2561)" or query matches regex "(?i)(?:\\x5f|%5f|%255f)(?:\\x5f|%5f|%255f)(?:t|%74|%2574)(?:y|%79|%2579)(?:p|%70|%2570)(?:e|%65|%2565)(?:\\x28|%28|%2528)" or query matches regex "(?i)(?:i|%69|%2569)(?:n|%6e|%256e)(?:t|%74|%2574)(?:r|%72|%2572)(?:o|%6f|%256f)(?:s|%73|%2573)(?:p|%70|%2570)(?:e|%65|%2565)(?:c|%63|%2563)(?:t|%74|%2574)(?:i|%69|%2569)(?:o|%6f|%256f)(?:n|%6e|%256e)(?:q|%71|%2571)(?:u|%75|%2575)(?:e|%65|%2565)(?:r|%72|%2572)(?:y|%79|%2579)"))
+
+// HUNT-117: Many sign-ups across the project in ten minutes
+// level low; ATT&CK T1585; Sigma id 24f27299-78d7-508b-a70d-554983a5dfeb
+StillopenEvents
+| where stillopen_source =~ "supabase-auth-audit" and action =~ "user_signedup"
+| summarize event_count = count() by bin(TimeGenerated, 10m)
+| where event_count >= 20
+
+// HUNT-118: Many passwords changed across the project in an hour
+// level medium; ATT&CK T1531, T1098; Sigma id 0c9c29b3-e985-50f5-9b9b-55248fb229bc
+StillopenEvents
+| where stillopen_source =~ "supabase-auth-audit" and action =~ "user_updated_password"
+| summarize event_count = count() by bin(TimeGenerated, 1h)
+| where event_count >= 10
+
+// HUNT-119: One account sent many reset or confirmation emails
+// level low; ATT&CK T1667; Sigma id 97e1a37b-d678-5f78-b901-f58f403ebc27
+StillopenEvents
+| where stillopen_source =~ "supabase-auth-audit" and (action in~ ("user_recovery_requested", "user_confirmation_requested"))
+| where isnotempty(actor_id)
+| summarize event_count = count() by bin(TimeGenerated, 1h), actor_id
+| where event_count >= 10
+
+// HUNT-120: Many sign-ups for existing accounts across the project
+// level medium; ATT&CK T1589.002; Sigma id fba6eb04-b50c-5e76-a540-69f03e928704
+StillopenEvents
+| where stillopen_source =~ "supabase-auth-audit" and action =~ "user_repeated_signup"
+| summarize event_count = count() by bin(TimeGenerated, 10m)
+| where event_count >= 10
+
+// HUNT-121: One account signs in 20 or more times in an hour
+// level low; ATT&CK T1078; Sigma id 68f3fca1-b64d-574a-a776-5c6ae1ffaed8
+StillopenEvents
+| where stillopen_source =~ "supabase-auth-audit" and action =~ "login"
+| where isnotempty(actor_id)
+| summarize event_count = count() by bin(TimeGenerated, 1h), actor_id
+| where event_count >= 20
+
+// HUNT-122: Second factor removed and password changed within an hour
+// level high; ATT&CK T1556.006, T1098; Sigma id 5a713204-a7af-57a2-9b64-35a8887c5939
+union
+(StillopenEvents
+| where stillopen_source =~ "supabase-auth-audit" and (action in~ ("factor_unenrolled", "factor_deleted"))
+| extend stillopen_rule = "r1"),
+(StillopenEvents
+| where stillopen_source =~ "supabase-auth-audit" and action =~ "user_updated_password"
+| extend stillopen_rule = "r2")
+| where isnotempty(actor_id)
+| summarize stillopen_rules = dcount(stillopen_rule) by bin(TimeGenerated, 1h), actor_id
+| where stillopen_rules == 2
+
+// HUNT-123: Sign-in method unlinked from an account
+// level low; ATT&CK T1531, T1098; Sigma id fae867e4-37e8-5dd2-be14-b856b47ab299
+StillopenEvents
+| where stillopen_source =~ "supabase-auth-audit" and action =~ "identity_unlinked"
+
+// HUNT-124: Recovery codes deleted
+// level medium; ATT&CK T1531; Sigma id cc04130d-dd0f-5639-b167-d3cfafdf4efa
+StillopenEvents
+| where stillopen_source =~ "supabase-auth-audit" and action =~ "recovery_codes_deleted"
+
+// HUNT-125: Account invited or deleted by an admin
+// level low; ATT&CK T1136, T1531; Sigma id 7e0409fe-0851-5630-8e90-9e9bf15414e8
+StillopenEvents
+| where stillopen_source =~ "supabase-auth-audit" and (action in~ ("user_invited", "user_deleted"))
+
+// HUNT-127: Stripe sign-in that Stripe marked as risky
+// level medium; ATT&CK T1078; Sigma id 72ed3435-4f04-5b8d-b479-0ab11a9e9b2c
+StillopenEvents
+| where stillopen_source =~ "stripe-activity" and (type =~ "user_access_started" and risk_signal_count >= 1)
+
+// HUNT-128: Stripe sign-in from a country outside the expected list
+// level medium; ATT&CK T1078; Sigma id 8f1d4e59-91b0-5ae1-9e5c-b3581ac71212
+StillopenEvents
+| where stillopen_source =~ "stripe-activity" and ((type =~ "user_access_started" and isnotempty(country)) and (not(country in ((_GetWatchlist('stillopen_stripe_expected_countries') | project SearchKey)))))
+
+// HUNT-129: One Stripe user signs in from three or more countries in a day
+// level medium; ATT&CK T1078; Sigma id 59611078-06d9-5a22-b946-59ce129bb07d
+StillopenEvents
+| where stillopen_source =~ "stripe-activity" and type =~ "user_access_started"
+| where isnotempty(actor_email)
+| summarize value_count = dcount(country) by bin(TimeGenerated, 1d), actor_email
+| where value_count >= 3
+
+// HUNT-130: One Stripe user signs in from five or more addresses in a day
+// level low; ATT&CK T1078; Sigma id 27007a69-f7b2-533b-92d6-309ab4a36470
+StillopenEvents
+| where stillopen_source =~ "stripe-activity" and type =~ "user_access_started"
+| where isnotempty(actor_email)
+| summarize value_count = dcount(client_ip) by bin(TimeGenerated, 1d), actor_email
+| where value_count >= 5
+
+// HUNT-131: Stripe API key created with no expiry or no address limit
+// level low; ATT&CK T1098.001; Sigma id 358a8a94-7b86-5cab-91aa-45ec11aba7da
+StillopenEvents
+| where stillopen_source =~ "stripe-activity" and (type =~ "api_key_created" and (api_key_expires == false or api_key_ip_allowlist == false) and (not(api_key_type =~ "publishable_key")) and (not(livemode == false)))
+
+// HUNT-132: Stripe secret API key created
+// level low; ATT&CK T1098.001; Sigma id 4d9495dd-113e-5ecb-b232-d012f5a0fa74
+StillopenEvents
+| where stillopen_source =~ "stripe-activity" and ((type =~ "api_key_created" and api_key_type =~ "secret_key") and (not(livemode == false)))
+
+// HUNT-133: Stripe API key created and deleted within ten minutes
+// level low; ATT&CK T1070, T1098.001; Sigma id fdfa8772-8f92-5840-8d9f-7386cd47b3d5
+union
+(StillopenEvents
+| where stillopen_source =~ "stripe-activity" and (type =~ "api_key_created" and (not(livemode == false)))
+| extend stillopen_rule = "r1"),
+(StillopenEvents
+| where stillopen_source =~ "stripe-activity" and (type =~ "api_key_deleted" and (not(livemode == false)))
+| extend stillopen_rule = "r2")
+| where isnotempty(api_key_id)
+| summarize stillopen_rules = dcount(stillopen_rule), first_r1 = minif(TimeGenerated, stillopen_rule == "r1"), first_r2 = minif(TimeGenerated, stillopen_rule == "r2") by bin(TimeGenerated, 10m), api_key_id
+| where stillopen_rules == 2 and first_r1 < first_r2
+
+// HUNT-134: Coupon for a large fixed amount off created
+// level medium; ATT&CK T1657; Sigma id 6d45d4f2-2373-5912-b0e2-fbaa6ccfebcb
+StillopenEvents
+| where stillopen_source =~ "stripe-events" and ((type in~ ("coupon.created", "promotion_code.created")) and (((currency in~ ("usd", "eur", "gbp", "chf", "cad", "aud", "nzd", "sgd")) and amount_off >= 10000) or (currency =~ "jpy" and amount_off >= 15000)) and (not(livemode == false)))
+
+// HUNT-135: Rows changed or deleted without signing in
+// level medium; ATT&CK T1565.001, T1485; Sigma id 69d3eda2-04d7-5555-87df-c9205ef6c805
+StillopenEvents
+| where stillopen_source =~ "supabase-api" and ((method in~ ("PATCH", "PUT", "DELETE")) and isnotempty(table) and jwt_role =~ "anon" and status >= 200 and status < 300)
+
+// HUNT-136: Key or access code sent in a web address
+// level low; ATT&CK T1552; Sigma id 424e9c32-8ebd-56af-b884-a01696bafe6f
+StillopenEvents
+| where (stillopen_source in~ ("vercel-requests", "webserver")) and ((cs_uri_query startswith "api_key=" or cs_uri_query startswith "apikey=" or cs_uri_query startswith "access_token=") or (cs_uri_query contains "&api_key=" or cs_uri_query contains "&apikey=" or cs_uri_query contains "&access_token=") or (cs_uri_query_decoded startswith "api_key=" or cs_uri_query_decoded startswith "apikey=" or cs_uri_query_decoded startswith "access_token=") or (cs_uri_query_decoded contains "&api_key=" or cs_uri_query_decoded contains "&apikey=" or cs_uri_query_decoded contains "&access_token="))
+
+// HUNT-137: Burst of server errors for one address
+// level low; ATT&CK T1595.002; Sigma id 8a86fa32-5971-5c17-8c0f-db3ca23e8bdb
+StillopenEvents
+| where (stillopen_source in~ ("vercel-requests", "webserver")) and sc_status >= 500
+| where isnotempty(c_ip)
+| summarize event_count = count() by bin(TimeGenerated, 5m), c_ip
+| where event_count >= 20
+
+// HUNT-150: Policy lets users write any values into the rows they may change
+// level medium; ATT&CK T1685; Sigma id 5f163b5f-838c-50e7-9cf2-ddad7038dc6a
+StillopenEvents
+| where stillopen_source =~ "supabase-postgres" and (line_kind =~ "statement" and statement matches regex "(?i)\\b(?:create|alter)(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+policy(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:\"(?:[^\"]|\"\")*\"|[\\w$]+)(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+on(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:\"(?:[^\"]|\"\")*\"|[\\w$]+)(?:(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*\\.(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*(?:\"(?:[^\"]|\"\")*\"|[\\w$]+))?(?:(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+as(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+permissive)?(?:(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+for(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:all|update|delete))?(?:(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+to(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:(?:\"(?:[^\"]|\"\")*\"|[\\w$]+)(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*,(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*)*\"?(?:anon|authenticated|public)\\b\"?(?:(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*,(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*(?:\"(?:[^\"]|\"\")*\"|[\\w$]+))*)?(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+using(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*\\([^;]{0,1000}?\\)(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+with(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+check(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*\\((?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*\\(?(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*(?:true|\\'(?:true|t|on|yes|y|1)\\'(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*::(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*bool(?:ean)?|1(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*=(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*1)(?:(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*\\)?(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*\\)|(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+or\\b)" and (not(statement matches regex "(?i)\\b(?:create|alter)(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+policy(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:\"(?:[^\"]|\"\")*\"|[\\w$]+)(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+on(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:\"(?:[^\"]|\"\")*\"|[\\w$]+)(?:(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*\\.(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*(?:\"(?:[^\"]|\"\")*\"|[\\w$]+))?(?:(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+as(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+permissive)?(?:(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+for(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:all|update|delete))?(?:(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+to(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:(?:\"(?:[^\"]|\"\")*\"|[\\w$]+)(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*,(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*)*\"?(?:anon|authenticated|public)\\b\"?(?:(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*,(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*(?:\"(?:[^\"]|\"\")*\"|[\\w$]+))*)?(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:using|with(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+check)(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*\\((?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*\\(?(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*(?:true|\\'(?:true|t|on|yes|y|1)\\'(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*::(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*bool(?:ean)?|1(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*=(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*1)(?:(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*\\)?(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*\\)|(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+or\\b)")) and (not((user_name in~ ("supabase_admin", "supabase_auth_admin", "supabase_storage_admin", "supabase_realtime_admin", "supabase_functions_admin", "supabase_replication_admin")))))
+
+// HUNT-151: Service-role key used from a mobile app
+// level medium; ATT&CK T1552.001; Sigma id a5c30834-4634-5dca-aff2-8ca4836d31bf
+StillopenEvents
+| where stillopen_source =~ "supabase-api" and ((jwt_role =~ "service_role" or apikey_role =~ "service_role") and ((user_agent startswith "okhttp/" or user_agent startswith "Dart/") or (user_agent contains "CFNetwork/" or user_agent contains " Darwin/" or user_agent contains "dart:io")))
+
+// HUNT-152: Email, password or second factor changed after a failure burst and a login
+// level high; ATT&CK T1098; Sigma id 622ef437-b548-5631-8017-f858eff90396
+union
+(StillopenEvents
+| where stillopen_source =~ "supabase-auth" and (path =~ "/token" and grant_type =~ "password" and status >= 400)
+| where isnotempty(client_ip)
+| summarize event_count = count() by bin(TimeGenerated, 10m), client_ip
+| where event_count >= 20
+| extend stillopen_rule = "r1"),
+(StillopenEvents
+| where stillopen_source =~ "supabase-auth" and (path =~ "/token" and grant_type =~ "password" and status == 200)
+| extend stillopen_rule = "r2"),
+(StillopenEvents
+| where stillopen_source =~ "supabase-auth" and ((method =~ "PUT" and path =~ "/user" and status < 400) or (method =~ "POST" and path =~ "/factors" and status < 400))
+| extend stillopen_rule = "r3")
+| where isnotempty(client_ip)
+| summarize stillopen_rules = dcount(stillopen_rule), first_r1 = minif(TimeGenerated, stillopen_rule == "r1"), first_r2 = minif(TimeGenerated, stillopen_rule == "r2"), first_r3 = minif(TimeGenerated, stillopen_rule == "r3") by bin(TimeGenerated, 1h), client_ip
+| where stillopen_rules == 3 and first_r1 < first_r2 and first_r2 < first_r3
+
+// HUNT-153: View in the public schema reads auth.users
+// level high; ATT&CK T1213, T1685; Sigma id 5121200e-8e31-54a5-91d9-5538e5ea3a43
+StillopenEvents
+| where stillopen_source =~ "supabase-postgres" and (line_kind =~ "statement" and statement matches regex "(?i)\\bcreate(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:or(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+replace(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+)?(?:materialized(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+)?(?:recursive(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+)?view(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:if(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+not(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+exists(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+)?(?:\"?public\"?(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*\\.(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*)?(?:\"(?:[^\"]|\"\")*\"|[\\w$]+)(?:(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*\\([^)]{0,1000}\\))?(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:as|with)\\b" and statement matches regex "(?i)\"?auth\"?(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*\\.(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*\"?users\"?\\b" and (not(statement matches regex "(?i)\\bsecurity_invoker(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*(?:=(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*(?:true|on|yes|1|\\'(?:true|on|yes|1)\\')(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*)?[,)]")) and (not((user_name in~ ("supabase_admin", "supabase_auth_admin", "supabase_storage_admin", "supabase_realtime_admin", "supabase_functions_admin", "supabase_replication_admin")))))
+
+// HUNT-154: View in the public schema created without security_invoker
+// level medium; ATT&CK T1685; Sigma id ce7d4dbf-bb46-586b-8b38-9cbcb0abccfe
+StillopenEvents
+| where stillopen_source =~ "supabase-postgres" and (line_kind =~ "statement" and statement matches regex "(?i)\\bcreate(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:or(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+replace(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+)?(?:materialized(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+)?(?:recursive(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+)?view(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:if(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+not(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+exists(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+)?(?:\"?public\"?(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*\\.(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*)?(?:\"(?:[^\"]|\"\")*\"|[\\w$]+)(?:(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*\\([^)]{0,1000}\\))?(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:as|with)\\b" and (not(statement matches regex "(?i)\"?auth\"?(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*\\.(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*\"?users\"?\\b")) and (not(statement matches regex "(?i)\\bsecurity_invoker(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*(?:=(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*(?:true|on|yes|1|\\'(?:true|on|yes|1)\\')(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*)?[,)]")) and (not((user_name in~ ("supabase_admin", "supabase_auth_admin", "supabase_storage_admin", "supabase_realtime_admin", "supabase_functions_admin", "supabase_replication_admin")))))
+
+// HUNT-155: Logical replication set up for whole schemas or every table
+// level medium; ATT&CK T1020; Sigma id b76f5d68-dd25-57f2-9378-54f29b1ef867
+StillopenEvents
+| where stillopen_source =~ "supabase-postgres" and (line_kind =~ "statement" and (statement matches regex "(?i)\\bcreate(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+publication(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:\"(?:[^\"]|\"\")*\"|[\\w$]+)(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+for(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:all(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+tables|tables(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+in(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+schema)\\b" or statement matches regex "(?i)\\bcreate(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+subscription\\b") and (not(statement matches regex "(?i)\\bcreate(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+publication(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+\"?supabase_realtime")) and (not((user_name in~ ("supabase_admin", "supabase_auth_admin", "supabase_storage_admin", "supabase_realtime_admin", "supabase_functions_admin", "supabase_replication_admin")))))
+
+// HUNT-156: Database sent an HTTP request from typed SQL (needs pgAudit)
+// level low; ATT&CK T1567; Sigma id 25d0a9d7-5344-5dcb-a9c7-cc7d39912eb7
+StillopenEvents
+| where stillopen_source =~ "supabase-postgres" and (audit_class =~ "FUNCTION" and statement matches regex "(?i)\\b(?:net(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*\\.(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*http_(?:get|post|delete)|(?:extensions(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*\\.(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*)?http(?:_(?:get|post|put|patch|delete|head))?)(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*\\(" and (not((user_name in~ ("supabase_admin", "supabase_auth_admin", "supabase_storage_admin", "supabase_realtime_admin", "supabase_functions_admin", "supabase_replication_admin")))))
+
+// HUNT-157: Event trigger created
+// level medium; ATT&CK T1546; Sigma id 31266d8e-62fe-5c60-9708-9a19761dcc3f
+StillopenEvents
+| where stillopen_source =~ "supabase-postgres" and (line_kind =~ "statement" and statement matches regex "(?i)\\bcreate(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+event(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+trigger\\b" and (not((user_name in~ ("supabase_admin", "supabase_auth_admin", "supabase_storage_admin", "supabase_realtime_admin", "supabase_functions_admin", "supabase_replication_admin")))))
+
+// HUNT-158: Trigger created on auth.users
+// level low; ATT&CK T1546; Sigma id 01df9a43-faf5-5890-b883-9f290dbb9223
+StillopenEvents
+| where stillopen_source =~ "supabase-postgres" and (line_kind =~ "statement" and statement matches regex "(?i)\\bcreate(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:or(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+replace(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+)?(?:constraint(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+)?trigger(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+(?:\"(?:[^\"]|\"\")*\"|[\\w$]+)[^;]{0,1000}?\\bon(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)+\"?auth\"?(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*\\.(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*\"?users\"?\\b" and (not((user_name in~ ("supabase_admin", "supabase_auth_admin", "supabase_storage_admin", "supabase_realtime_admin", "supabase_functions_admin", "supabase_replication_admin")))))
+
+// HUNT-159: One address sends many different GraphQL queries in the address
+// level medium; ATT&CK T1595.003; Sigma id 4db3cf4c-dbf6-5f02-83b8-d21286086799
+StillopenEvents
+| where stillopen_source =~ "supabase-api" and ((api =~ "graphql" and isnotempty(query)) and (not((query contains "__schema" or query contains "__type"))))
+| where isnotempty(client_ip)
+| summarize value_count = dcount(query) by bin(TimeGenerated, 10m), client_ip
+| where value_count >= 20
+
+// HUNT-160: Second factors of many accounts removed through the auth admin functions
+// level high; ATT&CK T1556.006; Sigma id a22f6d23-70d7-5f61-bde4-2273171aedfe
+StillopenEvents
+| where stillopen_source =~ "supabase-auth" and (method =~ "DELETE" and path matches regex "^/admin/users/[^/]+/factors/[^/]+/?$" and status < 400)
+| summarize event_count = count() by bin(TimeGenerated, 10m)
+| where event_count >= 5

@@ -5,6 +5,7 @@ metrics events per source, kind and day, and how many events carry each field.
 logins  Supabase sign-ins per account and per address, worked and refused.
 pivot   the addresses, accounts, user agents, hosts and customers in a hunt's hits.
 search  every record holding keywords, a regular expression or field values.
+export  every record in the hunt's own field names, as JSON Lines a SIEM can ingest (siem/ holds the rules for it).
 Each command reads local files only, prints a table, and with --json FILE writes the
 same as JSON. Nothing is written through a link (lib.outfile): the command stops and says why.
 """
@@ -19,7 +20,7 @@ from lib import hunt_rules, hunt_summary, logsources, outfile, paths, redact, si
 from lib.timeparse import iso, parse_bound
 from lib import spec as speclib
 
-COMMANDS = ("scan", "rules", "metrics", "logins", "pivot", "search")
+COMMANDS = ("scan", "rules", "metrics", "logins", "pivot", "search", "export")
 NOT_LOADED_BY_DEFAULT = sigma.SKIPPED_STATUSES
 
 
@@ -614,10 +615,49 @@ def search_command(argv, stdout):
     return 0
 
 
+def siem_name(field):
+    """A field's name in the export: the hunt's own, with a hyphen as an underscore, so that a SIEM reads it
+    without quoting (cs-uri-stem is cs_uri_stem). tools/siem_queries.py maps the rules' fields the same way."""
+    return field.replace("-", "_")
+
+
+def export(events):
+    """Each event as one JSON object: its time, its source and its fields, secrets hidden as in search."""
+    for event in events:
+        fields = {siem_name(key): value for key, value in event.items() if not key.startswith("_")}
+        row = {"@timestamp": iso(event["_time"]), "stillopen_source": event["_source"]}
+        row.update(redact.redact_deep(fields))
+        yield row
+
+
+def export_command(argv, stdout):
+    parser = argparse.ArgumentParser(prog="hunt.py export", description="Write every record in the hunt's field "
+                                                                       "names, for a SIEM.")
+    parser.add_argument("logs", help="a folder (or one file) of logs")
+    parser.add_argument("--source", action="append", help="NAME=PATH: read a file or folder as this source")
+    parser.add_argument("--from", dest="start", help="only events at or after this time (ISO 8601 or a day)")
+    parser.add_argument("--to", dest="end", help="only events at or before this time")
+    parser.add_argument("--out", required=True, help="write events.jsonl here")
+    args = parser.parse_args(argv)
+    try:
+        events, _readers, not_read = read_events(args)
+        folder = _out_folder(args.out, ("events.jsonl",), "Exported events hold raw log values.")
+        rows = [json.dumps(row, sort_keys=True, ensure_ascii=False, default=str) for row in export(events)]
+        outfile.write_text(os.path.join(folder, "events.jsonl"), "".join(row + "\n" for row in rows), folder)
+    except (ValueError, OSError) as exc:
+        stdout.write("Export failed: %s\n" % terminal.safe(exc))
+        return 1
+    stdout.write("Wrote %s event%s to %s%s\n" % ("{:,}".format(len(rows)), "" if len(rows) == 1 else "s",
+                                                terminal.safe(os.path.join(folder, "events.jsonl")),
+                                                "; %d file%s not read" % (len(not_read), "" if len(not_read) == 1
+                                                                          else "s") if not_read else ""))
+    return 0
+
+
 def run(command, argv, stdout):
     try:
         return {"rules": rules_command, "metrics": metrics_command, "logins": logins_command, "pivot": pivot_command,
-                "search": search_command}[command](argv, stdout)
+                "search": search_command, "export": export_command}[command](argv, stdout)
     except outfile.LinkedOutput as exc:
         stdout.write("%s failed: %s\n" % (command.capitalize(), terminal.safe(exc)))
         return 1

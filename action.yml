@@ -21,6 +21,12 @@ inputs:
   sarif-file:
     description: Where to write the SARIF. Empty writes it under the runner's temporary folder.
     default: ""
+  summary:
+    description: Write the findings as a table on the run's summary page, worst first, each linked to its line.
+    default: "true"
+  changed-only:
+    description: On a pull request, keep the summary and fail-on to findings on lines the pull request adds or edits. It compares the checkout (the merge commit, actions/checkout's default for pull requests) with the base branch, fetched with the checkout's credentials; when that fetch fails, every finding counts.
+    default: "false"
 
 outputs:
   sarif:
@@ -44,6 +50,10 @@ runs:
         STILLOPEN_PATH: ${{ inputs.path }}
         STILLOPEN_BASELINE: ${{ inputs.baseline }}
         STILLOPEN_SARIF: ${{ inputs.sarif-file }}
+        STILLOPEN_SUMMARY: ${{ inputs.summary }}
+        STILLOPEN_CHANGED_ONLY: ${{ inputs.changed-only }}
+        STILLOPEN_EVENT: ${{ github.event_name }}
+        STILLOPEN_BASE_SHA: ${{ github.event.pull_request.base.sha }}
       run: |
         set -euo pipefail
         py=$(command -v python3 || command -v python)
@@ -53,12 +63,28 @@ runs:
         "$py" "$scripts/audit.py" --root "$STILLOPEN_PATH" --out "$out"
         args=("$out/findings.json" --out "$sarif")
         if [ -n "$STILLOPEN_BASELINE" ]; then args+=(--baseline "$STILLOPEN_BASELINE"); fi
+        diff=""
+        if [ "$STILLOPEN_CHANGED_ONLY" = "true" ] && [ "$STILLOPEN_EVENT" = "pull_request" ]; then
+          # The merge commit holds the base branch plus the pull request, so its difference from the base is the change.
+          if git -C "$STILLOPEN_PATH" fetch --quiet --no-tags --depth=1 origin "$STILLOPEN_BASE_SHA" &&
+             git -C "$STILLOPEN_PATH" diff --unified=0 --no-color --relative "$STILLOPEN_BASE_SHA" HEAD > "$out/changed.diff"; then
+            diff="$out/changed.diff"
+            args+=(--changed "$diff")
+          else
+            echo "::warning::stillopen could not compare with the base branch, so every finding counts."
+          fi
+        fi
+        if [ "$STILLOPEN_SUMMARY" = "true" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          prefix=$("$py" -c 'import posixpath, sys; p = posixpath.normpath(sys.argv[1].replace("\\", "/")).strip("/"); print("" if p in (".", "") else p + "/")' "$STILLOPEN_PATH")
+          args+=(--summary "$GITHUB_STEP_SUMMARY" --link "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/$prefix")
+        fi
         "$py" "$scripts/sarif.py" "${args[@]}"
         count=$("$py" -c 'import json, sys; print(len(json.load(open(sys.argv[1], encoding="utf-8"))["runs"][0]["results"]))' "$sarif")
         {
           echo "sarif=$sarif"
           echo "findings=$count"
           echo "report=$out/report.html"
+          echo "diff=$diff"
         } >> "$GITHUB_OUTPUT"
     - if: inputs.upload == 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork)
       uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
@@ -70,9 +96,11 @@ runs:
       env:
         STILLOPEN_BASELINE: ${{ inputs.baseline }}
         STILLOPEN_FAIL_ON: ${{ inputs.fail-on }}
+        STILLOPEN_DIFF: ${{ steps.audit.outputs.diff }}
       run: |
         set -euo pipefail
         py=$(command -v python3 || command -v python)
         args=("$RUNNER_TEMP/stillopen/findings.json" --fail-on "$STILLOPEN_FAIL_ON")
         if [ -n "$STILLOPEN_BASELINE" ]; then args+=(--baseline "$STILLOPEN_BASELINE"); fi
+        if [ -n "$STILLOPEN_DIFF" ]; then args+=(--changed "$STILLOPEN_DIFF"); fi
         "$py" "$GITHUB_ACTION_PATH/skills/stillopen/scripts/sarif.py" "${args[@]}"

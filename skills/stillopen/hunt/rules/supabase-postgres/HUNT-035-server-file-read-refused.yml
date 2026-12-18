@@ -18,7 +18,7 @@ logsource:
     service: postgres
 detection:
     selection:
-        sql_state_code: 42501
+        sql_state_code: '42501'
     attempt_message:
         event_message|contains:
             - pg_read_file

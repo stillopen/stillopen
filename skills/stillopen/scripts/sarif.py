@@ -10,12 +10,20 @@ A baseline holds the fingerprints of the findings already known. --write-baselin
 --baseline FILE leaves the findings it holds out of the SARIF, so code scanning and --fail-on see only new ones.
 --fail-on SEVERITY exits 1 when a finding left in is at that severity or worse.
 
+--summary FILE appends the findings left in as a Markdown table (GitHub's job summary is a file: $GITHUB_STEP_SUMMARY),
+each place linked under --link URL. --changed DIFF (git diff --unified=0) keeps the table and --fail-on to findings
+with a place, or a step of their trace, on a line the diff adds or changes.
+
 Usage: sarif.py FINDINGS [--out FILE] [--baseline FILE] [--write-baseline FILE] [--fail-on SEVERITY]
+                         [--summary FILE] [--link URL] [--changed DIFF]
 Exit codes: 0 done, 1 a finding at --fail-on or worse, 2 bad input.
 """
 import argparse
+import codecs
 import hashlib
+import re
 import sys
+from urllib.parse import quote
 
 from lib import jsonio, paths, version
 from lib import spec as speclib
@@ -185,6 +193,91 @@ def _count(number):
     return "%d finding%s" % (number, "" if number == 1 else "s")
 
 
+_HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+
+
+def _git_path(text):
+    """A path as git diff writes it: "b/..." unquoted, or in double quotes with C escapes for other characters."""
+    text = text.strip()
+    if len(text) >= 2 and text[0] == text[-1] == '"':
+        raw = codecs.escape_decode(text[1:-1].encode("ascii", "backslashreplace"))[0]
+        text = raw.decode("utf-8", "replace")
+    if text == "/dev/null":
+        return None
+    return text[2:] if text.startswith("b/") else text
+
+
+def changed_lines(diff):
+    """{path: the line numbers the diff adds or changes in the new file}, from git diff --unified=0."""
+    changed, path = {}, None
+    for line in diff.splitlines():
+        if line.startswith("+++ "):
+            path = _git_path(line[4:])
+            continue
+        hunk = _HUNK.match(line)
+        if hunk and path:
+            start = int(hunk.group(1))
+            length = int(hunk.group(2)) if hunk.group(2) is not None else 1
+            changed.setdefault(path, set()).update(range(start, start + length))
+    return changed
+
+
+def on_changed_lines(finding, changed):
+    """True when a place of the finding, or a step of its trace in the code, is on a changed line."""
+    places = file_locations(finding) + [step["location"] for step in finding.get("trace", [])
+                                        if (step.get("location") or {}).get("source") == "file"]
+    return any((place.get("line") or 0) in changed.get(place.get("path"), ()) for place in places)
+
+
+def _cell(text, size=160):
+    """Text safe in a Markdown table cell: one line, no pipe, and nothing a renderer reads as a link, code or HTML.
+    Paths and titles come from the repository under audit, which on a pull request is anyone's."""
+    text = " ".join(str(text).split())
+    if len(text) > size:
+        text = text[:size - 1] + "\u2026"
+    text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return re.sub(r"([\\|\[\]`*_#!~])", r"\\\1", text)
+
+
+def summary(kept, left_out, changed=None, link=None, limit=50):
+    """The Markdown for --summary: counts, then a table of the findings shown, worst first."""
+    shown = [item for item in kept if changed is None or on_changed_lines(item, changed)]
+    shown.sort(key=lambda item: (-SEVERITIES.index(item.get("severity", "info")), item["check_id"],
+                                 file_locations(item)[0]["path"], file_locations(item)[0].get("line") or 0))
+    lines = ["### stillopen", ""]
+    if changed is None:
+        lines.append("%s in the SARIF." % _count(len(shown)).capitalize())
+    else:
+        lines.append("%s on lines this change adds or edits, of %d in the SARIF." % (
+            _count(len(shown)).capitalize(), len(kept)))
+    by = [(severity, sum(1 for item in shown if item.get("severity") == severity)) for severity in reversed(SEVERITIES)]
+    if shown:
+        lines[-1] += " " + ", ".join("%d %s" % (number, severity) for severity, number in by if number) + "."
+    notes = []
+    if left_out.get("in_baseline"):
+        notes.append("%d already in the baseline" % left_out["in_baseline"])
+    if left_out.get("no_file_location"):
+        notes.append("%d with no place in the code, in the HTML report" % left_out["no_file_location"])
+    if notes:
+        lines.append("Left out: %s." % "; ".join(notes))
+    if shown:
+        lines += ["", "| Severity | Check | Finding | Where |", "|---|---|---|---|"]
+        for item in shown[:limit]:
+            place = file_locations(item)[0]
+            where = "%s:%s" % (place["path"], place.get("line") or 1)
+            if link:
+                where = "[%s](%s%s#L%s)" % (_cell(where), link, quote(place["path"]), place.get("line") or 1)
+            else:
+                where = _cell(where)
+            lines.append("| %s | [%s](%s) | %s | %s |" % (item.get("severity", "-"), item["check_id"],
+                                                        DOCS % item["check_id"],
+                                                        _cell(item.get("headline") or item.get("title") or ""), where))
+        if len(shown) > limit:
+            lines.append("")
+            lines.append("%d more in the SARIF and the HTML report." % (len(shown) - limit))
+    return "\n".join(lines) + "\n\n"
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("findings", help="findings.json from audit.py or merge.py")
@@ -192,12 +285,19 @@ def main(argv=None):
     parser.add_argument("--baseline", help="a baseline from --write-baseline: its findings are left out")
     parser.add_argument("--write-baseline", help="write a baseline of these findings here")
     parser.add_argument("--fail-on", choices=SEVERITIES[1:], help="exit 1 when a finding left in is this severe")
+    parser.add_argument("--summary", help="append the findings as a Markdown table to this file")
+    parser.add_argument("--link", help="the URL a finding's path is added to, to link its place (ends with /)")
+    parser.add_argument("--changed", help="a git diff --unified=0: the table and --fail-on keep to its lines")
     args = parser.parse_args(argv)
     try:
         report = jsonio.load(args.findings)
         if not isinstance(report, dict) or not isinstance(report.get("findings"), list):
             raise ValueError("%s is not findings.json from audit.py" % args.findings)
         baseline = read_baseline(args.baseline) if args.baseline else frozenset()
+        changed = None
+        if args.changed:
+            with open(args.changed, encoding="utf-8", errors="replace") as handle:
+                changed = changed_lines(handle.read())
     except (OSError, ValueError) as exc:
         print("sarif.py: %s" % exc, file=sys.stderr)
         return 2
@@ -209,10 +309,15 @@ def main(argv=None):
     left_out = document["runs"][0]["properties"]["leftOut"]
     print("%s in the SARIF; left out: %d already in the baseline, %d with no file location (see report.html)."
           % (_count(len(kept)), left_out["in_baseline"], left_out["no_file_location"]))
+    if args.summary:
+        with open(args.summary, "a", encoding="utf-8") as handle:
+            handle.write(summary(kept, left_out, changed, args.link))
     if args.fail_on:
-        bad = failing(kept, args.fail_on)
+        judged = kept if changed is None else [item for item in kept if on_changed_lines(item, changed)]
+        bad = failing(judged, args.fail_on)
         if bad:
-            print("%s at %s or worse:" % (_count(len(bad)), args.fail_on))
+            print("%s at %s or worse%s:" % (_count(len(bad)), args.fail_on,
+                                            "" if changed is None else " on changed lines"))
             for item in bad[:20]:
                 place = file_locations(item)[0]
                 print("  [%s] %s %s:%s" % (item["severity"], item["check_id"], place["path"], place.get("line")))

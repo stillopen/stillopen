@@ -7,8 +7,8 @@ Security audit for SaaS applications built on Next.js, Express or FastAPI with S
   <a href="https://stillopen.github.io"><img alt="Measurements at stillopen.github.io" src="https://img.shields.io/badge/measurements-stillopen.github.io-555555?style=flat-square"></a>
   <img alt="Python 3.9 or later" src="https://img.shields.io/badge/python-3.9%2B-555555?style=flat-square">
   <img alt="No dependencies" src="https://img.shields.io/badge/dependencies-none-555555?style=flat-square">
-  <img alt="57 checks" src="https://img.shields.io/badge/checks-57-555555?style=flat-square">
-  <img alt="205 Sigma rules" src="https://img.shields.io/badge/sigma%20rules-205-555555?style=flat-square">
+  <img alt="58 checks" src="https://img.shields.io/badge/checks-58-555555?style=flat-square">
+  <img alt="206 Sigma rules" src="https://img.shields.io/badge/sigma%20rules-206-555555?style=flat-square">
   <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-555555?style=flat-square"></a>
   <img alt="Pre-release" src="https://img.shields.io/badge/status-pre--release-b35900?style=flat-square">
 </p>
@@ -17,10 +17,10 @@ stillopen looks for flaws specific to this stack: authorization decided on the c
 
 | Stage | What it does |
 |---|---|
-| Static analysis | 57 checks in eleven areas over source code, SQL migrations, CI workflows and, with consent, provider settings and DNS records. Each check is mapped to CWE and OWASP ASVS 5.0. |
+| Static analysis | 58 checks in eleven areas over source code, SQL migrations, CI workflows and, with consent, provider settings and DNS records. Each check is mapped to CWE and OWASP ASVS 5.0. |
 | Live verification | 12 read-only probes (GET, HEAD and OPTIONS) test findings against a running deployment, unauthenticated and as test accounts. |
 | Detection | Each check has log signals and a Sigma rule, validated with pySigma 2.3.0. |
-| Log hunting | 205 Sigma rules run over Supabase, Vercel, Stripe, GitHub, web server and application logs. |
+| Log hunting | 206 Sigma rules run over Supabase, Vercel, Stripe, GitHub, web server and application logs. |
 | Reporting | `findings.json` and one offline HTML report, with traces, live evidence, remediation and detections. |
 
 **Status: pre-release (0.1.0).** Expect false positives and gaps. On public repositories the checks were never tuned against, about 40% of findings have been true so far, and the route checks (AUTH-008, APP-003 and PW-011) about 6%: read their findings as leads. The measurements are at [stillopen.github.io](https://stillopen.github.io). Please [report false positives](https://github.com/stillopen/stillopen/issues/new/choose) you find.
@@ -63,9 +63,10 @@ jobs:
         with:
           baseline: .stillopen-baseline.json   # optional: leave out the findings you already know
           fail-on: high                        # optional: fail on a new finding this severe
+          changed-only: true                   # optional: on a pull request, judge only the lines it changes
 ```
 
-It reads the code and runs nothing from it. `sarif.py` does the conversion on its own as well (`python3 skills/stillopen/scripts/sarif.py .stillopen/findings.json --out stillopen.sarif`); `--write-baseline .stillopen-baseline.json` records today's findings, so a check that is wrong about your code says so once, not on every pull request. Findings with no file location, such as provider settings, stay in the HTML report.
+It reads the code and runs nothing from it. The run's summary page lists the findings in a table, worst first, each linked to its line; with `changed-only`, the table and `fail-on` keep to findings on lines the pull request adds or edits (in a private repository the base branch is fetched with the checkout's credentials, so leave `persist-credentials` on for it, or every finding counts). `sarif.py` does the conversion on its own as well (`python3 skills/stillopen/scripts/sarif.py .stillopen/findings.json --out stillopen.sarif`); `--write-baseline .stillopen-baseline.json` records today's findings, so a check that is wrong about your code says so once, not on every pull request. Findings with no file location, such as provider settings, stay in the HTML report.
 
 To see a full report first, run the demo (on Windows, `py -3`):
 
@@ -73,7 +74,7 @@ To see a full report first, run the demo (on Windows, `py -3`):
 python3 demo/render_demo.py
 ```
 
-It audits `demo/vulnerable-app`, a small Next.js, Stripe, Supabase and FastAPI app with known flaws planted ([demo/PLANTED.md](demo/PLANTED.md)), and its fixed twin, and writes `demo/out/vulnerable/report.html` and `demo/out/fixed/report.html`. The vulnerable run also hunts three days of synthetic logs with attacks planted in them.
+It audits `demo/vulnerable-app`, a small Next.js, Stripe, Supabase and FastAPI app with known flaws planted ([demo/PLANTED.md](demo/PLANTED.md)), and its fixed twin, and writes `demo/out/vulnerable/report.html` and `demo/out/fixed/report.html`. The vulnerable run also hunts three days of synthetic logs with 21 attacks planted in them; PLANTED.md lists each with the flaw it uses and the rules that must find it.
 
 <details>
 <summary>Other ways to install</summary>
@@ -85,11 +86,11 @@ It audits `demo/vulnerable-app`, a small Next.js, Stripe, Supabase and FastAPI a
 
 ## Coverage
 
-57 checks in eleven areas:
+58 checks in eleven areas:
 
 | Area | Checks | Examples |
 |---|---|---|
-| Authentication and sessions | 10 | Redirect allow lists that admit a shared hosting domain; open redirects; admin decided by a field the user can change; anonymous sign-ins admitted by policies for signed-in users; accounts usable before the email is confirmed |
+| Authentication and sessions | 11 | Redirect allow lists that admit a shared hosting domain; open redirects; admin decided by a field the user can change; anonymous sign-ins admitted by policies for signed-in users; accounts usable before the email is confirmed; MCP servers whose sign-in lets callers without a key through |
 | Payments and checkout | 6 | Prices taken from the client; access granted before payment settles; subscriptions still billing after account deletion |
 | Webhooks | 6 | Signatures not verified; repeated events processed again; errors swallowed and answered with 200 |
 | Paywall and access control | 4 | Premium data sent to free users and hidden only in the UI; records fetched by id without an ownership check (IDOR) |
@@ -183,7 +184,7 @@ The full finding also carries the exploit path, the code snippets, the HTTP evid
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/pipeline-dark.png">
-    <img alt="How an audit runs. Repository (Code, migrations, workflows): read in place, never changed. Claude Code (Traces the code for PW-001): cites file, line and text, saved as notes.json. Provider settings (Supabase, Stripe, Vercel, GitHub): snapshot.py, keeps checked fields, saved as snapshots/, only after the user agrees. DNS records (One DNS-over-HTTPS resolver): dnslookup.py, SPF, DMARC, CNAME, CAA, saved as snapshots/dns.json, only after the user agrees. Running app (GET, HEAD and OPTIONS only): probe.py, 12 read-only probes, saved as probe-*.json, only after the user agrees. Logs (Provider CLIs or log files): collect.py, hunt.py, 205 Sigma rules, saved as hunt/hunt.json, only after the user agrees. All of it feeds audit.py: maps the project, 57 checks, validates notes, merges results, renders report. It writes report.html and findings.json." src="docs/assets/pipeline-light.png" width="880">
+    <img alt="How an audit runs. Repository (Code, migrations, workflows): read in place, never changed. Claude Code (Traces the code for PW-001): cites file, line and text, saved as notes.json. Provider settings (Supabase, Stripe, Vercel, GitHub): snapshot.py, keeps checked fields, saved as snapshots/, only after the user agrees. DNS records (One DNS-over-HTTPS resolver): dnslookup.py, SPF, DMARC, CNAME, CAA, saved as snapshots/dns.json, only after the user agrees. Running app (GET, HEAD and OPTIONS only): probe.py, 12 read-only probes, saved as probe-*.json, only after the user agrees. Logs (Provider CLIs or log files): collect.py, hunt.py, 206 Sigma rules, saved as hunt/hunt.json, only after the user agrees. All of it feeds audit.py: maps the project, 58 checks, validates notes, merges results, renders report. It writes report.html and findings.json." src="docs/assets/pipeline-light.png" width="880">
   </picture>
 </p>
 
@@ -229,7 +230,7 @@ How each probe decides, and what it never does, is in [the probes reference](ski
 
 ## Log hunting
 
-205 Sigma rules run over Supabase, Vercel, Stripe, GitHub, web server and application logs: the rule of every check, a pack of 148 hunt rules, and any rules you add.
+206 Sigma rules run over Supabase, Vercel, Stripe, GitHub, web server and application logs: the rule of every check, a pack of 148 hunt rules, and any rules you add.
 
 | Logs | Pack rules | Examples |
 |---|---|---|
@@ -245,7 +246,7 @@ Every rule carries its MITRE ATT&CK tactics and techniques:
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/attack-dark.png">
-    <img alt="205 Sigma rules by MITRE ATT&amp;CK tactic, 45 techniques in all: Reconnaissance 15 (T1595 Active Scanning, T1589 Gather Victim Identity Information); Resource Development 8 (T1584 Compromise Infrastructure, T1585 Establish Accounts); Initial Access 36 (T1190 Exploit Public-Facing Application, T1078 Valid Accounts); Execution 5 (T1059 Command and Scripting Interpreter, T1648 Serverless Execution); Persistence 38 (T1098 Account Manipulation, T1556 Modify Authentication Process); Privilege Escalation 8 (T1098 Account Manipulation, T1078 Valid Accounts); Stealth 3 (T1070 Indicator Removal, T1078 Valid Accounts); Defense Impairment 16 (T1685 Disable or Modify Tools, T1556 Modify Authentication Process); Credential Access 33 (T1110 Brute Force, T1552 Unsecured Credentials); Discovery 7 (T1083 File and Directory Discovery, T1526 Cloud Service Discovery); Lateral Movement 4 (T1550 Use Alternate Authentication Material); Collection 15 (T1213 Data from Information Repositories, T1530 Data from Cloud Storage); Command and Control 0; Exfiltration 7 (T1567 Exfiltration Over Web Service, T1020 Automated Exfiltration); Impact 43 (T1657 Financial Theft, T1565 Data Manipulation). A rule tagged with two tactics counts on both bars. Command and control happens inside networks these logs do not see." src="docs/assets/attack-light.png" width="880">
+    <img alt="206 Sigma rules by MITRE ATT&amp;CK tactic, 45 techniques in all: Reconnaissance 15 (T1595 Active Scanning, T1589 Gather Victim Identity Information); Resource Development 8 (T1584 Compromise Infrastructure, T1585 Establish Accounts); Initial Access 37 (T1190 Exploit Public-Facing Application, T1078 Valid Accounts); Execution 5 (T1059 Command and Scripting Interpreter, T1648 Serverless Execution); Persistence 38 (T1098 Account Manipulation, T1556 Modify Authentication Process); Privilege Escalation 8 (T1098 Account Manipulation, T1078 Valid Accounts); Stealth 3 (T1070 Indicator Removal, T1078 Valid Accounts); Defense Impairment 16 (T1685 Disable or Modify Tools, T1556 Modify Authentication Process); Credential Access 33 (T1110 Brute Force, T1552 Unsecured Credentials); Discovery 7 (T1083 File and Directory Discovery, T1526 Cloud Service Discovery); Lateral Movement 4 (T1550 Use Alternate Authentication Material); Collection 15 (T1213 Data from Information Repositories, T1530 Data from Cloud Storage); Command and Control 0; Exfiltration 7 (T1567 Exfiltration Over Web Service, T1020 Automated Exfiltration); Impact 43 (T1657 Financial Theft, T1565 Data Manipulation). A rule tagged with two tactics counts on both bars. Command and control happens inside networks these logs do not see." src="docs/assets/attack-light.png" width="880">
   </picture>
 </p>
 
@@ -255,7 +256,9 @@ Every rule carries its MITRE ATT&CK tactics and techniques:
   <img alt="hunt.py on the demo logs: a timeline of hits by time, level, rule and source, including a burst of refused logins followed by a successful one, Stripe webhooks from outside Stripe, an anonymous client paging through a private table, and attack strings in URLs; then a summary by level, address and ATT&amp;CK tactic." src="docs/assets/terminal-hunt.png" width="880">
 </p>
 
-Output: a timeline in the terminal, a summary by level, day, address, account and ATT&CK tactic, CSV and JSONL timelines in five profiles (Timesketch's among them), and the hits in the report. `hunt.py metrics`, `logins`, `pivot`, `search` and `rules` help follow a lead, and rule filters choose what runs. See [docs/hunt.md](docs/hunt.md).
+Output: a timeline in the terminal, a summary by level, day, address, account and ATT&CK tactic, CSV and JSONL timelines in five profiles (Timesketch's among them), and the hits in the report. `hunt.py metrics`, `logins`, `pivot`, `search`, `export` and `rules` help follow a lead, and rule filters choose what runs. See [docs/hunt.md](docs/hunt.md).
+
+The rules also run in a SIEM. [siem/](siem/README.md) holds them as Splunk saved searches (205 of 206), KQL for Microsoft Sentinel (203) and ES|QL for Elastic (148), written by `tools/siem_queries.py` with pySigma's converters. They read the events `hunt.py export` writes, under the field names the hunt itself reads; siem/README.md lists each rule a converter cannot express, and why, and where a SIEM compares values differently.
 
 ## Report
 
@@ -264,14 +267,14 @@ One self-contained HTML file. The **Plain** view lists what to fix first, for wh
 <table>
   <tr>
     <td width="50%"><img alt="The plain view: 12 problems need fixing now, and the logs show signs that someone may have tried 4 of them." src="docs/assets/report-plain.png"></td>
-    <td width="50%"><img alt="The security overview: 77 findings across 57 checks, by severity and confidence, with the findings that have signs in the logs." src="docs/assets/report-overview.png"></td>
+    <td width="50%"><img alt="The security overview: 78 findings across 58 checks, by severity and confidence, with the findings that have signs in the logs." src="docs/assets/report-overview.png"></td>
   </tr>
   <tr>
     <td>Plain view: what to fix now, soon, and later.</td>
     <td>Security overview: severity, confidence and coverage.</td>
   </tr>
   <tr>
-    <td width="50%"><img alt="The log hunt: 161 hits from 18 rules over three days, where to look first, and ATT&amp;CK tactics." src="docs/assets/report-logs.png"></td>
+    <td width="50%"><img alt="The log hunt: 183 hits from 30 rules over three days, where to look first, and ATT&amp;CK tactics." src="docs/assets/report-logs.png"></td>
     <td width="50%"><img alt="The evidence explorer: every log hit with its time, source, rule and event, filterable and exportable." src="docs/assets/report-explorer.png"></td>
   </tr>
   <tr>

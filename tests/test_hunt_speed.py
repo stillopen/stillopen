@@ -293,7 +293,7 @@ class WorkersTest(unittest.TestCase):
         three = hunt.hunt(_Demo.logs(), specs=specs, config=config, workers=3, part_bytes=4096)
         for result in (one, three):
             result.pop("run")
-        self.assertEqual(len(one["hits"]), 161, "the demo's hits")
+        self.assertEqual(len(one["hits"]), 183, "the demo's hits")
         self.assertEqual(json.dumps(three, sort_keys=True), json.dumps(one, sort_keys=True))
 
     def test_unreadable_lines_keep_their_order_across_parts(self):

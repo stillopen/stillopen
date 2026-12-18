@@ -15,9 +15,11 @@ from browser import DATE, demo_hunt, demo_report
 from fixtures import demo_app, specs
 from lib import finding, jsonio, logsources
 
-PLANTED = {"DB-001": 106, "WH-001": 15, "HUNT-012": 12, "PW-004": 8, "PW-001": 6, "HUNT-014": 2, "HUNT-016": 1,
-           "AUTH-002": 1, "HUNT-001": 1, "HUNT-002": 1, "HUNT-007": 1, "HUNT-008": 1, "HUNT-009": 1, "HUNT-015": 1,
-           "HUNT-017": 1, "PAY-001": 1, "AUTH-007": 1, "HUNT-074": 1}
+PLANTED = {"DB-001": 106, "WH-001": 15, "HUNT-012": 12, "PW-004": 8, "AUTH-011": 6, "PW-001": 6, "AUTH-008": 4,
+           "PW-005": 3, "HUNT-014": 2, "AB-003": 1, "AUTH-002": 1, "AUTH-003": 1, "AUTH-006": 1, "AUTH-007": 1,
+           "DB-003": 1, "DB-005": 1, "DB-006": 1, "HUNT-001": 1, "HUNT-002": 1, "HUNT-007": 1, "HUNT-008": 1,
+           "HUNT-009": 1, "HUNT-015": 1, "HUNT-016": 1, "HUNT-017": 1, "HUNT-074": 1, "PAY-001": 1, "PAY-002": 1,
+           "PAY-008": 1, "PW-011": 1}
 
 
 class DemoHuntTest(unittest.TestCase):
@@ -73,7 +75,8 @@ class DemoHuntTest(unittest.TestCase):
             status.setdefault(item["check_id"], set()).add(item["hunt"]["status"])
         expected = {"AUTH-001": {"none_seen"}, "AUTH-002": {"signs"}, "DB-001": {"signs"}, "PAY-001": {"signs"},
                     "PW-001": {"signs"}, "PW-004": {"signs"}, "SEC-001": {"not_run"}, "WH-001": {"signs"},
-                    "PAY-002": {"none_seen"}, "AUTH-007": {"signs"}, "PAY-003": {"blind"}, "WH-004": {"blind"}, "WH-008": {"blind"}}
+                    "PAY-002": {"signs"}, "AUTH-007": {"signs"}, "AUTH-011": {"signs"}, "PAY-003": {"blind"}, "WH-004": {"blind"},
+                    "WH-008": {"blind"}}
         self.assertEqual({check: status[check] for check in expected}, expected)
         reasons = {item["check_id"]: item["hunt"]["reason"] for item in self.report["findings"]}
         self.assertEqual(reasons["WH-008"], "these logs never had a stripe_webhook_unhandled event")
@@ -95,7 +98,7 @@ class DemoHuntTest(unittest.TestCase):
         for action in ("hunt.start", "hunt.read", "hunt.rules", "hunt.done"):
             self.assertIn(action, actions)
         merged = [e for e in self.report["run"]["activity"] if e["action"] == "merge"][0]
-        self.assertIn("the log hunt found 161 hits", merged["text"])
+        self.assertIn("the log hunt found 183 hits", merged["text"])
 
 
 class WithoutHuntTest(unittest.TestCase):

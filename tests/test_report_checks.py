@@ -46,7 +46,7 @@ class ChecksTest(unittest.TestCase):
 
     def test_how_this_report_was_made(self):
         made = by_id(self.page, "ck-method")
-        self.assertIn("Sigma rules run over 832 log events from 6 sources", words(made))
+        self.assertIn("Sigma rules run over 1,089 log events from 6 sources", words(made))
         self.assertIn("What this tool cannot find", made)
         appendix = by_id(self.page, "ck-activity")
         self.assertIn("print-only", re.search(r"<section[^>]*>", appendix).group(0))
@@ -73,7 +73,7 @@ class CheckFiltersTest(unittest.TestCase):
         report["hunt"]["summary"] = {"hits": report["hunt"]["summary"]["hits"]}
         page = by_id(dump(report, "#security/checks"), "view-checks")
         events = sum(s["events"] for s in report["hunt"]["sources"])
-        self.assertIn("Sigma rules run over %d log events" % events, words(by_id(page, "ck-method")))
+        self.assertIn("Sigma rules run over {:,} log events".format(events), words(by_id(page, "ck-method")))
 
     def test_a_clean_report_lists_passed_notes(self):
         page = by_id(dump(demo_report("fixed", with_probe=True), "#security/checks"), "view-checks")

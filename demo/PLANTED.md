@@ -52,6 +52,7 @@ real formats (see `plant.py`), so the repository never holds a real-format secre
 | AUTH-008 | app/api/admin/refunds/route.ts | 7 | The admin refund route issues refunds for anyone who calls it | It requires an admin first |
 | AUTH-009 | supabase: auth.mailer_autoconfirm | 1 | Sign-up is open and email confirmation is off, so accounts work with any address typed in | Confirm email on |
 | AUTH-010 | supabase/migrations/20260401090000_team_notes.sql | 11 | Anonymous sign-ins are on, and `for select to authenticated using (true)` lets any anonymous visitor read every team's notes | Members read their own notes; anonymous sign-ins off |
+| AUTH-011 | app/api/mcp/route.ts | 32 | The reports agent's MCP server is wrapped in `withMcpAuth` with `requiredScopes` but not `required: true`, so a request with no key runs its tools | `required: true` |
 | SEC-002 | scripts/backfill-plans.ts | 3 | A one-off script falls back to a service-role key written into it | The script reads the key from the environment only |
 | SEC-002 | .github/workflows/nightly-backfill.yml | 7 | The service-role key is set for every step, including a Slack action | Set only on the step that runs the script |
 | SEC-003 | .gitleaks.toml | 9 | The allowlist entry `\.env` hides the committed `.env` from gitleaks | Only `^docs/` is allowed |
@@ -122,3 +123,35 @@ real formats (see `plant.py`), so the repository never holds a real-format secre
 - `profiles`, `report_previews` and `receipts` enable RLS (DB-001).
 - `app/api/reports/route.ts` is the guarded list route (PW-004).
 - `NEXT_PUBLIC_SITE_URL` and the Stripe API URL in `PricingTable.tsx` are not secrets (SEC-001).
+
+## Planted attacks in the logs
+
+`make_logs.py` writes three days of logs for the vulnerable app, as Supabase, Vercel, Stripe, its billing
+service's web server and the app itself would record them, with these attacks in them. Most use a flaw
+from the table above; a scanner and card testing need none. `tests/test_demo_stories.py` hunts the logs
+with `hunt.config.json` and checks that each story's rules fire within the story's own minutes, that no
+rule fires anywhere else, and that this table matches the one in `make_logs.py`.
+
+| Story | What happens | Planted flaw | Rules that find it |
+|---|---|---|---|
+| 1 | Forged payment messages to the billing service: rejected tries, then accepted ones | WH-001 | WH-001, HUNT-016 |
+| 2 | A table sweep with the public key: schema, many tables, then paging out reports | DB-001 | DB-001, HUNT-007, HUNT-008, HUNT-009 |
+| 3 | Credential stuffing that gets in | AUTH-007 | AUTH-007, HUNT-001, HUNT-002 |
+| 4 | A scanner on the web app, with attack strings | - | HUNT-012, HUNT-014, HUNT-015, HUNT-074 |
+| 5 | Card testing on checkout | - | HUNT-017 |
+| 6 | Free users served the Pro forecast | PW-001 | PW-001 |
+| 7 | A free user reading paid reports by id | PW-004 | PW-004 |
+| 8 | A subscription on a price the pricing page does not offer | PAY-001 | PAY-001 |
+| 9 | A magic link sent to a look-alike preview host | AUTH-002 | AUTH-002 |
+| 10 | An unknown client runs the reports agent's MCP tools with no key | AUTH-011 | AUTH-011 |
+| 11 | Refunds issued through the admin route from an outside address | AUTH-008 | AUTH-008 |
+| 12 | A signed-in customer reads other customers' subscriptions by id | PW-011 | PW-011 |
+| 13 | A free user asks for the paid forecast with ?plan=pro | PW-005 | PW-005 |
+| 14 | grant_pro called through the API with the public key | DB-005 | DB-005 |
+| 15 | A sign-in link that sends the user on to a look-alike site | AUTH-003 | AUTH-003 |
+| 16 | Pro switched on from the checkout success page without a payment | PAY-008 | PAY-008 |
+| 17 | One account runs the AI summary hundreds of times an hour | AB-003 | AB-003 |
+| 18 | The exports bucket listed and downloaded with the public key | DB-006 | DB-006 |
+| 19 | A plan switched on for a checkout whose payment had not arrived | PAY-002 | PAY-002 |
+| 20 | A user who set role: admin in their own metadata opens the admin reports | AUTH-006 | AUTH-006 |
+| 21 | A user sets their own plan to pro from the browser | DB-003 | DB-003 |

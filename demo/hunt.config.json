@@ -3,6 +3,8 @@
     "own_preview_hosts": ["acme-insights-git-main-acme.vercel.app"],
     "server_only_tables": ["reports"],
     "approved_price_ids": ["price_pro_monthly", "price_pro_yearly"],
-    "paid_item_routes": ["/api/reports/*"]
+    "paid_item_routes": ["/api/reports/*"],
+    "mcp_routes": ["/api/mcp"],
+    "admin_ips": ["192.0.2.0/28"]
   }
 }

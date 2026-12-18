@@ -119,6 +119,106 @@ class CommandTest(unittest.TestCase):
             self.assertEqual(sarif.main([os.path.join(tmp, "missing.json")]), 2)
 
 
+DIFF = """diff --git a/app/route.ts b/app/route.ts
+--- a/app/route.ts
++++ b/app/route.ts
+@@ -3,0 +4,2 @@ export async function GET() {
++  const a = 1;
++  const b = 2;
+@@ -20 +22 @@
+-old
++new
+@@ -30,2 +31,0 @@
+-gone
+-gone too
+diff --git a/old.ts b/old.ts
+--- a/old.ts
++++ /dev/null
+@@ -1 +0,0 @@
+-x
+--- /dev/null
++++ "b/lib/sp\\303\\251cial.ts"
+@@ -0,0 +1 @@
++y
+"""
+
+
+class ChangedTest(unittest.TestCase):
+    def test_the_lines_a_diff_adds_or_edits(self):
+        self.assertEqual(sarif.changed_lines(DIFF), {"app/route.ts": {4, 5, 22}, "lib/sp\u00e9cial.ts": {1}})
+
+    def test_a_finding_counts_by_its_places_and_its_trace(self):
+        changed = sarif.changed_lines(DIFF)
+        at = finding("a", "DB-001", "high", [loc("app/route.ts", 22, CODE)])
+        elsewhere = finding("b", "DB-001", "high", [loc("app/route.ts", 10, CODE)])
+        traced = finding("c", "DB-001", "high", [loc("app/route.ts", 10, CODE)],
+                         trace=[{"kind": "missing", "location": loc("app/route.ts", 5, CODE)}])
+        other_file = finding("d", "DB-001", "high", [loc("app/other.ts", 22, CODE)])
+        self.assertEqual([sarif.on_changed_lines(item, changed) for item in (at, elsewhere, traced, other_file)],
+                         [True, False, True, False])
+
+
+class SummaryTest(unittest.TestCase):
+    def setUp(self):
+        self.kept = [finding("a", "PW-001", "low", [loc("app/page.tsx", 3, CODE)]),
+                     finding("b", "DB-001", "critical", [loc("db/init.sql", 2, CODE)]),
+                     finding("c", "AUTH-011", "high", [loc("app/route.ts", 22, CODE)])]
+
+    def test_counts_then_a_table_worst_first(self):
+        text = sarif.summary(self.kept, {"in_baseline": 2, "no_file_location": 1},
+                             link="https://github.example/o/r/blob/abc/")
+        self.assertIn("3 findings in the SARIF. 1 critical, 1 high, 1 low.", text)
+        self.assertIn("Left out: 2 already in the baseline; 1 with no place in the code, in the HTML report.", text)
+        rows = [line for line in text.split("\n") if line.startswith("| ") and "---" not in line][1:]
+        self.assertEqual([row.split(" | ")[0] for row in rows], ["| critical", "| high", "| low"])
+        self.assertIn("[db/init.sql:2](https://github.example/o/r/blob/abc/db/init.sql#L2)", rows[0])
+        self.assertIn("[DB-001](%s)" % (sarif.DOCS % "DB-001"), rows[0])
+
+    def test_changed_lines_only(self):
+        text = sarif.summary(self.kept, {}, changed=sarif.changed_lines(DIFF))
+        self.assertIn("1 finding on lines this change adds or edits, of 3 in the SARIF. 1 high.", text)
+        self.assertIn("app/route.ts:22", text)
+        self.assertNotIn("db/init.sql", text)
+
+    def test_text_from_the_repository_cannot_become_markdown_or_html(self):
+        item = finding("x", "DB-001", "high", [loc("a|b/[x](https://evil.example)<img src=x>.ts", 1, CODE)],
+                       headline="**Bold** `code` | pipe")
+        text = sarif.summary([item], {})
+        row = [line for line in text.split("\n") if "DB-001" in line][0]
+        self.assertEqual(row.count(" | "), 3, "the pipe stays inside its cell")
+        self.assertNotIn("<img", row)
+        self.assertNotIn("[x](", row, "no link: its brackets are escaped")
+        self.assertIn("\\[x\\]", row)
+        self.assertIn("\\*\\*Bold\\*\\*", row)
+
+    def test_a_long_list_stops(self):
+        many = [finding(str(n), "DB-001", "medium", [loc("db/%03d.sql" % n, 1, CODE)]) for n in range(60)]
+        text = sarif.summary(many, {}, limit=50)
+        self.assertEqual(text.count("| medium |"), 50)
+        self.assertIn("10 more in the SARIF and the HTML report.", text)
+
+    def test_the_command_appends_and_judges_changed_lines(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            findings = os.path.join(tmp, "findings.json")
+            with open(findings, "w", encoding="utf-8") as handle:
+                json.dump(report(finding("a", "DB-001", "critical", [loc("db/init.sql", 2, CODE)]),
+                                 finding("b", "AUTH-011", "high", [loc("app/route.ts", 22, CODE)])), handle)
+            diff, page = os.path.join(tmp, "changed.diff"), os.path.join(tmp, "summary.md")
+            with open(diff, "w", encoding="utf-8") as handle:
+                handle.write(DIFF)
+            with open(page, "w", encoding="utf-8") as handle:
+                handle.write("before\n")
+            self.assertEqual(sarif.main([findings, "--summary", page, "--changed", diff, "--fail-on", "critical"]), 0,
+                             "the critical finding is not on a changed line")
+            self.assertEqual(sarif.main([findings, "--changed", diff, "--fail-on", "high"]), 1)
+            self.assertEqual(sarif.main([findings, "--fail-on", "critical"]), 1, "without a diff every finding counts")
+            with open(page, encoding="utf-8") as handle:
+                text = handle.read()
+            self.assertTrue(text.startswith("before\n### stillopen"))
+            self.assertIn("app/route.ts:22", text)
+            self.assertEqual(sarif.main([findings, "--changed", os.path.join(tmp, "none.diff")]), 2)
+
+
 class ActionTest(unittest.TestCase):
     def setUp(self):
         with open(os.path.join(ROOT, "action.yml"), encoding="utf-8") as handle:
@@ -130,6 +230,7 @@ class ActionTest(unittest.TestCase):
         runs = [step.get("run").text() for step in steps if step.get("run") is not None]
         self.assertEqual(len(runs), 2)
         for script in runs:
+            self.assertIn("set -euo pipefail", script)
             self.assertNotIn("${{", script, "an input pasted into a script runs as code (CI-002)")
 
     def test_the_upload_is_pinned_and_skipped_where_it_cannot_work(self):
@@ -139,6 +240,15 @@ class ActionTest(unittest.TestCase):
         self.assertEqual(name, "github/codeql-action/upload-sarif")
         self.assertTrue(workflows.is_sha(ref), "pinned to a commit")
         self.assertIn("head.repo.fork", upload[0].get("if").text())
+
+    def test_changed_only_reads_the_diff_from_the_base_and_never_stops_the_job_for_it(self):
+        audit = workflows.steps(self.doc.get("runs"))[0].get("run").text()
+        self.assertIn('fetch --quiet --no-tags --depth=1 origin "$STILLOPEN_BASE_SHA"', audit)
+        self.assertIn('diff --unified=0 --no-color --relative "$STILLOPEN_BASE_SHA" HEAD', audit)
+        self.assertIn("::warning::", audit)
+        self.assertIn('--summary "$GITHUB_STEP_SUMMARY"', audit)
+        gate = workflows.steps(self.doc.get("runs"))[-1].get("run").text()
+        self.assertIn('--changed "$STILLOPEN_DIFF"', gate)
 
     def test_it_runs_the_scripts_that_exist(self):
         for script in re.findall(r"skills/stillopen/scripts/(\w+\.py)", self.text):

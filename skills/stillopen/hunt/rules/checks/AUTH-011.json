@@ -1,0 +1,55 @@
+{
+  "match": [
+    {
+      "mcp_method": "tools/call",
+      "route": "/api/mcp",
+      "status": 200,
+      "time": "2026-12-02T14:30:00Z",
+      "tool": "export_reports"
+    },
+    {
+      "mcp_method": "tools/call",
+      "route": "/api/mcp",
+      "status": 200,
+      "time": "2026-12-02T14:31:00Z",
+      "tool": "export_reports",
+      "user_id": null
+    }
+  ],
+  "no_match": [
+    {
+      "mcp_method": "tools/call",
+      "route": "/api/mcp",
+      "status": 200,
+      "time": "2026-12-02T14:32:00Z",
+      "tool": "export_reports",
+      "user_id": "user-1001"
+    },
+    {
+      "mcp_method": "tools/list",
+      "route": "/api/mcp",
+      "status": 200,
+      "time": "2026-12-02T14:33:00Z"
+    },
+    {
+      "mcp_method": "tools/call",
+      "route": "/api/mcp",
+      "status": 401,
+      "time": "2026-12-02T14:34:00Z",
+      "tool": "export_reports"
+    },
+    {
+      "mcp_method": "tools/call",
+      "route": "/api/reports",
+      "status": 200,
+      "time": "2026-12-02T14:35:00Z"
+    }
+  ],
+  "placeholders": {
+    "mcp_routes": [
+      "/api/mcp",
+      "/api/mcp/*"
+    ]
+  },
+  "source": "app"
+}

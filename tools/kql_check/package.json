@@ -1,0 +1,9 @@
+{
+  "name": "stillopen-kql-check",
+  "private": true,
+  "description": "Parses and type-checks siem/sentinel/stillopen.kql with Kusto.Language, Microsoft's KQL parser, against siem/sentinel/columns.json.",
+  "license": "MIT",
+  "dependencies": {
+    "@kusto/language-service-next": "12.4.1"
+  }
+}

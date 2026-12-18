@@ -3,3 +3,6 @@ __pycache__/
 .stillopen/
 demo/out/
 .denylist
+
+# The KQL checker's npm install (tools/kql_check).
+tools/kql_check/node_modules/
