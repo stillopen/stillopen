@@ -450,6 +450,39 @@ class FollowTest(unittest.TestCase):
         self.assertEqual(self.check({FLOW: (flow % "").replace("pull_request_target", "pull_request"),
                                      path: action % HEAD})["outcome"], "passed")
 
+    def test_self_repository_actions_and_workflows(self):
+        """`$/path`, GitHub's self-repository syntax, names an action or workflow in the workflow's own commit. It is
+        followed like `./path`, but after a checkout of the pull request it runs that code only through its steps,
+        which run in the workspace; a `./path` action there comes from the checkout itself."""
+        path = ".github/actions/pr-build/action.yml"
+        flow = ("name: pr\non: pull_request_target\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n"
+                "      - uses: actions/checkout@v4\n      - uses: $/.github/actions/pr-build\n")
+        action = ("name: pr build\nruns:\n  using: composite\n  steps:\n    - uses: actions/checkout@v4\n"
+                  "      with:\n        ref: %s\n    - run: npm ci\n      shell: bash\n")
+        result = self.check({FLOW: flow, path: action % HEAD})
+        self.assertEqual(where(result), [(path, 7)])
+        self.assertIn("runs the local action %s" % path, result["findings"][0]["trace"][1]["text"])
+        called = self.BUILD.replace("ref:\n        type", "sha:\n        type").replace("inputs.ref", "inputs.sha")
+        result = self.check({FLOW: self.CALLER % "$/.github/workflows/build.yml", ".github/workflows/build.yml": called})
+        self.assertEqual(where(result), [(".github/workflows/build.yml", 13)])
+        self.assertEqual(self.check({FLOW: self.CALLER % "$/.github/workflows/missing.yml"})["outcome"],
+                         "could_not_check")
+        notify = ".github/actions/notify/action.yml"
+        after = workflow("pull_request_target", checkout() + "      - uses: %s/.github/actions/notify\n")
+        echo = "name: notify\nruns:\n  using: composite\n  steps:\n    - run: echo built\n      shell: bash\n"
+        install = "name: notify\nruns:\n  using: composite\n  steps:\n    - run: pnpm install\n      shell: bash\n"
+        self.assertEqual(self.check({FLOW: after % "$", notify: echo})["outcome"], "passed")
+        self.assertEqual(self.check({FLOW: after % ".", notify: echo})["outcome"], "failed")
+        result = self.check({FLOW: after % "$", notify: install})
+        self.assertEqual(where(result), [(FLOW, 10)])
+        self.assertIn("$/.github/actions/notify, whose step runs pnpm install", result["findings"][0]["actually"])
+        self.assertEqual(result["findings"][0]["trace"][2]["location"]["line"], 11)
+        outer = ("name: outer\nruns:\n  using: composite\n  steps:\n    - uses: $/.github/actions/notify\n")
+        nested = {FLOW: after.replace("notify\n", "outer\n") % "$", ".github/actions/outer/action.yml": outer}
+        self.assertEqual(self.check(dict(nested, **{notify: install}))["outcome"], "failed")
+        self.assertEqual(self.check(dict(nested, **{notify: echo}))["outcome"], "passed")
+        self.assertEqual(self.check({FLOW: after % "$"})["outcome"], "passed", "an action the project lacks")
+
 
 class MoreShapesTest(unittest.TestCase):
     def outcome(self, text):

@@ -76,6 +76,8 @@ class UnpinnedTest(unittest.TestCase):
         self.assertFalse(ci_003.unpinned_ref("actions/checkout@v4"))
         self.assertFalse(ci_003.unpinned_ref("github/codeql-action/init@v3"))
         self.assertFalse(ci_003.unpinned_ref("./.github/actions/setup"))
+        self.assertFalse(ci_003.unpinned_ref("$/.github/actions/setup"), "GitHub's self-repository syntax")
+        self.assertFalse(ci_003.unpinned_ref("$/.github/workflows/build.yml"))
 
     def test_one_finding_per_file_naming_each(self):
         steps = "      - uses: some-org/a@v1\n      - uses: actions/checkout@v4\n      - uses: other/b@main\n"
@@ -186,6 +188,11 @@ class UnpinnedTest(unittest.TestCase):
         self.assertEqual(self.check(locked)["outcome"], "passed")
         other = {path: action, FLOW: caller, LOCK: lockfile({FLOW: ["some-org/b@v1"]})}
         self.assertEqual(where(self.check(other)), [(path, 5)])
+        self_repo = workflow("      - uses: $/.github/actions/a\n")
+        self.assertEqual(self.check({path: action, FLOW: self_repo,
+                                     LOCK: lockfile({FLOW: ["some-org/a@v1"]})})["outcome"], "passed",
+                         "a $/ action is followed to its callers like a ./ action")
+        self.assertEqual(where(self.check({FLOW: self_repo})), [], "and is not itself an unpinned action")
 
     def test_a_composite_action_counts_only_for_every_workflow_that_runs_it(self):
         """The lockfile locks per workflow: a composite action run by a workflow that is not onboarded, or by none,

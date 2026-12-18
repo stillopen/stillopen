@@ -4,7 +4,8 @@ GitHub expands `${{ ... }}` before the shell or script runs, so an expression th
 text an outsider controls (an issue or pull request title or body, a comment, a branch
 name, a commit message) becomes part of the command. Reported for `run:` steps and the
 `script:` input of actions/github-script, in workflows and in composite actions under
-.github/actions/ or run from a workflow (`uses: ./path`). The outsider fields are the ones GitHub's CodeQL treats as untrusted
+.github/actions/ or run from a workflow (`uses: ./path`, or `uses: $/path`, GitHub's
+self-repository syntax). The outsider fields are the ones GitHub's CodeQL treats as untrusted
 (github/codeql, actions/ql/lib/ext/config/untrusted_event_properties.json), read in
 property or index syntax (`github.event['issue']['title']`). The text also counts when it
 reaches the script through `${{ env.X }}`, `${{ matrix.X }}` or `${{ inputs.X }}`: an env
@@ -200,15 +201,14 @@ def _groups(doc, workflow):
 
 
 def _local_target(ctx, uses):
-    """The project file a `uses: ./...` runs: a reusable workflow, or a composite action's action.yml."""
-    uses = (uses or "").strip()
-    if not uses.startswith("./"):
+    """The project file a `uses: ./...` or `uses: $/...` runs: a reusable workflow, or a composite action's
+    action.yml."""
+    path = workflows.local_path(uses)
+    if path is None:
         return None
-    path = uses[2:].split("@", 1)[0].rstrip("/")
-    for candidate in (path, path + "/action.yml", path + "/action.yaml"):
-        if candidate in ctx.files:
-            return candidate
-    return None
+    if path in ctx.files:
+        return path
+    return workflows.local_action_file(ctx.files, uses)
 
 
 def _given_inputs(ctx, parsed):

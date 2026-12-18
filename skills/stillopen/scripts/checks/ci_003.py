@@ -100,7 +100,7 @@ def _make(ctx, spec, shape, rel, line, actually, steps, others=()):
 def unpinned_ref(uses):
     """True when a `uses:` value is a third-party action or image not pinned to an immutable version."""
     uses = (uses or "").strip()
-    if not uses or uses.startswith("./"):
+    if not uses or workflows.local_path(uses) is not None:
         return False
     if uses.startswith("docker://"):
         return "@sha256:" not in uses
@@ -185,15 +185,9 @@ def locked_commit(value):
 
 
 def _local_action(ctx, uses):
-    """The composite action file a local `uses: ./path` runs, when the project has it, else None."""
-    uses = (uses or "").strip()
-    if not uses.startswith("./"):
-        return None
-    for name in ("action.yml", "action.yaml"):
-        candidate = "%s/%s" % (uses[2:].rstrip("/"), name)
-        if candidate in ctx.files:
-            return candidate
-    return None
+    """The composite action file a local `uses: ./path` or `uses: $/path` runs, when the project has it, else
+    None."""
+    return workflows.local_action_file(ctx.files, uses)
 
 
 def _composite_users(ctx, parsed):

@@ -189,6 +189,22 @@ class ReferenceTest(unittest.TestCase):
         self.assertEqual(where(result), [(self.ACTION, 9)])
         self.assertIn("which holds github.event.issue.body", result["findings"][0]["actually"])
 
+    def test_self_repository_actions_and_workflows(self):
+        """`$/path`, GitHub's self-repository syntax, is followed like `./path`."""
+        call = "      - uses: $/.github/actions/greet\n        with:\n          title: ${{ github.event.issue.title }}\n"
+        result = self.check({FLOW: workflow(call), self.ACTION: self.GREET})
+        self.assertEqual(where(result), [(self.ACTION, 9)])
+        self.assertIn("inputs.title (which holds github.event.issue.title)", result["findings"][0]["actually"])
+        outside = call.replace("$/.github/actions/greet", "$/apps/greet")
+        self.assertEqual(where(self.check({FLOW: workflow(outside), "apps/greet/action.yml": self.GREET})),
+                         [("apps/greet/action.yml", 9)])
+        caller = ("name: bot\non: issues\njobs:\n  call:\n    uses: $/.github/workflows/greet.yml\n    with:\n"
+                  "      title: ${{ github.event.issue.title }}\n")
+        called = ("name: greet\non:\n  workflow_call:\n    inputs:\n      title:\n        type: string\njobs:\n"
+                  "  greet:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo \"${{ inputs.title }}\"\n")
+        self.assertEqual(where(self.check({FLOW: caller, ".github/workflows/greet.yml": called})),
+                         [(".github/workflows/greet.yml", 11)])
+
     def test_a_composite_action_outside_github_actions(self):
         call = "      - uses: ./actions/greet\n        with:\n          title: ${{ github.event.issue.title }}\n"
         result = self.check({FLOW: workflow(call), "actions/greet/action.yml": self.GREET})

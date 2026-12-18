@@ -25,7 +25,10 @@ An actor test against a bot (`github.actor == 'dependabot[bot]'`) is no approval
 can make Dependabot the actor of their own pull request. Local reusable workflows called
 from a privileged workflow, and local composite actions a job runs, are followed under the
 caller's triggers; a reusable workflow the project does not hold makes the result "could
-not check" when nothing else is found.
+not check" when nothing else is found. Local means `./path` or GitHub's self-repository
+`$/path`. A `./path` action after the checkout comes from the checked-out code, so running
+it runs that code; a `$/path` action comes from the workflow's own commit, so it counts
+only when one of its steps runs the checked-out code (a build in the workspace).
 """
 import re
 
@@ -172,15 +175,8 @@ def _with_env(head_pattern, nodes):
 
 
 def _local_action(ctx, uses):
-    """The composite action file a local `uses: ./path` runs, when the project has it, else None."""
-    uses = (uses or "").strip()
-    if not uses.startswith("./"):
-        return None
-    for name in ("action.yml", "action.yaml"):
-        candidate = "%s/%s" % (uses[2:].rstrip("/"), name)
-        if candidate in ctx.files:
-            return candidate
-    return None
+    """The composite action file a local `uses: ./path` or `uses: $/path` runs, when the project has it, else None."""
+    return workflows.local_action_file(ctx.files, uses)
 
 
 def _composites(ctx, spec, rel, job_id, job, events, head_pattern, entry_steps, secrets, unread, seen):
@@ -498,9 +494,9 @@ def _fails(tokens):
 
 def _called_workflow(ctx, uses):
     """The project file a job's `uses:` calls, or None when it is not a local workflow the project holds."""
-    if not uses.startswith("./.github/workflows/"):
+    rel = workflows.local_path(uses)
+    if rel is None or not rel.startswith(".github/workflows/"):
         return None
-    rel = uses[2:].split("@", 1)[0]
     return rel if rel in ctx.files else None
 
 
@@ -531,7 +527,7 @@ def _job(ctx, spec, rel, raw, job_id, job, events, head_pattern, entry_steps, se
         if fetched is None or approved(_condition(step), events):
             continue
         line, what, path, rest = fetched
-        runner = _runs_in(raw, step, rest) or _runs_it(raw, steps[index + 1:], path, job)
+        runner = _runs_in(raw, step, rest) or _runs_it(raw, steps[index + 1:], path, job, ctx)
         if runner is None or approved(_condition(runner[0]), events):
             continue
         runner_step, runner_line, runner_text = runner
@@ -624,17 +620,25 @@ def _command_inside(words, path):
     return False
 
 
-def _runs_it(raw, steps, path, job):
-    """(step, line, text) of the first later step that runs code from the checkout, else None."""
+def _runs_it(raw, steps, path, job, ctx=None, seen=frozenset()):
+    """(step, line, text) of the first later step that runs code from the checkout, else None.
+
+    A `./path` action under the checkout comes from it. A `$/path` action comes from the workflow's own commit, so
+    it runs the checkout only through its steps, which run in the job's workspace (ctx reads them)."""
     defaults = workflows.as_map(job.get("defaults"))
     default_dir = ""
     run_defaults = workflows.as_map(defaults.get("run")) if defaults is not None else None
     if run_defaults is not None and run_defaults.get("working-directory") is not None:
         default_dir = run_defaults.get("working-directory").text()
     for step in steps:
-        uses = step.get("uses").text() if step.get("uses") is not None else ""
+        uses = step.get("uses").text().strip() if step.get("uses") is not None else ""
         if uses.startswith("./") and (not path or _under(uses, path)):
             return step, step.key_line("uses"), "the local action %s" % uses
+        if uses.startswith("$/"):
+            inner = _self_action_runs(ctx, uses, path, seen)
+            if inner is not None:
+                return step, step.key_line("uses"), "the action %s, whose step runs %s" % (uses, inner)
+            continue
         name = workflows.uses_ref(uses)[0]
         if name == "docker/build-push-action":
             return step, step.key_line("uses"), "a Docker build of the checked-out code"
@@ -663,6 +667,23 @@ def _runs_it(raw, steps, path, job):
                 shown = text if "\n" not in text else " ".join(words)
                 return step, _line_in(raw, script.line, words[0]), shown
     return None
+
+
+def _self_action_runs(ctx, uses, path, seen):
+    """What a `$/path` composite action's steps run from the checkout (a command, or an action that runs it), or
+    None. Its file is the workflow's own, but its steps run in the job's workspace, after the checkout."""
+    action = _local_action(ctx, uses) if ctx is not None else None
+    if action is None or action in seen:
+        return None
+    raw = ctx.read(action)
+    try:
+        runs = workflows.as_map(workflows.load(raw).get("runs"))
+    except workflows.WorkflowError:
+        return None
+    if runs is None or runs.get("using") is None or runs.get("using").text().strip() != "composite":
+        return None
+    found = _runs_it(raw, workflows.steps(runs), path, runs, ctx, seen | {action})
+    return found[2] if found else None
 
 
 def _runs_code(words):

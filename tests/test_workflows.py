@@ -76,6 +76,51 @@ class ReaderTest(unittest.TestCase):
         self.assertEqual(job.get("if").text(), "github.event_name == 'push' && github.ref == 'refs/heads/main'")
         self.assertEqual(job.get("runs-on").text(), "ubuntu-latest")
 
+    def test_values_that_start_on_the_next_line(self):
+        """Shapes from real workflows the reader refused: a flow list with one item a line (`needs:` then `[`), and
+        a `run:` whose command starts on the line after it."""
+        doc = workflows.load(
+            "jobs:\n  b:\n    needs:\n      [\n        'a',\n        'c', # the last one\n      ]\n"
+            "    strategy:\n      matrix:\n        group:\n          [\n            1/12,\n            2/12,\n"
+            "          ]\n    with:\n      { ref: main }\n    if:\n      github.a == 'x' &&\n"
+            "      github.b == 'y'\n    name:\n      \"a: b\"\n    steps:\n      - run:\n"
+            "          grcov . -s . | sort --unique\n        shell: bash\n      - run: echo done\n")
+        job = workflows.jobs(doc)[0][1]
+        self.assertEqual(workflows.flow_items(job.get("needs").text()), ["a", "c"])
+        self.assertEqual(job.key_line("needs"), 3)
+        group = workflows.as_map(job.get("strategy")).get("matrix").get("group")
+        self.assertEqual([item.text() for item in workflows.parse_flow(group.text()).value], ["1/12", "2/12"])
+        self.assertEqual(workflows.as_map(job.get("with")).get("ref").text(), "main")
+        self.assertEqual(job.get("if").text(), "github.a == 'x' && github.b == 'y'")
+        self.assertEqual(job.get("name").text(), "a: b")
+        run, after = workflows.steps(job)
+        self.assertEqual(run.get("run").text(), "grcov . -s . | sort --unique")
+        self.assertEqual(run.get("run").line, 23)
+        self.assertEqual(run.get("shell").text(), "bash")
+        self.assertEqual(after.get("run").text(), "echo done")
+        on = workflows.load("on:\n  -\n    push\n  - issues\n")
+        self.assertEqual(list(workflows.triggers(on)), ["push", "issues"])
+        nested = workflows.load("jobs:\n  b:\n    runs-on:\n      labels: x\n")
+        self.assertEqual(workflows.jobs(nested)[0][1].get("runs-on").get("labels").text(), "x")
+        with self.assertRaises(workflows.WorkflowError) as caught:
+            workflows.load("jobs:\n  b:\n    needs:\n      [\n        *a,\n      ]\n")
+        self.assertEqual(caught.exception.line, 3)
+
+    def test_local_actions_and_workflows(self):
+        """`./path` and GitHub's self-repository `$/path` both name a file in the project."""
+        self.assertEqual([workflows.local_path(u) for u in (
+            "./.github/actions/build", "$/.github/actions/build/", " $/apps/bench ", "./",
+            "$/.github/workflows/x.yml", "actions/checkout@v4", "docker://alpine", "", None)],
+            [".github/actions/build", ".github/actions/build", "apps/bench", "", ".github/workflows/x.yml",
+             None, None, None, None])
+        files = [".github/actions/a/action.yml", ".github/actions/b/action.yaml", "action.yml"]
+        self.assertEqual(workflows.local_action_file(files, "$/.github/actions/a"), ".github/actions/a/action.yml")
+        self.assertEqual(workflows.local_action_file(files, "./.github/actions/b/"), ".github/actions/b/action.yaml")
+        self.assertEqual(workflows.local_action_file(files, "./"), "action.yml")
+        self.assertIsNone(workflows.local_action_file(files, "$/.github/actions/missing"))
+        self.assertIsNone(workflows.local_action_file(files, "some-org/a@v1"))
+        self.assertIsNone(workflows.action_owner("$/.github/actions/a"))
+
     def test_triggers_in_every_shape(self):
         self.assertEqual(list(workflows.triggers(workflows.load("on: push\njobs: {}\n"))), ["push"])
         self.assertEqual(list(workflows.triggers(workflows.load("on: [push, pull_request_target]\n"))),

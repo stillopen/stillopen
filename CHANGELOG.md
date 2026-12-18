@@ -5,7 +5,15 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-Nothing yet.
+### Fixed
+
+- **Workflow reader.** A list or a value that starts on the line after its key (`needs:` then `[` with one job a line,
+  or `run:` with the command on the next line) made the reader give up, so CI-001, CI-002 and CI-003 said "could not
+  check" for the whole file. Both are now read, joined over their lines as YAML does.
+- **Self-repository actions.** CI-001, CI-002 and CI-003 now follow actions and reusable workflows named with
+  GitHub's self-repository syntax (`uses: $/.github/actions/build`) as they follow `./` ones. CI-003 and SEC-002 no
+  longer count such an action as an unpinned third-party one. CI-001 treats it as the workflow's own code: after a
+  checkout of a pull request, it counts only when one of its steps runs the checked-out code.
 
 ## [0.1.0] - 2026-12-17
 

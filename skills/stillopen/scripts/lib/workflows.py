@@ -3,7 +3,10 @@
 It reads the block YAML workflows use: mappings, sequences (including `- key: value`
 items), plain and quoted scalars, and `|` and `>` block scalars. Flow collections
 (`[push, pull_request]`, `{ ref: main }`) are kept as their text, and tags are read as
-plain text, which is enough for the checks that use it.
+plain text, which is enough for the checks that use it. A flow collection or a plain or
+quoted scalar may start on the line after its key (`needs:` then `[` and one item a line,
+or `run:` then the command), and may go on over several lines: they are joined with
+spaces, as YAML folds them.
 
 Anchors and aliases, which GitHub Actions supports (`steps: &build` then `steps: *build`),
 are followed: an alias gives the anchored Node itself, with the anchor's line numbers.
@@ -95,6 +98,15 @@ def _flow_props(text):
             previous = ch
         k += 1
     return False
+
+
+def _starts_text(content):
+    """True when a line indented under a key with no value starts that value as text rather than as a block: a flow
+    collection (`[` on its own line) or a plain or quoted scalar (the command of a `run:`). A `- ` item, a key, an
+    anchor, alias, tag, block scalar header or complex key (`?`) is read as before."""
+    if content == "-" or content.startswith("- ") or content[:1] in "&*!|>?":
+        return False
+    return content[:1] in "[{" or not _KEY.match(content)
 
 
 def _scalar(text):
@@ -206,9 +218,24 @@ class _Reader:
             return Node("scalar", _scalar(" ".join(parts)), number)
         if self.i < len(self.lines):
             following = self.lines[self.i]
+            if following[1] > indent and _starts_text(following[2]):
+                return self.folded(indent, number)
             if following[1] > indent or (following[1] == indent and (following[2] == "-" or following[2].startswith("- "))):
                 return self.block(following[1])
         return Node("scalar", None, number)
+
+    def folded(self, indent, number):
+        """A flow collection or plain or quoted scalar that starts on the line after its key (or its `-`): every
+        line indented under it, joined with spaces. The Node keeps the key's line, as a value on the key's line
+        does."""
+        parts = []
+        while self.i < len(self.lines) and self.lines[self.i][1] > indent:
+            parts.append(self.lines[self.i][2])
+            self.i += 1
+        text = " ".join(parts)
+        if text[:1] in ("[", "{") and _flow_props(text):
+            raise WorkflowError("anchors and aliases inside a flow collection are not followed", number)
+        return Node("scalar", _scalar(text), number)
 
     def block_scalar(self, indent, number, header):
         style = header[0]
@@ -245,7 +272,9 @@ class _Reader:
             after = (anchor.group(2) or "") if anchor else stripped
             if not after:
                 self.i += 1
-                if self.i < len(self.lines) and self.lines[self.i][1] > indent:
+                if self.i < len(self.lines) and self.lines[self.i][1] > indent and _starts_text(self.lines[self.i][2]):
+                    items.append(self.folded(indent, number))
+                elif self.i < len(self.lines) and self.lines[self.i][1] > indent:
                     items.append(self.block(self.lines[self.i][1]))
                 else:
                     items.append(Node("scalar", None, number))
@@ -473,9 +502,34 @@ def secret_names(text):
 
 def action_owner(uses):
     """The owner of a `uses:` action ("actions" for actions/checkout@v4), or None for local and docker actions."""
-    if not uses or uses.startswith(("./", "docker://")):
+    if not uses or uses.startswith("docker://") or local_path(uses) is not None:
         return None
     return uses.split("/", 1)[0].lower()
+
+
+def local_path(uses):
+    """The project path of a local action or reusable workflow a `uses:` names, else None.
+
+    `./path` names it in the job's workspace, so a checkout before it changes what runs. `$/path` (GitHub's
+    self-repository syntax, July 2026) names it in the workflow's own repository at the commit that is running,
+    whatever the job checked out. Both give the same path: "./.github/actions/build" and "$/.github/actions/build"
+    give ".github/actions/build", and "./" gives "" (an action at the top of the repository)."""
+    uses = (uses or "").strip()
+    if not uses.startswith(("./", "$/")):
+        return None
+    return uses[2:].split("@", 1)[0].strip("/")
+
+
+def local_action_file(files, uses):
+    """The action.yml or action.yaml in files (a project's paths) that a local `uses:` runs, else None."""
+    path = local_path(uses)
+    if path is None:
+        return None
+    for name in ("action.yml", "action.yaml"):
+        candidate = "%s/%s" % (path, name) if path else name
+        if candidate in files:
+            return candidate
+    return None
 
 
 _PARTS = re.compile(r"&&|\|\||[;|&()`]")
