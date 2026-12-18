@@ -82,3 +82,24 @@
   .vx-fx-detail { padding: 18px 16px 22px; }
   .vx-sva { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* The attack path: the trace's steps as a row of nodes joined by arrows, wrapping on narrow screens. The steps that are
+   the flaw have an ink border; the impact is red. A node jumps to its step in the list below, which flashes. */
+.vx-trace-box { display: flex; flex-direction: column; gap: 20px; }
+.vx-path { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px 0; }
+.vx-node { display: flex; align-items: stretch; }
+.vx-node + .vx-node::before { content: "\2192"; align-self: center; font-family: var(--mono); color: var(--vx-dim);
+  padding: 0 8px; }
+.vx-node-btn { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 96px;
+  max-width: 230px; padding: 7px 10px; border: 1px solid var(--vx-line); border-radius: 4px; background: var(--vx-panel);
+  color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.vx-node-btn:hover { border-color: var(--vx-mid); }
+.vx-node-n { font-family: var(--mono); font-size: 10.5px; color: var(--vx-dim); }
+.vx-node-kind { font-size: 12.5px; font-weight: 500; }
+.vx-node-at { font-family: var(--mono); font-size: 11px; color: var(--vx-mid); overflow-wrap: anywhere; }
+.vx-node.is-bad .vx-node-btn { border-color: var(--vx-ink); }
+.vx-node.is-impact .vx-node-btn { border-color: var(--vx-hot); }
+.vx-node.is-impact .vx-node-kind { color: var(--vx-hot); }
+.vx-step.is-lit { animation: vx-lit 1.4s ease-out; }
+@keyframes vx-lit { from { background: color-mix(in srgb, var(--vx-hot) 12%, transparent); } to { background: transparent; } }
+@media (prefers-reduced-motion: reduce) { .vx-step.is-lit { animation: none; outline: 1px solid var(--vx-hot); } }

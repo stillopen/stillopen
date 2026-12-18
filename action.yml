@@ -1,0 +1,78 @@
+name: stillopen audit
+description: Security checks for SaaS apps on Next.js, Express or FastAPI with Supabase, Stripe and Vercel, as SARIF for code scanning.
+author: stillopen
+branding:
+  icon: shield
+  color: gray-dark
+
+inputs:
+  path:
+    description: The project to audit, relative to the workspace.
+    default: "."
+  baseline:
+    description: A baseline written by sarif.py --write-baseline. Findings in it are left out, so only new ones show.
+    default: ""
+  fail-on:
+    description: Fail the step when a finding left in is at this severity or worse (critical, high, medium or low). Empty never fails.
+    default: ""
+  upload:
+    description: Upload the SARIF to GitHub code scanning. The job needs `security-events write`; pull requests from forks never get it, so the upload is skipped there.
+    default: "true"
+  sarif-file:
+    description: Where to write the SARIF. Empty writes it under the runner's temporary folder.
+    default: ""
+
+outputs:
+  sarif:
+    description: The SARIF file.
+    value: ${{ steps.audit.outputs.sarif }}
+  findings:
+    description: How many findings the SARIF holds.
+    value: ${{ steps.audit.outputs.findings }}
+  report:
+    description: The audit's HTML report, which also has the findings with no file location.
+    value: ${{ steps.audit.outputs.report }}
+
+runs:
+  using: composite
+  steps:
+    # The audit reads the project's files and runs nothing from it. Inputs reach the script through the environment,
+    # never pasted into it.
+    - id: audit
+      shell: bash
+      env:
+        STILLOPEN_PATH: ${{ inputs.path }}
+        STILLOPEN_BASELINE: ${{ inputs.baseline }}
+        STILLOPEN_SARIF: ${{ inputs.sarif-file }}
+      run: |
+        set -euo pipefail
+        py=$(command -v python3 || command -v python)
+        scripts="$GITHUB_ACTION_PATH/skills/stillopen/scripts"
+        out="$RUNNER_TEMP/stillopen"
+        sarif="${STILLOPEN_SARIF:-$RUNNER_TEMP/stillopen.sarif}"
+        "$py" "$scripts/audit.py" --root "$STILLOPEN_PATH" --out "$out"
+        args=("$out/findings.json" --out "$sarif")
+        if [ -n "$STILLOPEN_BASELINE" ]; then args+=(--baseline "$STILLOPEN_BASELINE"); fi
+        "$py" "$scripts/sarif.py" "${args[@]}"
+        count=$("$py" -c 'import json, sys; print(len(json.load(open(sys.argv[1], encoding="utf-8"))["runs"][0]["results"]))' "$sarif")
+        {
+          echo "sarif=$sarif"
+          echo "findings=$count"
+          echo "report=$out/report.html"
+        } >> "$GITHUB_OUTPUT"
+    - if: inputs.upload == 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork)
+      uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+      with:
+        sarif_file: ${{ steps.audit.outputs.sarif }}
+        category: stillopen
+    - if: inputs.fail-on != ''
+      shell: bash
+      env:
+        STILLOPEN_BASELINE: ${{ inputs.baseline }}
+        STILLOPEN_FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        set -euo pipefail
+        py=$(command -v python3 || command -v python)
+        args=("$RUNNER_TEMP/stillopen/findings.json" --fail-on "$STILLOPEN_FAIL_ON")
+        if [ -n "$STILLOPEN_BASELINE" ]; then args+=(--baseline "$STILLOPEN_BASELINE"); fi
+        "$py" "$GITHUB_ACTION_PATH/skills/stillopen/scripts/sarif.py" "${args[@]}"

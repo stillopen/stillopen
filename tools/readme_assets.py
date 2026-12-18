@@ -27,8 +27,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SKILL = os.path.join(ROOT, "skills", "stillopen")
 OUT = os.path.join(ROOT, "docs", "assets")
 DEMO_OUT = os.path.join(ROOT, "demo", "out")
-for folder in (os.path.join(SKILL, "scripts"), os.path.join(ROOT, "tests"), os.path.join(ROOT, "demo")):
+for folder in (os.path.join(SKILL, "scripts"), os.path.join(ROOT, "tests"), os.path.join(ROOT, "demo"),
+               os.path.join(ROOT, "tools")):
     sys.path.insert(0, folder)
+
+import attack_catalog  # noqa: E402
 
 # GitHub's own page colours, so the images sit on the README as part of it.
 THEMES = {
@@ -346,57 +349,18 @@ def measured_alt():
 
 # ATT&CK coverage -------------------------------------------------------------------------------------------------
 
-# MITRE ATT&CK's enterprise tactics in the matrix's order, as the rules tag them and as ATT&CK names them.
-ATTACK_TACTICS = (
-    ("reconnaissance", "Reconnaissance"), ("resource-development", "Resource Development"),
-    ("initial-access", "Initial Access"), ("execution", "Execution"), ("persistence", "Persistence"),
-    ("privilege-escalation", "Privilege Escalation"), ("defense-evasion", "Defense Evasion"),
-    ("credential-access", "Credential Access"), ("discovery", "Discovery"), ("lateral-movement", "Lateral Movement"),
-    ("collection", "Collection"), ("command-and-control", "Command and Control"), ("exfiltration", "Exfiltration"),
-    ("impact", "Impact"),
-)
-# The techniques a bar may name: ATT&CK's name and the tactics it lists the technique under. A rule tagged with a
-# tactic and a technique names the technique on that tactic's bar only when ATT&CK lists it there.
-TECHNIQUES = {
-    "T1005": ("Data from Local System", ("collection",)),
-    "T1020": ("Automated Exfiltration", ("exfiltration",)),
-    "T1048": ("Exfiltration Over Alternative Protocol", ("exfiltration",)),
-    "T1059": ("Command and Scripting Interpreter", ("execution",)),
-    "T1068": ("Exploitation for Privilege Escalation", ("privilege-escalation",)),
-    "T1078": ("Valid Accounts", ("defense-evasion", "persistence", "privilege-escalation", "initial-access")),
-    "T1083": ("File and Directory Discovery", ("discovery",)),
-    "T1098": ("Account Manipulation", ("persistence", "privilege-escalation")),
-    "T1110": ("Brute Force", ("credential-access",)),
-    "T1136": ("Create Account", ("persistence",)),
-    "T1190": ("Exploit Public-Facing Application", ("initial-access",)),
-    "T1195": ("Supply Chain Compromise", ("initial-access",)),
-    "T1213": ("Data from Information Repositories", ("collection",)),
-    "T1526": ("Cloud Service Discovery", ("discovery",)),
-    "T1530": ("Data from Cloud Storage", ("collection",)),
-    "T1531": ("Account Access Removal", ("impact",)),
-    "T1550": ("Use Alternate Authentication Material", ("defense-evasion", "lateral-movement")),
-    "T1552": ("Unsecured Credentials", ("credential-access",)),
-    "T1556": ("Modify Authentication Process", ("credential-access", "defense-evasion", "persistence")),
-    "T1562": ("Impair Defenses", ("defense-evasion",)),
-    "T1565": ("Data Manipulation", ("impact",)),
-    "T1566": ("Phishing", ("initial-access",)),
-    "T1567": ("Exfiltration Over Web Service", ("exfiltration",)),
-    "T1584": ("Compromise Infrastructure", ("resource-development",)),
-    "T1585": ("Establish Accounts", ("resource-development",)),
-    "T1588": ("Obtain Capabilities", ("resource-development",)),
-    "T1589": ("Gather Victim Identity Information", ("reconnaissance",)),
-    "T1595": ("Active Scanning", ("reconnaissance",)),
-    "T1608": ("Stage Capabilities", ("resource-development",)),
-    "T1648": ("Serverless Execution", ("execution",)),
-    "T1657": ("Financial Theft", ("impact",)),
-}
-ATTACK_SIZE = (880, 548)
+# MITRE ATT&CK's enterprise tactics in the matrix's order, and the techniques a bar may name with their names and
+# the tactics ATT&CK lists them under (tools/attack_catalog.py). A rule tagged with a tactic and a technique
+# names the technique on that tactic's bar only when ATT&CK lists it there.
+ATTACK_TACTICS = attack_catalog.TACTICS
+TECHNIQUES = attack_catalog.TECHNIQUES
+ATTACK_SIZE = (880, 578)
 ATTACK_PLOT = (196, 416)                 # where 0 and ATTACK_SCALE rules fall
 ATTACK_SCALE, ATTACK_TICKS = 50, (0, 10, 20, 30, 40, 50)
 ATTACK_TOP, ATTACK_STEP, ATTACK_BAR = 64, 30, 14
 ATTACK_NAMES_AT = 464
-ATTACK_NOTE = ("A rule tagged with two tactics counts on both bars. Lateral movement and command and control happen "
-               "inside networks these logs do not see.")
+ATTACK_NOTE = ("A rule tagged with two tactics counts on both bars. Command and control happens inside networks "
+               "these logs do not see.")
 
 
 def attack_counts():

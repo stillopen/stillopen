@@ -5,12 +5,12 @@ description: Detects DROP POLICY. Dropping an ordinary (permissive) policy takes
 references:
     - https://supabase.com/docs/guides/database/postgres/postgres-log-config
     - https://www.postgresql.org/docs/current/sql-droppolicy.html
-    - https://attack.mitre.org/techniques/T1562/
+    - https://attack.mitre.org/techniques/T1685/
 author: stillopen
 date: 2026-12-07
 tags:
-    - attack.defense-evasion
-    - attack.t1562
+    - attack.defense-impairment
+    - attack.t1685
 logsource:
     product: supabase
     service: postgres

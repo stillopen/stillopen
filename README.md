@@ -46,6 +46,27 @@ Without Claude, the deterministic checks run on their own:
 python3 skills/stillopen/scripts/audit.py --root path/to/your-app
 ```
 
+In GitHub Actions, the repository's action runs the same checks and sends the findings to code scanning as SARIF, where they show in the Security tab and on the lines a pull request changes:
+
+```yaml
+permissions:
+  contents: read
+  security-events: write   # to upload to code scanning
+jobs:
+  stillopen:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: stillopen/stillopen@main   # pin it to a commit, as you would any action
+        with:
+          baseline: .stillopen-baseline.json   # optional: leave out the findings you already know
+          fail-on: high                        # optional: fail on a new finding this severe
+```
+
+It reads the code and runs nothing from it. `sarif.py` does the conversion on its own as well (`python3 skills/stillopen/scripts/sarif.py .stillopen/findings.json --out stillopen.sarif`); `--write-baseline .stillopen-baseline.json` records today's findings, so a check that is wrong about your code says so once, not on every pull request. Findings with no file location, such as provider settings, stay in the HTML report.
+
 To see a full report first, run the demo (on Windows, `py -3`):
 
 ```
@@ -224,11 +245,11 @@ Every rule carries its MITRE ATT&CK tactics and techniques:
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/attack-dark.png">
-    <img alt="205 Sigma rules by MITRE ATT&amp;CK tactic, 44 techniques in all: Reconnaissance 15 (T1595 Active Scanning, T1589 Gather Victim Identity Information); Resource Development 8 (T1584 Compromise Infrastructure, T1585 Establish Accounts); Initial Access 36 (T1190 Exploit Public-Facing Application, T1078 Valid Accounts); Execution 5 (T1059 Command and Scripting Interpreter, T1648 Serverless Execution); Persistence 38 (T1098 Account Manipulation, T1556 Modify Authentication Process); Privilege Escalation 8 (T1098 Account Manipulation, T1078 Valid Accounts); Defense Evasion 23 (T1562 Impair Defenses, T1556 Modify Authentication Process); Credential Access 33 (T1110 Brute Force, T1552 Unsecured Credentials); Discovery 7 (T1083 File and Directory Discovery, T1526 Cloud Service Discovery); Lateral Movement 0; Collection 15 (T1213 Data from Information Repositories, T1530 Data from Cloud Storage); Command and Control 0; Exfiltration 7 (T1567 Exfiltration Over Web Service, T1020 Automated Exfiltration); Impact 43 (T1657 Financial Theft, T1565 Data Manipulation). A rule tagged with two tactics counts on both bars. Lateral movement and command and control happen inside networks these logs do not see." src="docs/assets/attack-light.png" width="880">
+    <img alt="205 Sigma rules by MITRE ATT&amp;CK tactic, 45 techniques in all: Reconnaissance 15 (T1595 Active Scanning, T1589 Gather Victim Identity Information); Resource Development 8 (T1584 Compromise Infrastructure, T1585 Establish Accounts); Initial Access 36 (T1190 Exploit Public-Facing Application, T1078 Valid Accounts); Execution 5 (T1059 Command and Scripting Interpreter, T1648 Serverless Execution); Persistence 38 (T1098 Account Manipulation, T1556 Modify Authentication Process); Privilege Escalation 8 (T1098 Account Manipulation, T1078 Valid Accounts); Stealth 3 (T1070 Indicator Removal, T1078 Valid Accounts); Defense Impairment 16 (T1685 Disable or Modify Tools, T1556 Modify Authentication Process); Credential Access 33 (T1110 Brute Force, T1552 Unsecured Credentials); Discovery 7 (T1083 File and Directory Discovery, T1526 Cloud Service Discovery); Lateral Movement 4 (T1550 Use Alternate Authentication Material); Collection 15 (T1213 Data from Information Repositories, T1530 Data from Cloud Storage); Command and Control 0; Exfiltration 7 (T1567 Exfiltration Over Web Service, T1020 Automated Exfiltration); Impact 43 (T1657 Financial Theft, T1565 Data Manipulation). A rule tagged with two tactics counts on both bars. Command and control happens inside networks these logs do not see." src="docs/assets/attack-light.png" width="880">
   </picture>
 </p>
 
-`collect.py` fetches the logs with each provider's own CLI, read-only, and only after you agree to the plan it prints. [docs/detections.md](docs/detections.md) lists every rule with the logs it reads, its level, its ATT&CK techniques and what it needs from you.
+`collect.py` fetches the logs with each provider's own CLI, read-only, and only after you agree to the plan it prints. [docs/detections.md](docs/detections.md) lists every rule with the logs it reads, its level, its ATT&CK techniques and what it needs from you. The same coverage is a MITRE ATT&CK Navigator layer, [docs/attack-layer.json](docs/attack-layer.json), which scores each technique by the rules that look for it: [open it in ATT&CK Navigator](https://mitre-attack.github.io/attack-navigator/#layerURL=https%3A%2F%2Fraw.githubusercontent.com%2Fstillopen%2Fstillopen%2Fmain%2Fdocs%2Fattack-layer.json).
 
 <p align="center">
   <img alt="hunt.py on the demo logs: a timeline of hits by time, level, rule and source, including a burst of refused logins followed by a successful one, Stripe webhooks from outside Stripe, an anonymous client paging through a private table, and attack strings in URLs; then a summary by level, address and ATT&amp;CK tactic." src="docs/assets/terminal-hunt.png" width="880">

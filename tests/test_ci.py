@@ -51,6 +51,8 @@ class WorkflowTest(unittest.TestCase):
         uses = re.findall(r"uses: (\S+)", self.text)
         self.assertTrue(uses)
         for ref in uses:
+            if ref == "./":
+                continue    # the repository's own action, at the commit being tested
             self.assertRegex(ref, r"^[\w.-]+/[\w.-]+@[0-9a-f]{40}$")
         self.assertIn("persist-credentials: false", self.text)
 

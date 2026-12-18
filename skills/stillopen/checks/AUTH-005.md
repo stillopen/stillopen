@@ -78,7 +78,7 @@ references:
 author: stillopen
 date: 2026-12-04
 tags:
-    - attack.defense-evasion
+    - attack.lateral-movement
     - attack.t1550.001
 logsource:
     product: webapp

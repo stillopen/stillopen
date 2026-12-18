@@ -11,6 +11,8 @@ from fixtures import specs
 from lib import scan, version
 
 sys.path.insert(0, os.path.join(ROOT, "tools"))
+import attack_catalog  # noqa: E402
+import attack_layer  # noqa: E402
 import checks_table  # noqa: E402
 import detections_table  # noqa: E402
 import readme_assets  # noqa: E402
@@ -44,6 +46,60 @@ class DocsTest(unittest.TestCase):
         self.assertEqual(read("docs/detections.md"), detections_table.generate(),
                          "docs/detections.md is out of date: run py -3 tools/detections_table.py")
         self.assertIn("](detections.md)", read("docs/hunt.md"))
+
+    def test_the_attack_layer_is_current(self):
+        self.assertEqual(read("docs/attack-layer.json"), attack_layer.generate(),
+                         "docs/attack-layer.json is out of date: run py -3 tools/attack_layer.py")
+        self.assertIn("(%s)" % detections_table.NAVIGATOR_URL, read("docs/detections.md"))
+        self.assertTrue(detections_table.NAVIGATOR_URL.endswith(
+            "%2Fstillopen%2Fstillopen%2Fmain%2Fdocs%2Fattack-layer.json"))
+
+    def test_the_attack_layer_counts_every_tagged_rule(self):
+        """Navigator's layer format 4.5: a name, a domain, versions with layer 4.5 and navigator 4.9.0 or later, and
+        techniques that each have an id. A technique's score is the number of rules tagged with it or with one of
+        its sub-techniques, and its metadata names each of them."""
+        import json
+        layer = json.loads(read("docs/attack-layer.json"))
+        self.assertEqual((layer["domain"], layer["versions"]["layer"]), ("enterprise-attack", "4.5"))
+        self.assertTrue(layer["name"])
+        rules, _config = detections_table.load()
+        expected = {}
+        for rule in rules:
+            for technique_id, _link in detections_table.techniques(rule):
+                for counted in {technique_id.upper(), technique_id.upper().split(".", 1)[0]}:
+                    expected.setdefault(counted, set()).add(rule.key)
+        found = {item["techniqueID"]: item for item in layer["techniques"]}
+        self.assertEqual(set(found), set(expected))
+        for technique_id, keys in expected.items():
+            item = found[technique_id]
+            self.assertRegex(technique_id, r"^T\d{4}(\.\d{3})?$")
+            self.assertEqual(item["score"], len(keys), technique_id)
+            self.assertEqual({entry["name"] for entry in item["metadata"]}, keys, technique_id)
+            self.assertNotIn("tactic", item, "a tactic would hide the technique under its other tactics")
+        self.assertTrue(found["T1110"].get("showSubtechniques"), "T1110 has rules on its sub-techniques")
+        self.assertEqual(layer["versions"]["attack"], attack_catalog.ATTACK_VERSION.split(".")[0])
+
+    def test_rules_use_the_attack_version_of_the_catalog(self):
+        """Every ATT&CK tag a rule carries is in tools/attack_catalog.py (MITRE's data for its version), and the hunt's
+        own tactic list is the catalog's, in the matrix's order: a retired tactic or revoked technique (Defense
+        Evasion and T1562 before ATT&CK 20) fails here."""
+        from lib import hunt_summary
+        self.assertEqual(hunt_summary.TACTICS, tuple(key for key, _name in attack_catalog.TACTICS))
+        rules, _config = detections_table.load()
+        for rule in rules:
+            for tag in detections_table.tags(rule):
+                if not tag.startswith("attack."):
+                    continue
+                name = tag[len("attack."):]
+                found = hunt_summary.technique(tag)
+                with self.subTest(rule=rule.key, tag=tag):
+                    if found:
+                        self.assertIn(found[0], attack_catalog.TECHNIQUES)
+                    else:
+                        self.assertIn(name, hunt_summary.TACTICS)
+        for technique_id, (name, tactics) in attack_catalog.TECHNIQUES.items():
+            self.assertTrue(name and tactics, technique_id)
+            self.assertLessEqual(set(tactics), set(hunt_summary.TACTICS), technique_id)
 
     def test_the_detections_list_names_every_rule_once(self):
         from lib import hunt_rules

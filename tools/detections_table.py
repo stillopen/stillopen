@@ -19,6 +19,9 @@ from lib import hunt_rules, hunt_summary, logsources, paths  # noqa: E402
 from lib import spec as speclib  # noqa: E402
 
 OUT = os.path.join(ROOT, "docs", "detections.md")
+# The layer tools/attack_layer.py writes, opened in MITRE's hosted ATT&CK Navigator.
+NAVIGATOR_URL = ("https://mitre-attack.github.io/attack-navigator/#layerURL="
+                 "https%3A%2F%2Fraw.githubusercontent.com%2Fstillopen%2Fstillopen%2Fmain%2Fdocs%2Fattack-layer.json")
 LEVELS = {"informational": "Info", "low": "Low", "medium": "Medium", "high": "High", "critical": "Critical"}
 ORIGINS = (("pack", "The hunt pack"), ("check", "Check rules"))
 # Fields that only appear when something beyond the defaults is turned on.
@@ -140,6 +143,10 @@ def generate():
         "so for that rule (not run, no logs, or the fields it never saw) rather than calling it quiet." % (
             len(rules), sum(1 for rule in rules if rule.origin == "pack"),
             sum(1 for rule in rules if rule.origin == "check")),
+        "",
+        "The same coverage as a MITRE ATT&CK Navigator layer: [attack-layer.json](attack-layer.json) (written by "
+        "`tools/attack_layer.py`), which you can [open in ATT&CK Navigator](%s) or load into your own copy. Each "
+        "technique's score is the number of rules that look for it, and its tooltip names them." % NAVIGATOR_URL,
     ]
     for origin, title in ORIGINS:
         mine = sorted((rule for rule in rules if rule.origin == origin), key=lambda rule: rule.key)

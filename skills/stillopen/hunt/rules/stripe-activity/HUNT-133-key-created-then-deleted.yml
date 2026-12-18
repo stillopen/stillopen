@@ -9,7 +9,7 @@ references:
 author: stillopen
 date: 2026-12-07
 tags:
-    - attack.defense-evasion
+    - attack.stealth
     - attack.t1070
     - attack.persistence
     - attack.t1098.001

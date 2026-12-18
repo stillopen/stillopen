@@ -15,7 +15,7 @@
   .vx-panel::before, .vx-panel::after { content: none; }
   .vx-ticks i, .vx-col, .vx-col i, .vx-hbar-track, .vx-hbar-track i, .vx-legend i, .vx-signs.vx-hot::before {
     -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-  .vx-card, .vx-box, .vx-step, .vx-sva-cell, .vx-area, .artifact, .vx-table tr, .vx-count { break-inside: avoid; }
+  .vx-card, .vx-box, .vx-step, .vx-sva-cell, .vx-area, .artifact, .vx-table tr, .vx-count, .vx-node { break-inside: avoid; }
   a { text-decoration: none; }
   .code { white-space: pre-wrap; overflow: visible; }
 

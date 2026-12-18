@@ -5,12 +5,12 @@ description: Detects ALTER TABLE ... DISABLE ROW LEVEL SECURITY, with comments a
 references:
     - https://supabase.com/docs/guides/database/postgres/postgres-log-config
     - https://supabase.com/docs/guides/database/postgres/row-level-security
-    - https://attack.mitre.org/techniques/T1562/
+    - https://attack.mitre.org/techniques/T1685/
 author: stillopen
 date: 2026-12-07
 tags:
-    - attack.defense-evasion
-    - attack.t1562
+    - attack.defense-impairment
+    - attack.t1685
 logsource:
     product: supabase
     service: postgres

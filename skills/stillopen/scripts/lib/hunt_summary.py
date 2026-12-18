@@ -28,10 +28,11 @@ ENTITY_FIELDS = (
     ("customer", ("customer",)),
 )
 ENTITY_KINDS = tuple(kind for kind, _fields in ENTITY_FIELDS)
-# MITRE ATT&CK Enterprise tactics, as Sigma tags name them.
+# MITRE ATT&CK Enterprise tactics, as Sigma tags name them, in the matrix's order as of ATT&CK 20, which split
+# Defense Evasion into Stealth and Defense Impairment.
 TACTICS = ("reconnaissance", "resource-development", "initial-access", "execution", "persistence",
-           "privilege-escalation", "defense-evasion", "credential-access", "discovery", "lateral-movement",
-           "collection", "command-and-control", "exfiltration", "impact")
+           "privilege-escalation", "stealth", "defense-impairment", "credential-access", "discovery",
+           "lateral-movement", "collection", "command-and-control", "exfiltration", "impact")
 _TECHNIQUE = re.compile(r"^attack\.(t[0-9]{4})(?:\.([0-9]{3}))?$", re.I)
 _RANK = {level: rank for rank, level in enumerate(sigma.LEVELS)}
 _SEVERE_FIRST = tuple(reversed(sigma.LEVELS))

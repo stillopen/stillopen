@@ -4,12 +4,12 @@ status: experimental
 description: Detects a repository webhook whose insecure_ssl setting is on, so GitHub sends pushes and other events without checking the receiving server's certificate. Anyone in the path can read or change them.
 references:
     - https://docs.github.com/en/rest/repos/webhooks
-    - https://attack.mitre.org/techniques/T1562/
+    - https://attack.mitre.org/techniques/T1685/
 author: stillopen
 date: 2026-12-07
 tags:
-    - attack.defense-evasion
-    - attack.t1562
+    - attack.defense-impairment
+    - attack.t1685
 logsource:
     product: github
     service: events

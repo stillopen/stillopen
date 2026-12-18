@@ -197,11 +197,54 @@
 
   SO.searched = searched;
 
+  function isBad(step) {
+    return step.verdict === "unsafe" || step.kind === "flaw" || step.kind === "missing";
+  }
+
+  /* Where a step happens, short enough for a node: a file's name and line, a setting's name, a request's method and
+     path. The full place is in the step below. */
+  function shortPlace(loc) {
+    if (!loc || !loc.path) return "";
+    if (loc.source === "file") {
+      var name = loc.path.split("/").pop();
+      return loc.line ? name + ":" + loc.line : name;
+    }
+    var text = loc.path.split("?")[0];
+    return text.length > 38 ? text.slice(0, 37) + "\u2026" : text;
+  }
+
+  /* The trace as a path: one node a step, in order from where an attacker comes in to what it lets them do. The steps
+     that are the flaw are marked, and the impact stands out. A node jumps to its step in the list below. */
+  function attackPath(f, list) {
+    var row = SO.el("ol", "vx-path");
+    row.setAttribute("aria-label", "Attack path, " + f.trace.length + (f.trace.length === 1 ? " step" : " steps"));
+    f.trace.forEach(function (step, i) {
+      var kind = (SO.STEP_KINDS && SO.STEP_KINDS[step.kind]) || {label: step.kind};
+      var node = SO.el("li", "vx-node" + (isBad(step) ? " is-bad" : "") + (step.kind === "impact" ? " is-impact" : ""));
+      var jump = SO.el("button", "vx-node-btn");
+      jump.type = "button";
+      jump.title = SO.shown(step.text);
+      SO.add(jump, SO.el("span", "vx-node-n", vx.pad(i + 1)), SO.el("span", "vx-node-kind", kind.label),
+             shortPlace(step.location) ? SO.el("span", "vx-node-at", shortPlace(step.location)) : null);
+      jump.addEventListener("click", function () {
+        var target = list.children[i];
+        if (!target) return;
+        target.scrollIntoView({block: "nearest"});
+        target.classList.remove("is-lit");
+        void target.offsetWidth;
+        target.classList.add("is-lit");
+      });
+      node.appendChild(jump);
+      row.appendChild(node);
+    });
+    return row;
+  }
+
   function trace(f) {
     var list = SO.el("ol", "vx-trace");
     f.trace.forEach(function (step, i) {
       var kind = (SO.STEP_KINDS && SO.STEP_KINDS[step.kind]) || {label: step.kind};
-      var bad = step.verdict === "unsafe" || step.kind === "flaw" || step.kind === "missing";
+      var bad = isBad(step);
       var item = SO.el("li", "vx-step" + (bad ? " is-bad" : ""));
       var head = SO.el("div", "vx-step-head");
       SO.add(head, SO.el("span", "vx-step-n", vx.pad(i + 1)),
@@ -214,7 +257,7 @@
       if (step.kind === "missing" && step.searched.length) item.appendChild(searched(step));
       list.appendChild(item);
     });
-    return list;
+    return f.trace.length > 1 ? SO.add(SO.el("div", "vx-trace-box"), attackPath(f, list), list) : list;
   }
 
   function exploit(f) {
@@ -399,7 +442,10 @@
       return R.findings.every(function (f) {
         var box = SO.findingDetail(f);
         var broken = f.broken_step >= 1 && f.broken_step <= f.exploit_path.length ? 1 : 0;
+        var nodes = box.querySelectorAll(".vx-node");
         return box.querySelectorAll(".vx-step").length === f.trace.length &&
+          nodes.length === (f.trace.length > 1 ? f.trace.length : 0) &&
+          box.querySelectorAll(".vx-node.is-bad").length === (f.trace.length > 1 ? f.trace.filter(isBad).length : 0) &&
           box.querySelectorAll(".vx-broken").length === broken &&
           box.querySelectorAll("h3").length === 9;
       });

@@ -99,6 +99,7 @@ Then offer to:
 - **open the report.** It works offline and needs no server.
 - **explain a finding.** `findings.json` holds each one's risk, what should happen and what does, the trace with files and lines, the exploit path, the fix with a diff, and how to detect it.
 - **fix a finding.** One at a time, only when the user asks. Then run the audit again to confirm.
+- **use the findings in CI or a SARIF tool.** `python3 "SKILL_DIR/scripts/sarif.py" .stillopen/findings.json --out .stillopen/stillopen.sarif` writes the findings that have a file location as SARIF 2.1.0, for GitHub code scanning. Adding `--write-baseline .stillopen-baseline.json` records them, and a later run with `--baseline .stillopen-baseline.json` leaves them out, so only new findings show. In GitHub Actions, the repository's own action (`uses: stillopen/stillopen@<commit>`) does both and uploads.
 
 If `audit.py` printed the `.gitignore` tip, suggest adding `.stillopen/` to `.gitignore`. The report names files and lines, so it should not be committed.
 

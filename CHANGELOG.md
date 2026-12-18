@@ -5,6 +5,32 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **ATT&CK Navigator layer.** `docs/attack-layer.json`, written by `tools/attack_layer.py`, scores each ATT&CK technique
+  by the rules that look for it and names them in its tooltip. `docs/detections.md` and the README link to it opened
+  in MITRE's hosted Navigator. A test keeps it current.
+- **SARIF and a baseline.** `sarif.py` turns `findings.json` into SARIF 2.1.0 for GitHub code scanning: a rule a
+  check, from its document, with its CWEs and a security-severity; a result a finding with a file location, with a
+  fingerprint that follows the code when lines move and its trace as a code flow. `--write-baseline` records the
+  findings already known and `--baseline` leaves them out, so a check that is wrong about your code says so once;
+  `--fail-on` exits 1 on a new finding that severe. Findings with no file location stay in the HTML report.
+- **GitHub Action.** `action.yml` runs the audit and `sarif.py` and uploads the SARIF to code scanning (not on pull
+  requests from forks, which GitHub gives no permission to upload). Its inputs reach the scripts through the
+  environment. CI runs it on the demo's vulnerable app.
+- **Attack path in the report.** A finding's trace opens with its steps drawn as a path, from where an attacker
+  comes in to what it lets them do: the flaw steps marked, the impact in red, each with its file and line, and each
+  a button to its step in the list below.
+
+### Changed
+
+- **ATT&CK 20.** The rules follow ATT&CK Enterprise 20.1, which split Defense Evasion into Stealth and Defense
+  Impairment and revoked T1562. 23 rules were retagged: T1562 became T1685 (Disable or Modify Tools), T1562.007 became
+  T1686.001 (Cloud Firewall), as ATT&CK's revocations say; second-factor changes moved to Defense Impairment; valid
+  accounts, indicator removal and the replayed Stripe event to Stealth; reused tokens (T1550.001) to Lateral Movement,
+  the only tactic ATT&CK 20 lists that technique under. `tools/attack_catalog.py` holds the version, the tactics and
+  every technique the rules use, from MITRE's STIX data, and a test fails when a rule uses one it does not hold.
+
 ### Fixed
 
 - **Workflow reader.** A list or a value that starts on the line after its key (`needs:` then `[` with one job a line,
