@@ -23,7 +23,7 @@ stillopen looks for flaws specific to this stack: authorization decided on the c
 | Log hunting | 206 Sigma rules run over Supabase, Vercel, Stripe, GitHub, web server and application logs. |
 | Reporting | `findings.json` and one offline HTML report, with traces, live evidence, remediation and detections. |
 
-**Status: pre-release (0.1.0).** Expect false positives and gaps. On public repositories the checks were never tuned against, about 40% of findings have been true so far, and the route checks (AUTH-008, APP-003 and PW-011) about 6%: read their findings as leads. The measurements are at [stillopen.github.io](https://stillopen.github.io). Please [report false positives](https://github.com/stillopen/stillopen/issues/new/choose) you find.
+**Status: pre-release (0.2.0).** Expect false positives and gaps. On public repositories the checks were never tuned against, about 40% of findings have been true so far, and the route checks (AUTH-008, APP-003 and PW-011) about 6%: read their findings as leads. The measurements are at [stillopen.github.io](https://stillopen.github.io). Please [report false positives](https://github.com/stillopen/stillopen/issues/new/choose) you find.
 
 [Quick start](#quick-start) · [Coverage](#coverage) · [Measured on public code](#measured-on-public-code) · [How an audit runs](#how-an-audit-runs) · [Live verification](#live-verification) · [Log hunting](#log-hunting) · [Report](#report) · [Safety](#safety) · [Scope and limitations](#scope-and-limitations)
 
@@ -256,7 +256,7 @@ Every rule carries its MITRE ATT&CK tactics and techniques:
   <img alt="hunt.py on the demo logs: a timeline of hits by time, level, rule and source, including a burst of refused logins followed by a successful one, Stripe webhooks from outside Stripe, an anonymous client paging through a private table, and attack strings in URLs; then a summary by level, address and ATT&amp;CK tactic." src="docs/assets/terminal-hunt.png" width="880">
 </p>
 
-Output: a timeline in the terminal, a summary by level, day, address, account and ATT&CK tactic, CSV and JSONL timelines in five profiles (Timesketch's among them), and the hits in the report. `hunt.py metrics`, `logins`, `pivot`, `search`, `export` and `rules` help follow a lead, and rule filters choose what runs. See [docs/hunt.md](docs/hunt.md).
+Output: a timeline in the terminal, a summary by level, day, address, account and ATT&CK tactic, CSV and JSONL timelines in five profiles (Timesketch's among them), and the hits in the report. `hunt.py metrics`, `logins`, `pivot`, `search`, `export` and `rules` help follow a lead, `hunt.py layer` draws a hunt's hits as an ATT&CK Navigator layer to open beside the coverage one, and rule filters choose what runs. See [docs/hunt.md](docs/hunt.md).
 
 The rules also run in a SIEM. [siem/](siem/README.md) holds them as Splunk saved searches (205 of 206), KQL for Microsoft Sentinel (203) and ES|QL for Elastic (148), written by `tools/siem_queries.py` with pySigma's converters. They read the events `hunt.py export` writes, under the field names the hunt itself reads; siem/README.md lists each rule a converter cannot express, and why, and where a SIEM compares values differently.
 

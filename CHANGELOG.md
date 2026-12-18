@@ -5,6 +5,10 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-18
+
+Version `0.2.0`. Still a pre-release: expect false positives and gaps.
+
 ### Added
 
 - **AUTH-011: MCP servers that run their tools for callers without a key.** 58 checks now. mcp-handler's
@@ -37,6 +41,9 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   with a place, or a step of their trace, on a line the pull request adds or edits; when the base branch cannot be
   fetched, every finding counts and the run says so. `sarif.py` does the same with `--summary`, `--link` and
   `--changed`. Text from the repository is escaped, so a file name cannot add a link or HTML to the page.
+- **A hunt as a Navigator layer.** `hunt.py layer hunt.json --out FILE` writes the techniques of the rules that
+  fired, scored by their hits, with the rules in each tooltip and no value from the logs, to open in ATT&CK
+  Navigator beside the coverage layer.
 - **ATT&CK Navigator layer.** `docs/attack-layer.json`, written by `tools/attack_layer.py`, scores each ATT&CK technique
   by the rules that look for it and names them in its tooltip. `docs/detections.md` and the README link to it opened
   in MITRE's hosted Navigator. A test keeps it current.
@@ -154,5 +161,6 @@ false positives and gaps.
   the route checks (AUTH-008, APP-003 and PW-011) about 6%. The verdicts are drafts by Claude, not yet confirmed by
   a person. The results are at [stillopen.github.io](https://stillopen.github.io).
 
-[Unreleased]: https://github.com/stillopen/stillopen/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/stillopen/stillopen/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/stillopen/stillopen/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/stillopen/stillopen/releases/tag/v0.1.0

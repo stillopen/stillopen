@@ -6,6 +6,7 @@ logins  Supabase sign-ins per account and per address, worked and refused.
 pivot   the addresses, accounts, user agents, hosts and customers in a hunt's hits.
 search  every record holding keywords, a regular expression or field values.
 export  every record in the hunt's own field names, as JSON Lines a SIEM can ingest (siem/ holds the rules for it).
+layer   a hunt.json's hits as an ATT&CK Navigator layer, techniques scored by the hits of the rules that look for them.
 Each command reads local files only, prints a table, and with --json FILE writes the
 same as JSON. Nothing is written through a link (lib.outfile): the command stops and says why.
 """
@@ -20,7 +21,7 @@ from lib import hunt_rules, hunt_summary, logsources, outfile, paths, redact, si
 from lib.timeparse import iso, parse_bound
 from lib import spec as speclib
 
-COMMANDS = ("scan", "rules", "metrics", "logins", "pivot", "search", "export")
+COMMANDS = ("scan", "rules", "metrics", "logins", "pivot", "search", "export", "layer")
 NOT_LOADED_BY_DEFAULT = sigma.SKIPPED_STATUSES
 
 
@@ -654,10 +655,34 @@ def export_command(argv, stdout):
     return 0
 
 
+def layer_command(argv, stdout):
+    parser = argparse.ArgumentParser(prog="hunt.py layer", description="Write a hunt's hits as an ATT&CK Navigator "
+                                                                       "layer.")
+    parser.add_argument("hunt", help="a hunt.json that hunt.py wrote")
+    parser.add_argument("--out", required=True, help="the layer file to write")
+    parser.add_argument("--name", default="stillopen hunt", help="the layer's name in Navigator")
+    args = parser.parse_args(argv)
+    try:
+        from lib import jsonio, navigator
+        result = jsonio.load(args.hunt)
+    except (OSError, ValueError) as exc:
+        stdout.write("Layer failed: cannot read %s (%s)\n" % (terminal.safe(args.hunt), terminal.safe(exc)))
+        return 1
+    if not isinstance(result, dict) or not isinstance(result.get("rules"), list):
+        stdout.write("Layer failed: %s is not a hunt.json\n" % terminal.safe(args.hunt))
+        return 1
+    data = navigator.layer(result, args.name)
+    _write_json(args.out, data)
+    count = len(data["techniques"])
+    stdout.write("Wrote %d technique%s to %s. Open it in ATT&CK Navigator: Open Existing Layer, then Upload from "
+                 "local.\n" % (count, "" if count == 1 else "s", terminal.safe(args.out)))
+    return 0
+
+
 def run(command, argv, stdout):
     try:
         return {"rules": rules_command, "metrics": metrics_command, "logins": logins_command, "pivot": pivot_command,
-                "search": search_command, "export": export_command}[command](argv, stdout)
+                "search": search_command, "export": export_command, "layer": layer_command}[command](argv, stdout)
     except outfile.LinkedOutput as exc:
         stdout.write("%s failed: %s\n" % (command.capitalize(), terminal.safe(exc)))
         return 1

@@ -4,7 +4,7 @@ description: Security audit for your own SaaS codebase, covering paywall, paymen
 license: MIT
 compatibility: Needs Python 3.9 or later and nothing else. Reading provider settings and DNS records, live probes and log collection need network access, and provider settings and logs need the provider's own CLI; the code audit works offline.
 metadata:
-  version: 0.1.0
+  version: 0.2.0
 ---
 
 # stillopen
