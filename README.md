@@ -258,6 +258,8 @@ Every rule carries its MITRE ATT&CK tactics and techniques:
 
 Output: a timeline in the terminal, a summary by level, day, address, account and ATT&CK tactic, CSV and JSONL timelines in five profiles (Timesketch's among them), and the hits in the report. `hunt.py metrics`, `logins`, `pivot`, `search`, `export` and `rules` help follow a lead, `hunt.py layer` draws a hunt's hits as an ATT&CK Navigator layer to open beside the coverage one, and rule filters choose what runs. See [docs/hunt.md](docs/hunt.md).
 
+To keep watching, `watch.py` reads your Supabase, Vercel, Stripe and GitHub logs every few minutes through the same read-only CLIs, runs the rules over the recent days, sends a desktop notification for each new hit at or above a level, and shows a dashboard at 127.0.0.1 with the hours it read and the hours a provider may have dropped before it could. It runs on your own computer and stores no token. See [docs/watch.md](docs/watch.md).
+
 The rules also run in a SIEM. [siem/](siem/README.md) holds them as Splunk saved searches (205 of 206), KQL for Microsoft Sentinel (203) and ES|QL for Elastic (148), written by `tools/siem_queries.py` with pySigma's converters. They read the events `hunt.py export` writes, under the field names the hunt itself reads; siem/README.md lists each rule a converter cannot express, and why, and where a SIEM compares values differently.
 
 ## Report

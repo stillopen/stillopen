@@ -66,6 +66,8 @@ same blocks are in `hunt.json` under `summary`, and on the report's Log hunt pag
 | `all` | verbose, plus the first event's fields as JSON |
 | `timesketch` | `message`, `datetime` and `timestamp_desc`, which Timesketch imports, with level, rule, title, source, tactics, techniques and evidence |
 
+To run the rules continuously on your own computer, see [Watching your logs](watch.md).
+
 ## Other commands
 
 Each reads local files only and prints a table; `--json FILE` writes the same as JSON (`export` writes a file only).

@@ -5,6 +5,17 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **watch.py.** Keeps reading Supabase, Vercel, Stripe and GitHub logs every few minutes through the read-only CLI
+  commands of `collect.py`, each read from where the last stopped, and runs the rules over a rolling window of the
+  recent days, so correlations hold across reads. Each new hit at or above `--alert` brings one desktop
+  notification, its text passed through the environment, never into a command; the first read only shows. A
+  dashboard at 127.0.0.1, at a secret link and refusing other host names, shows the hits, mutes rules, and names
+  for each log the hours it read, failed reads, and the hours a provider may have dropped before a read, from
+  each plan's retention (`--supabase-plan`, `--vercel-plan`; the shortest when not given). No token is stored:
+  each CLI keeps its own login. See [docs/watch.md](docs/watch.md).
+
 ## [0.2.0] - 2026-12-18
 
 Version `0.2.0`. Still a pre-release: expect false positives and gaps.
