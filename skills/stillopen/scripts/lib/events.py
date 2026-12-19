@@ -769,6 +769,21 @@ def _workspaces(ctx):
     return found
 
 
+def workspaces(ctx):
+    """{package name: folder} for the project's own packages below its root (node_modules aside)."""
+    return _workspaces(ctx)
+
+
+def package_data(ctx, path):
+    """The parsed package.json at a project path, else None."""
+    return next((data for found, data in _package_files(ctx) if found == path), None)
+
+
+def file_set(ctx):
+    """The project's files, as a frozenset."""
+    return _file_set(ctx)
+
+
 def _declared_package(ctx, module):
     """True when a package.json of the project lists the package a module belongs to."""
     parts = module.split("/")

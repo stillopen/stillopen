@@ -15,8 +15,9 @@ and imported helpers whose name says they change data. Logging calls do not coun
 A change is left out when every request that reaches it has passed a check that a GET from a
 link, a preview, a crawler or another site cannot pass (_behind_a_check), on its path from the
 route: a secret the request carries in a header (routedata.js_secret_gated: a scheduler's Bearer CRON_SECRET,
-checked before the change and failing the request), a Stripe webhook's signature check, or Supabase's exchange of a
-sign-in code for a session
+checked before the change and failing the request), an OAuth callback's match of the state in its query with the one
+the app stored in a cookie when the sign-in began (routedata.js_state_gated, py_state_gated), a Stripe webhook's
+signature check, or Supabase's exchange of a sign-in code for a session
 (lib.routedata.guarded: on every path before the change, and stopping it when it fails), or
 NextAuth's signIn callback, which runs only while a sign-in completes. One finding per route, at
 its first change: high confidence when the change is in the route's own code, medium when it is in
@@ -186,6 +187,9 @@ def _behind_a_check(ctx, item, checks):
             continue
         if not rel.endswith(".py") and isinstance(at, int) and routedata.js_secret_gated(ctx, rel, at):
             return True     # a scheduler's secret in a header, which a link cannot send
+        if (routedata.py_state_gated(ctx, rel, at) if rel.endswith(".py")
+                else isinstance(at, int) and routedata.js_state_gated(ctx, rel, at)):
+            return True     # an OAuth callback's state matched with the cookie set when this browser began
         if auth and _in_sign_in_callback(ctx, rel, at):
             return True
         for js_guard, py_guard, js_throws, py_throws in present:
@@ -402,9 +406,10 @@ def _sql_use_assignment(words):
     return bool(_USE_COUNTER.match(name)) and value in ((name, "+", "1"), ("coalesce", "(", name, ",", "0", ")", "+", "1"))
 
 
-def _js_members(tokens, match, a, b):
+def _js_members(tokens, match, a, b, shorthand=False):
     """[(key, (start, end))] of the object literal at tokens[a:b] (parentheses and casts stripped); a spread, a
-    computed key or a method gives the key None, a shorthand the span None. None when it is not an object literal."""
+    computed key or a method gives the key None, a shorthand the span None (with shorthand, the span of its name,
+    which is its value: { userId }). None when it is not an object literal."""
     a, b = routedata._js_strip(tokens, match, a, b)
     if a >= b or not jslex.is_punct(tokens[a], "{") or match.get(a) != b - 1:
         return None
@@ -416,7 +421,7 @@ def _js_members(tokens, match, a, b):
         if token.kind in ("name", "str") and k + 1 < stop and jslex.is_punct(tokens[k + 1], ":"):
             members.append((token.value, (k + 2, stop)))
         elif token.kind == "name" and k + 1 == stop:
-            members.append((token.value, None))
+            members.append((token.value, (k, k + 1) if shorthand else None))
         elif stop > k:
             members.append((None, None))
         k = stop + 1
@@ -789,16 +794,21 @@ def _creates_if_missing(ctx, item):
     early makes what the app would make anyway, as resolveAppUser(session.githubId) does for the caller's own users
     row. One of:
 
-    - a Supabase or Prisma lookup on the same table, by a key, then an if that leaves the function when it found a
-      row (`if (existing) return existing;`), then the create, which writes that key with the same value;
+    - a Supabase, Prisma or Drizzle lookup on the same table, by a key, then an if that leaves the function when it
+      found a row (`if (existing) return existing;`), or an if that holds only when it found none and holds the
+      create (`if (!existing) { ... }`), the create writing that key with the same value (a Drizzle lookup is
+      `select().from(table).where(eq(table.column, value))` or `query.table.findFirst`);
     - a Prisma upsert whose update is empty (`update: {}`), which changes nothing in a row that exists;
-    - a Supabase upsert with `ignoreDuplicates: true`, which leaves a row that exists alone.
+    - a Supabase upsert with `ignoreDuplicates: true`, or a Drizzle insert with `.onConflictDoNothing()`, which leaves
+      a row that exists alone.
 
     No value it writes, and no key the lookup uses, may come from the request (req, body, query, params,
     searchParams and the like), in the function or through a name declared from one before it; and each call on the
-    way from the route must pass nothing from the request either. A follow or a like made only when missing, from an
-    id the request names, stays a change."""
-    if item.file.endswith(".py") or not isinstance(item.at, int) or not item.what.startswith(_JS_CREATES):
+    way from the route must pass nothing from the request either. The signed-in user a session call gives is the
+    caller's own (_js_signed_in_user), though the call is handed the request's headers. A follow or a like made only
+    when missing, from an id the request names, stays a change."""
+    if item.file.endswith(".py") or not isinstance(item.at, int) or not (
+            item.what.startswith(_JS_CREATES) or item.what == "a Drizzle insert"):
         return False
     tokens = ctx.tokens(item.file)
     match = events.pairs(tokens)
@@ -812,10 +822,22 @@ def _creates_if_missing(ctx, item):
     if not enclosing:
         return False
     span = enclosing[0][1]
-    first = _js_members(tokens, match, *args[0])
-    if first is None or None in dict(first):
-        return False
-    if item.what.startswith("a Supabase"):
+    lookup = _js_lookup
+    if item.what == "a Drizzle insert":
+        found = _js_drizzle_values(tokens, match, item.at)
+        if found is None:
+            return False
+        model, members, idempotent = found
+        written, keyed, lookup = [s for _key, s in members], dict(members), _js_drizzle_lookup
+        first = None
+    else:
+        model = item.what.split(" on ", 1)[1]
+        first = _js_members(tokens, match, *args[0], shorthand=True)
+        if first is None or None in dict(first):
+            return False
+    if first is None:
+        pass
+    elif item.what.startswith("a Supabase"):
         written = [s for _key, s in first]
         options = dict(_js_members(tokens, match, *args[1]) or ()) if len(args) > 1 else {}
         idempotent = item.what.startswith("a Supabase upsert") and options.get("ignoreDuplicates") is not None and \
@@ -827,13 +849,13 @@ def _creates_if_missing(ctx, item):
             create, update = parts.get("create"), parts.get("update")
             if create is None or update is None:
                 return False
-            members = _js_members(tokens, match, *create)
+            members = _js_members(tokens, match, *create, shorthand=True)
             update_members = _js_members(tokens, match, *update)
             idempotent = update_members == []
         else:
             if parts.get("data") is None:
                 return False
-            members = _js_members(tokens, match, *parts["data"])
+            members = _js_members(tokens, match, *parts["data"], shorthand=True)
             idempotent = False
         if members is None or None in dict(members):
             return False
@@ -841,11 +863,9 @@ def _creates_if_missing(ctx, item):
         keyed = dict(members)
     if any(s is None for s in written):
         return False
-    if not idempotent:
-        model = item.what.split(" on ", 1)[1]
-        if not _js_found_then_left(tokens, match, span, item.at, model, keyed):
-            return False
-    lookups = _js_lookup_values(tokens, match, span, item.at, item.what.split(" on ", 1)[1])
+    if not idempotent and not _js_found_then_left(tokens, match, span, item.at, model, keyed, lookup):
+        return False
+    lookups = _js_lookup_values(tokens, match, span, item.at, model, lookup)
     spans = written + lookups
     if any(not _js_not_from_request(tokens, match, span, item.at, a, b) for a, b in spans):
         return False
@@ -907,9 +927,55 @@ def _js_lookup(tokens, match, a, b, model):
     return keys
 
 
-def _js_found_then_left(tokens, match, span, site, model, written):
+def _js_found_then_left(tokens, match, span, site, model, written, lookup=None):
     """True when, before the create at tokens[site], a lookup of the same table names a row by a key the create
-    writes with the same value, and an if leaves the function when the lookup found one."""
+    writes with the same value, and either an if leaves the function when the lookup found one, or the create sits
+    in the branch of an if that holds only when it found none (`if (!existing) { create }`)."""
+    looked = []
+
+    def same_key(keys):
+        for column, value in keys.items():
+            mine = written.get(column)
+            if mine and tuple(t.value for t in tokens[mine[0]:mine[1]]) == \
+                    tuple(t.value for t in tokens[value[0]:value[1]]):
+                return True
+        return False
+    for k, end in _js_path_statements(tokens, match, span, site):
+        token = tokens[k]
+        if token.value in ("const", "let", "var") and k + 1 < end:
+            head = tokens[k + 1]
+            if head.kind == "name":
+                names = {head.value}
+            elif jslex.is_punct(head, "{") and (k + 1) in match:
+                names = {local for _key, local in jslex.destructured(tokens, k + 1)}
+            elif jslex.is_punct(head, "[") and (k + 1) in match:     # const [row] = await db.select()...
+                names = {t.value for t in tokens[k + 2:match[k + 1]] if t.kind == "name"}
+            else:
+                continue
+            keys = (lookup or _js_lookup)(tokens, match, k, end, model)
+            if keys:
+                looked.append((names, keys))
+    for a, b in _js_branches_holding(tokens, match, span, site):
+        if b - a == 2 and jslex.is_punct(tokens[a], "!") and tokens[a + 1].kind == "name":
+            if any(tokens[a + 1].value in names and same_key(keys) for names, keys in looked):
+                return True
+    return _js_found_then_left_exit(tokens, match, span, site, model, written, lookup or _js_lookup)
+
+
+def _js_branches_holding(tokens, match, span, site):
+    """(start, end) of the condition of each if, within span, whose then-branch (a block) holds tokens[site]."""
+    found, k = [], site
+    while True:
+        opener = events.enclosing(tokens, match, k)
+        if opener is None or opener <= span[0]:
+            return found
+        if jslex.is_punct(tokens[opener], "{") and opener >= 2 and jslex.is_punct(tokens[opener - 1], ")") \
+                and (opener - 1) in match and match[opener - 1] >= 1 and tokens[match[opener - 1] - 1].value == "if":
+            found.append((match[opener - 1] + 1, opener - 1))
+        k = opener
+
+
+def _js_found_then_left_exit(tokens, match, span, site, model, written, lookup):
     looked = []
     for k, end in _js_path_statements(tokens, match, span, site):
         token = tokens[k]
@@ -919,9 +985,11 @@ def _js_found_then_left(tokens, match, span, site, model, written):
                 names = {head.value}
             elif jslex.is_punct(head, "{") and (k + 1) in match:
                 names = {local for _key, local in jslex.destructured(tokens, k + 1)}
+            elif jslex.is_punct(head, "[") and (k + 1) in match:
+                names = {t.value for t in tokens[k + 2:match[k + 1]] if t.kind == "name"}
             else:
                 continue
-            keys = _js_lookup(tokens, match, k, end, model)
+            keys = lookup(tokens, match, k, end, model)
             if keys:
                 looked.append((names, keys))
         elif token.value == "if" and jslex.is_punct(tokens[k + 1], "(") and (k + 1) in match and looked:
@@ -940,10 +1008,54 @@ def _js_found_then_left(tokens, match, span, site, model, written):
     return False
 
 
-def _js_lookup_values(tokens, match, span, site, model):
+def _js_drizzle_values(tokens, match, at):
+    """(table, members, idempotent) of a Drizzle insert at tokens[at]: `db.insert(table).values({ ... })`, the table a
+    name (or schema.name), one object of values, and idempotent when `.onConflictDoNothing()` follows, which leaves a
+    row that exists alone. None for any other shape (an array of rows, values from a spread)."""
+    table = jslex.split_args(tokens, at + 1)
+    if len(table) != 1 or tokens[table[0][1] - 1].kind != "name":
+        return None
+    name = tokens[table[0][1] - 1].value
+    after = match[at + 1] + 1
+    if after + 2 >= len(tokens) or not jslex.is_punct(tokens[after], ".") or tokens[after + 1].value != "values" \
+            or not jslex.is_punct(tokens[after + 2], "(") or (after + 2) not in match:
+        return None
+    given = jslex.split_args(tokens, after + 2)
+    members = _js_members(tokens, match, *given[0], shorthand=True) if len(given) == 1 else None
+    if not members or None in dict(members) or any(span is None for _key, span in members):
+        return None
+    k = match[after + 2] + 1
+    idempotent = False
+    while k + 2 < len(tokens) and jslex.is_punct(tokens[k], ".") and tokens[k + 1].kind == "name" \
+            and jslex.is_punct(tokens[k + 2], "(") and (k + 2) in match:
+        idempotent = idempotent or tokens[k + 1].value == "onConflictDoNothing"
+        k = match[k + 2] + 1
+    return name, members, idempotent
+
+
+def _js_drizzle_lookup(tokens, match, a, b, table):
+    """{column: value tokens} for a Drizzle read of `table` in tokens[a:b], by each eq(table.column, value) it holds:
+    `db.select().from(table).where(...)`, or `db.query.table.findFirst({ where: ... })`; None when there is none."""
+    read = any(tokens[k].value == "from" and jslex.is_punct(tokens[k + 1], "(") and k + 2 < b
+               and tokens[k + 2].value == table and jslex.is_punct(tokens[k + 3], ")")
+               or (tokens[k].value == "query" and jslex.is_punct(tokens[k + 1], ".") and tokens[k + 2].value == table)
+               for k in range(a, b - 3))
+    if not read:
+        return None
+    keys = {}
+    for k in range(a, b - 1):
+        if tokens[k].value == "eq" and jslex.is_punct(tokens[k + 1], "(") and (k + 1) in match:
+            args = jslex.split_args(tokens, k + 1)
+            if len(args) == 2 and args[0][1] - args[0][0] == 3 and tokens[args[0][0]].value == table \
+                    and jslex.is_punct(tokens[args[0][0] + 1], "."):
+                keys[tokens[args[0][0] + 2].value] = args[1]
+    return keys
+
+
+def _js_lookup_values(tokens, match, span, site, model, lookup=None):
     values = []
     for k, end in _js_path_statements(tokens, match, span, site):
-        keys = _js_lookup(tokens, match, k, end, model)
+        keys = (lookup or _js_lookup)(tokens, match, k, end, model)
         if keys:
             values += [value for value in keys.values() if value is not None]
     return values
@@ -951,7 +1063,11 @@ def _js_lookup_values(tokens, match, span, site, model):
 
 def _js_not_from_request(tokens, match, span, before, a, b, depth=0):
     """True when the value at tokens[a:b] reads nothing the request carries: no name such as req, body or
-    searchParams, and no name declared from one earlier in the function (followed two levels)."""
+    searchParams, and no name declared from one earlier in the function (followed two levels). The signed-in user a
+    session call gives (`await auth.api.getSession({ headers: req.headers })`, `await getUser(req)`) is the caller's
+    own, not a value the request chose."""
+    if _js_signed_in_user(tokens, a, b):
+        return True
     for name in _js_free_names(tokens, a, b):
         if name in _REQUEST_NAMES:
             return False
@@ -960,6 +1076,16 @@ def _js_not_from_request(tokens, match, span, before, a, b, depth=0):
             if declared and not _js_not_from_request(tokens, match, span, before, *declared, depth=depth + 1):
                 return False
     return True
+
+
+def _js_signed_in_user(tokens, a, b):
+    """True when tokens[a:b] is a call that establishes the signed-in user (routedata.is_user_call), awaited or not:
+    the first call of the expression, reached by a chain of names (auth.api.getSession(...))."""
+    k = a + 1 if a < b and tokens[a].value == "await" else a
+    while k + 1 < b and tokens[k].kind == "name" and jslex.is_punct(tokens[k + 1], ".", "?."):
+        k += 2
+    return k + 1 < b and tokens[k].kind == "name" and jslex.is_punct(tokens[k + 1], "(") \
+        and routedata.is_user_call(tokens[k].value)
 
 
 def _js_declared_before(tokens, match, span, name, before):

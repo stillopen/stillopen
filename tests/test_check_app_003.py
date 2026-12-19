@@ -692,6 +692,123 @@ class MoreFormsTest(unittest.TestCase):
             with self.subTest(name):
                 self.assertIsNone(self.changes(body, head))
 
+    def test_workspace_packages_are_read_not_judged_by_name(self):
+        """A helper in one of the project's own packages (a monorepo's packages/db), imported by its package name, is
+        read like any other: Node's resolution of its exports, main or index, a build output looked for as source."""
+        def package(name, fields, files):
+            found = {"packages/db/package.json": '{"name": "%s"%s}\n' % (name, fields)}
+            found.update({"packages/db/" + path: text for path, text in files.items()})
+            return found
+        builds = {"src/index.ts": 'export * from "./client";\n',
+                  "src/client.ts": "export function createDb() {\n  return { pool: 1 };\n}\n"}
+        writes = {"src/index.ts": 'export { purgeOld } from "./purge";\n',
+                  "src/purge.ts": "export async function purgeOld() {\n"
+                                  "  await supabase.from('subs').delete().eq('id', 1);\n}\n"}
+        for name, fields in (("exports", ', "exports": {".": "./src/index.ts"}'),
+                             ("conditions", ', "exports": {".": {"types": "./dist/index.d.ts", '
+                                            '"import": "./dist/index.js"}}'),
+                             ("sugar", ', "exports": "./src/index.ts"'),
+                             ("main", ', "main": "src/index.ts"'),
+                             ("index", "")):
+            with self.subTest(name):
+                self.assertIsNone(self.changes("  const db = createDb();\n", 'import { createDb } from "@acme/db";\n',
+                                               package("@acme/db", fields, builds)))
+                self.assertEqual(self.changes("  await purgeOld();\n", 'import { purgeOld } from "@acme/db";\n',
+                                              package("@acme/db", fields, writes)), "a Supabase delete on subs.")
+        pattern = package("@acme/kit", ', "exports": {"./lib/*": "./src/lib/*.ts"}',
+                          {"src/lib/purge.ts": writes["src/purge.ts"]})
+        self.assertEqual(self.changes("  await purgeOld();\n", 'import { purgeOld } from "@acme/kit/lib/purge";\n',
+                                      pattern), "a Supabase delete on subs.")
+        # a subpath the exports map does not give is not read (Node refuses it), so the name decides again
+        hidden = package("@acme/kit", ', "exports": {".": "./src/index.ts"}',
+                         {"src/index.ts": "", "src/deleteAll.ts": "export function deleteAll() {}\n"})
+        self.assertEqual(self.changes("  await deleteAll();\n", 'import { deleteAll } from "@acme/kit/src/deleteAll";\n',
+                                      hidden), "a call to deleteAll, whose name says it changes data.")
+
+    def test_an_oauth_callback_that_matches_its_state_with_a_cookie(self):
+        head = 'import { cookies } from "next/headers";\n'
+        write = "  await prisma.account.create({ data: { code } });\n"
+        start = ('  const url = new URL(req.url);\n  const code = url.searchParams.get("code");\n'
+                 '  const state = url.searchParams.get("state");\n'
+                 '  const stored = (await cookies()).get("oauth_state")?.value ?? null;\n')
+        for name, check in (
+                ("names", "  if (!code || !state || !stored || state !== stored) {\n"
+                          "    return new Response(null, { status: 400 });\n  }\n"),
+                ("in place", '  if (req.cookies.get("oauth_state")?.value != url.searchParams.get("state")) '
+                             'throw new Error("state");\n'),
+                ("reversed", "  if (stored !== state) return Response.redirect('/login?error=state');\n")):
+            with self.subTest(name):
+                self.assertIsNone(self.changes(start + check + write, head))
+        for name, check in (
+                ("only when both are there", "  if (state && stored && state !== stored) return new Response(null);\n"),
+                ("a header, not a cookie", '  if (state !== req.headers.get("x-state")) return new Response(null);\n'),
+                ("a fixed value", '  if (state !== "web") return new Response(null);\n'),
+                ("logged, not refused", "  if (state !== stored) console.warn('state');\n"),
+                ("after the change", "")):
+            with self.subTest(name):
+                body = start + check + write + ("  if (state !== stored) return new Response(null);\n"
+                                                if name == "after the change" else "")
+                self.assertEqual(self.changes(body, head), "a Prisma create on account.")
+        app = ("from fastapi import FastAPI, Query, Request\n\napp = FastAPI()\n\n\n"
+               '@app.get("/sso/callback")\nasync def callback(request: Request, code: str | None = Query(None), '
+               "state: str | None = Query(None)):\n"
+               "    if state is None:\n        raise ValueError('state')\n"
+               '    state_cookie = request.cookies.get("oauth_state")\n%s'
+               "    try:\n        session.add(Account(code=code))\n    finally:\n        pass\n    return {}\n")
+        for name, check, outcome in (
+                ("matched", "    if state_cookie is None or state != state_cookie:\n        raise ValueError('x')\n",
+                 "passed"),
+                ("from the query", '    if request.query_params.get("state") != state_cookie:\n        return None\n',
+                 "passed"),
+                ("not refused", "    if state != state_cookie:\n        print('mismatch')\n", "failed"),
+                ("a fixed value", "    if state != 'web':\n        raise ValueError('x')\n", "failed")):
+            with self.subTest(name):
+                self.assertEqual(self.check({"requirements.txt": "fastapi\n", "app/main.py": app % check})["outcome"],
+                                 outcome)
+
+    def test_a_name_destructured_from_a_call_is_not_a_method_of_its_arguments(self):
+        """export const { signIn } = NextAuth({ callbacks: { async signIn() {...} } }): the route's signIn("workos")
+        starts a sign-in, and the callback runs on the provider's return, not on this GET."""
+        callback = "    async signIn() {\n      await prisma.member.create({ data: { role: 'member' } });\n      return true;\n    },\n"
+        made = ('import NextAuth from "next-auth";\nexport const { handlers, signIn, auth } = NextAuth({\n'
+                "  callbacks: {\n" + callback + "  },\n  events: {\n" + callback + "  },\n});\n")
+        own = "export async function signIn() {\n  await prisma.member.create({ data: { role: 'member' } });\n}\n"
+        head = 'import { signIn } from "@/lib/auth";\n'
+        self.assertIsNone(self.changes('  await signIn("workos");\n', head, {"lib/auth.ts": made}))
+        self.assertEqual(self.changes('  await signIn("workos");\n', head, {"lib/auth.ts": own}),
+                         "a Prisma create on member.")
+
+    def test_builders_and_constructors_are_not_judged_by_name(self):
+        for name, body, head in (
+                ("a decipher", '  const d = createDecipheriv("aes-256-gcm", key, iv);\n',
+                 'import { createDecipheriv } from "node:crypto";\n'),
+                ("a cipher", '  const c = createCipheriv("aes-256-gcm", key, iv);\n',
+                 'import { createCipheriv } from "crypto";\n'),
+                ("an archive", "  const zip = new ZipArchive();\n", 'import { ZipArchive } from "archiver";\n'),
+                ("a translator", "  const t = createTranslator({ locale: 'en' });\n",
+                 'import { createTranslator } from "use-intl";\n')):
+            with self.subTest(name):
+                self.assertIsNone(self.changes(body, head))
+        # the same words from a package that may change data still count
+        self.assertEqual(self.changes("  await cancelOrder(id);\n", 'import { cancelOrder } from "shop-kit";\n'),
+                         "a call to cancelOrder, whose name says it changes data.")
+        app = ("from fastapi import FastAPI\nfrom pydantic import create_model\n"
+               "from sqlalchemy.ext.asyncio import create_async_engine as create_ready_engine\n"
+               "from app.modals import DeleteAccountModal\nfrom app.kit import delete_account\n\napp = FastAPI()\n\n\n")
+        modals = "class DeleteAccountModal:\n    def __init__(self, id):\n        self.id = id\n"
+        for name, body in (
+                ("a model", '@app.get("/form")\ndef form():\n    Form = create_model("Form", reason=(str, ...))\n'
+                            "    return {}\n"),
+                ("an engine", '@app.get("/readyz")\nasync def readyz():\n    engine = create_ready_engine("sqlite://")\n'
+                              "    return {}\n"),
+                ("a modal", '@app.get("/delete")\ndef confirm(id: str):\n    return DeleteAccountModal(id)\n')):
+            with self.subTest(name):
+                self.assertEqual(self.check({"requirements.txt": "fastapi\n", "app/main.py": app + body,
+                                             "app/modals.py": modals})["outcome"], "passed")
+        reported = self.check({"requirements.txt": "fastapi\n", "app/modals.py": modals, "app/main.py": app
+                               + '@app.get("/delete")\ndef go(id: str):\n    delete_account(id)\n    return {}\n'})
+        self.assertEqual(reported["outcome"], "failed")
+
     def test_in_memory_calls_shaped_like_writes(self):
         """Reported: a signature, a hash, a cookie removed, a PDF and a QR code made on a GET read as Knex, record
         and model writes."""
@@ -1234,6 +1351,38 @@ class CreateIfMissingTest(unittest.TestCase):
             "an update that changes a row": ("  await prisma.preference.upsert({ where: { id: 1 }, "
                                              'create: { id: 1, theme: "dark" }, update: { theme: "dark" } });\n',
                                              "failed"),
+        }
+        for name, (body, expected) in cases.items():
+            with self.subTest(name):
+                with TempProject(next_route(body)) as root:
+                    self.assertEqual(run_check(app_003, root)["outcome"], expected)
+
+    def test_made_in_the_branch_for_a_missing_row_and_with_drizzle(self):
+        session = "  const session = await auth.api.getSession({ headers: req.headers });\n  const userId = session.user.id;\n"
+        lookup = "  const [prefs] = await db.select().from(userPreferences).where(eq(userPreferences.userId, userId)).limit(1);\n"
+        insert = '    await db.insert(userPreferences).values({ userId, theme: "system" }).returning();\n'
+        cases = {
+            "supabase, if missing": ("  const session = await getServerSession();\n"
+                                     '  const { data: existing } = await supabaseAdmin.from("prefs").select("id")'
+                                     '.eq("user_id", session.userId).single();\n'
+                                     '  if (!existing) {\n    await supabaseAdmin.from("prefs").insert({ user_id: '
+                                     'session.userId, theme: "dark" });\n  }\n', "passed"),
+            "drizzle, if missing": (session + lookup + "  if (!prefs) {\n" + insert + "  }\n", "passed"),
+            "drizzle, leaving when found": (session + lookup + "  if (prefs) return Response.json(prefs);\n"
+                                            + insert, "passed"),
+            "drizzle, nothing on a conflict": ('  await db.insert(visits).values({ day: "2026-01-01" })'
+                                               ".onConflictDoNothing();\n", "passed"),
+            "a value the request chose": (session + "  const body = await req.json();\n" + lookup
+                                          + "  if (!prefs) {\n" + insert.replace('"system"', "body.theme") + "  }\n",
+                                          "failed"),
+            "a branch on something else": (session + lookup + "  const other = null;\n  if (!other) {\n" + insert
+                                           + "  }\n", "failed"),
+            "another row than the one looked up": (session + lookup + "  if (!prefs) {\n"
+                                                   + insert.replace("{ userId,", "{ userId: session.user.otherId,")
+                                                   + "  }\n", "failed"),
+            "the request's value on a conflict": ("  const day = new URL(req.url).searchParams.get(\"day\");\n"
+                                                  "  await db.insert(visits).values({ day }).onConflictDoNothing();\n",
+                                                  "failed"),
         }
         for name, (body, expected) in cases.items():
             with self.subTest(name):

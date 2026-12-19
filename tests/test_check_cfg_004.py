@@ -473,5 +473,48 @@ class SecretGateTest(unittest.TestCase):
                          "an if that leaves on a match")
 
 
+class AdminGateTest(unittest.TestCase):
+    """Error text a route sends only to staff is left out: the route is served under an admin path and checks for an
+    admin (a call, middleware or a dependency) before the try whose catch sends it, or as the first call in that try.
+    An admin check on another route may be for an admin of a customer's own account, and still counts."""
+
+    ADMIN = "app/api/admin/things/route.ts"
+
+    HEAD = 'import { requireAdmin, isAdmin } from "@/lib/admin";\nimport { auth } from "@/lib/auth";\n'
+    LEAK = ("  } catch (err) {\n    return Response.json({ error: (err as Error).message }, { status: 500 });\n"
+            "  }\n}\n")
+
+    def outcome(self, text, path=ROUTE):
+        with TempProject({path: self.HEAD + text}) as root:
+            return run_check(cfg_004, root)["outcome"]
+
+    def test_checked_before(self):
+        start = "export async function POST(req: Request) {\n"
+        for name, body in (
+                ("before the try", "  await requireAdmin();\n  try {\n    await save();\n"),
+                ("first in the try", "  try {\n    const session = await auth.api.getSession({ headers: req.headers });\n"
+                                     "    if (!session || !isAdmin(session.user)) return new Response(null, "
+                                     "{ status: 403 });\n    await save();\n")):
+            with self.subTest(name):
+                self.assertEqual(self.outcome(start + body + self.LEAK, self.ADMIN), "passed")
+                self.assertEqual(self.outcome(start + body + self.LEAK), "failed", "an account admin is a customer")
+        for name, body in (
+                ("after the work", "  try {\n    await save();\n    await requireAdmin();\n"),
+                ("no check", "  try {\n    await save();\n")):
+            with self.subTest(name):
+                self.assertEqual(self.outcome(start + body + self.LEAK, self.ADMIN), "failed")
+        self.assertEqual(self.outcome(start + "  try {\n    await save();\n" + self.LEAK,
+                                      "app/api/admin/things/route.ts"), "failed", "an admin path is no check")
+
+    def test_python_dependency(self):
+        app = ("from fastapi import Depends, FastAPI\nfrom fastapi.responses import JSONResponse\napp = FastAPI()\n\n\n"
+               "@app.post('/admin/things')\ndef things(%s):\n    try:\n        return save()\n"
+               "    except Exception as exc:\n        return JSONResponse({'error': str(exc)}, status_code=500)\n")
+        for args, outcome in (("admin=Depends(require_admin)", "passed"), ("user=Depends(current_user)", "failed")):
+            with self.subTest(args):
+                with TempProject({API: app % args}) as root:
+                    self.assertEqual(run_check(cfg_004, root)["outcome"], outcome)
+
+
 if __name__ == "__main__":
     unittest.main()

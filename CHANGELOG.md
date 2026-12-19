@@ -10,11 +10,33 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **watch.py.** Keeps reading Supabase, Vercel, Stripe and GitHub logs every few minutes through the read-only CLI
   commands of `collect.py`, each read from where the last stopped, and runs the rules over a rolling window of the
   recent days, so correlations hold across reads. Each new hit at or above `--alert` brings one desktop
-  notification, its text passed through the environment, never into a command; the first read only shows. A
+  notification naming the rules, its text never parsed by a shell or a script; the first read only shows. A
   dashboard at 127.0.0.1, at a secret link and refusing other host names, shows the hits, mutes rules, and names
   for each log the hours it read, failed reads, and the hours a provider may have dropped before a read, from
   each plan's retention (`--supabase-plan`, `--vercel-plan`; the shortest when not given). No token is stored:
   each CLI keeps its own login. See [docs/watch.md](docs/watch.md).
+
+### Fixed
+
+- **Workspace packages.** A helper in one of a monorepo's own packages, imported by its package name (`@acme/db`,
+  `@acme/db/client`), is now read as Node resolves it: the package's `exports` (subpaths, conditions and `*`
+  patterns), else `main` or its index, a build output such as `dist/index.js` looked for as its source under `src/`.
+  Before, the checks that follow a route's helpers stopped at the package and, in APP-003, judged the helper by its
+  name.
+- **A name destructured from a call.** `export const { signIn, auth } = NextAuth({...})` binds `signIn` to what the
+  call gives, no longer to a method of the same name inside its arguments (the config's `callbacks.signIn`), so a
+  route that only starts a sign-in is not read as running the sign-in's callbacks.
+- **APP-003 false positives.** A call is no longer judged by its name when it builds a value: a class or a component
+  named in CapWords (`DeletePayoutAccountModal`, `new ZipArchive()`), or a function from Node's `crypto`, `zlib`,
+  `path`, `url`, `util` and the like (`createCipheriv`), pydantic (`create_model`), the standard library's pure
+  modules, `cryptography`, `jwt` or `jose`. An OAuth or OpenID Connect callback that refuses the request unless the
+  `state` in its query matches the one in the cookie set when the sign-in began is left out, in JavaScript and
+  Python. A row created only when missing now also covers a create inside `if (!row) { ... }`, Drizzle
+  (`select().from(table).where(eq(...))` before an insert, or `.onConflictDoNothing()`), shorthand values
+  (`{ userId }`), and the signed-in user a session call gives though it is handed the request's headers.
+- **CFG-004 false positives.** Error text that only staff reach is left out: the route is served under an admin path
+  and checks for an admin before the `try` whose `catch` sends it, or as the first call in that `try`. Both are
+  needed, since on other routes an admin check may be for an admin of a customer's own account.
 
 ## [0.2.0] - 2026-12-18
 

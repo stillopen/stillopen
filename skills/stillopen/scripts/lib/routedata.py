@@ -115,6 +115,11 @@ def _admin_name(name, dependency=False):
     return bool(words & _ADMIN_WORDS) and (dependency or bool(words & _GATE_VERBS))
 
 
+def admin_check_name(name):
+    """True for the name of a call that checks for an admin: requireAdmin, isAdmin, verify_admin_access."""
+    return _admin_name(name)
+
+
 def aliases(ctx):
     """{name: annotation} for module-level `Name = Annotated[...]` aliases across the project."""
     def build():
@@ -215,18 +220,32 @@ def serves_user(ctx, handler):
 
 def admin_only(ctx, handler):
     """True for a route meant for staff: an admin path, an admin check, admin middleware or an admin dependency."""
-    from checks import auth_008
     if {"admin", "admins", "staff"} & set(handler.path.lower().split("/")):
         return True
+    return admin_gated(ctx, handler)
+
+
+def admin_gated(ctx, handler, before=None):
+    """True for a route that calls an admin check (requireAdmin(), verify_admin()), or has admin middleware or an
+    admin dependency on it or its router: its path alone does not count. before (a token index in JavaScript, a line
+    in Python): only a check called before it counts, as middleware and dependencies always run first."""
+    from checks import auth_008
     if handler.language == "py":
         deps = _py_dependencies(ctx, handler.body) + _router_dependencies(ctx, handler.file, handler.owner)
         if any(_admin_name(dep, dependency=True) for dep in deps):
             return True
-        return any(_admin_name(name) for name, _owner, _args in auth_008._py_calls([handler.body]))
+        if before is None:
+            return any(_admin_name(name) for name, _owner, _args in auth_008._py_calls([handler.body]))
+        return any(isinstance(node, ast.Call) and node.lineno < before and _admin_name(_name(node.func).split(".")[-1])
+                   for node in ast.walk(handler.body))
     if any(_admin_name(name, dependency=True) for name in handler.middleware + _js_use_names(ctx, handler)):
         return True
     tokens = ctx.tokens(handler.source)
-    return any(_admin_name(name) for name, _owner, _args in auth_008._js_calls_with_owner(tokens, *handler.body))
+    if before is None:
+        return any(_admin_name(name) for name, _owner, _args in auth_008._js_calls_with_owner(tokens, *handler.body))
+    start, end = handler.body
+    return any(tokens[k].kind == "name" and jslex.is_punct(tokens[k + 1], "(") and _admin_name(tokens[k].value)
+               for k in range(start, min(end, before, len(tokens) - 1)))
 
 
 # Request reads
@@ -607,10 +626,110 @@ def _imported_from_build(ctx, rel, name):
     for module in handlers.js_modules(tokens):
         local = jslex.imports_from(tokens, module)
         if name in local:
-            target = handlers.resolve_module(ctx, rel, module) or _aliased(ctx, module, rel)
+            target = _js_project_file(ctx, rel, module)
             if target:
                 found.append((target, local[name] if local[name] not in ("default", "*") else name))
     return found
+
+
+# A workspace package of the project, imported by its package.json name (@acme/db, @acme/db/client), as Node resolves
+# it once the package manager links it into node_modules (nodejs.org/api/packages.html): its "exports" first (a
+# string, or a map of subpaths to targets, each a path, a map of conditions or a list; one * in a subpath pattern),
+# else "module", "main" and index for the package itself and the subpath as a file below the package for another,
+# at its root or under src/ (an internal TypeScript package that names no entry).
+# Only source files count: a target that names a build output the project does not hold (dist/index.js) is looked
+# for as source, src/index.ts, as a TypeScript project's own references would find it.
+_WORKSPACE_CONDITIONS = ("import", "module", "require", "node", "default", "development", "types")
+
+
+def _workspace_file(ctx, module):
+    """The project file an import of one of the project's workspace packages names, else None."""
+    if module.startswith((".", "/", "@/", "~/")) or ":" in module or not module:
+        return None
+    parts = module.split("/")
+    count = 2 if module.startswith("@") else 1
+    package, rest = "/".join(parts[:count]), "/".join(parts[count:])
+    folder = _workspace_folders(ctx).get(package)
+    if folder is None:
+        return None
+    data = events.package_data(ctx, folder + "/package.json") or {}
+    subpath = "./" + rest if rest else "."
+    exports = data.get("exports")
+    if isinstance(exports, (str, list)) or (isinstance(exports, dict) and exports
+                                            and not any(key.startswith(".") for key in exports)):
+        exports = {".": exports}       # sugar: the package's one entry, a path or a map of conditions
+    if isinstance(exports, dict):
+        for target in _export_targets(exports, subpath):
+            found = _source_file(ctx, folder, target)
+            if found:
+                return found
+        return None     # a package with exports gives nothing else, as Node refuses any other subpath
+    if not rest:
+        for field in ("module", "main"):
+            if isinstance(data.get(field), str):
+                found = _source_file(ctx, folder, data[field])
+                if found:
+                    return found
+        return _source_file(ctx, folder, "./index") or _source_file(ctx, folder, "./src/index")
+    return _source_file(ctx, folder, "./" + rest) or _source_file(ctx, folder, "./src/" + rest)
+
+
+def _workspace_folders(ctx):
+    return _cached(ctx, ("workspace_folders",), lambda: events.workspaces(ctx))
+
+
+def _export_targets(exports, subpath):
+    """The targets an exports map gives a subpath, in the order to try them: the exact key, else the pattern with the
+    longest prefix before its *, the * filled in."""
+    if subpath in exports:
+        return _condition_targets(exports[subpath], None)
+    best = None
+    for key in exports:
+        if key.count("*") != 1:
+            continue
+        head, tail = key.split("*")
+        if subpath.startswith(head) and subpath.endswith(tail) and len(subpath) >= len(head) + len(tail) \
+                and (best is None or len(head) > len(best[1])):
+            best = (key, head, subpath[len(head):len(subpath) - len(tail)])
+    if best is None:
+        return []
+    return _condition_targets(exports[best[0]], best[2])
+
+
+def _condition_targets(value, star, depth=0):
+    if depth > 4:
+        return []
+    if isinstance(value, str):
+        return [value.replace("*", star) if star is not None else value]
+    if isinstance(value, list):
+        return [target for item in value for target in _condition_targets(item, star, depth + 1)]
+    if isinstance(value, dict):
+        keys = [key for key in _WORKSPACE_CONDITIONS if key in value] + [
+            key for key in value if key not in _WORKSPACE_CONDITIONS]
+        return [target for key in keys for target in _condition_targets(value[key], star, depth + 1)]
+    return []
+
+
+def _source_file(ctx, folder, target):
+    """The project file a package's target names: itself, with an extension, or its folder's index; for a build
+    output (dist/, build/, lib/, out/) the same path under src/ as well."""
+    if not isinstance(target, str) or not target.startswith("./") or ".." in target.split("/"):
+        return None
+    path = posixpath.normpath(posixpath.join(folder, target[2:]))
+    stem = re.sub(r"\.(?:d\.ts|d\.mts|d\.cts|js|mjs|cjs|jsx|ts|tsx|mts|cts)$", "", path)
+    bases = [stem]
+    built = re.match(r"^(.*?/)(?:dist|build|lib|out)/(.*)$", stem[len(folder):] if stem.startswith(folder) else "")
+    if built is not None:
+        bases.append(folder + built.group(1) + "src/" + built.group(2))
+    files = events.file_set(ctx)
+    if path in files and not path.endswith((".d.ts", ".d.mts", ".d.cts")) and path.endswith(_TS_EXTS):
+        return path
+    for base in bases:
+        for candidate in [base + ext for ext in _TS_EXTS + (".mts", ".cts")] + [
+                base + "/index" + ext for ext in _TS_EXTS]:
+            if candidate in files:
+                return candidate
+    return None
 
 
 def _aliased(ctx, module, rel=None):
@@ -840,7 +959,7 @@ _MADE_IN_MEMORY = frozenset(("client", "clients", "hash", "hmac", "context", "el
                              "logger", "store", "schema", "signer", "cipher", "decipher", "reader", "writer",
                              "stream", "url", "slug", "id", "key", "token", "signature", "instance", "storage",
                              "browser", "handler", "middleware", "selector", "ref", "memo", "state", "response",
-                             "request", "error", "headers"))
+                             "request", "error", "headers", "engine", "translator", "formatter", "parser"))
 # Words after which a name says what the thing made is made from or for: createTrpcClientFromCtx makes a client.
 _MADE_FROM = frozenset(("from", "for", "with", "by", "of", "in", "on"))
 _NON_GET = frozenset(("POST", "PUT", "PATCH", "DELETE"))
@@ -1251,7 +1370,8 @@ def _through(ctx, language, rel, name, seen, depth, line, at=None):
     found = []
     definitions = _own_definitions(ctx, language, rel, name)
     if not definitions:
-        if _imported(ctx, rel, name) and _says_it_writes(name):
+        if _imported(ctx, rel, name) and _says_it_writes(name) and not _constructor(name) \
+                and not _from_builder_module(ctx, rel, name):
             found.append(Write("a call to %s, whose name says it changes data" % name, rel, line, at=at))
         return found
     for other, body in definitions:
@@ -1284,6 +1404,37 @@ def _says_it_writes(name):
         return False
     made = next((parts[:i] for i in range(1, len(parts)) if parts[i] in _MADE_FROM), parts)
     return not (made and made[-1] in _MADE_IN_MEMORY)
+
+
+# Modules whose functions only build values in memory, so a name such as createCipheriv, createHash or create_model
+# says nothing about data: Node's built-ins that touch no file, process or network, and Python's standard and
+# modelling libraries that do the same.
+_JS_BUILDER_MODULES = frozenset(("crypto", "zlib", "path", "url", "util", "buffer", "querystring", "string_decoder",
+                                 "events", "assert"))
+_PY_BUILDER_MODULES = frozenset(("pydantic", "typing", "typing_extensions", "dataclasses", "enum", "functools",
+                                 "itertools", "collections", "hashlib", "hmac", "secrets", "base64", "uuid", "json",
+                                 "re", "datetime", "cryptography", "jwt", "jose"))
+
+
+def _constructor(name):
+    """True for a name in CapWords (DeletePayoutAccountModal, ZipArchive): a class or a component, which builds an
+    object rather than changing data by what it is called."""
+    return name[:1].isupper() and any(ch.islower() for ch in name)
+
+
+def _from_builder_module(ctx, rel, name):
+    """True when rel imports a name from a module whose functions only build values (_JS_BUILDER_MODULES,
+    _PY_BUILDER_MODULES)."""
+    if rel.endswith(".py"):
+        tree = ctx.py_ast(rel)
+        for node in ast.walk(tree) if tree is not None else ():
+            if isinstance(node, ast.ImportFrom) and node.module and not node.level and any(
+                    (alias.asname or alias.name) == name for alias in node.names):
+                return node.module.split(".")[0] in _PY_BUILDER_MODULES
+        return False
+    imported = _js_imports(ctx, rel).get(name)
+    return imported is not None and imported[0].split(":", 1)[-1] in _JS_BUILDER_MODULES \
+        and (":" not in imported[0] or imported[0].startswith("node:"))
 
 
 def _imported(ctx, rel, name):
@@ -4063,9 +4214,10 @@ def _js_imports(ctx, rel):
 
 
 def _js_project_file(ctx, rel, module):
-    """The project file an import names (relative, or an alias such as "@/lib/x"), else None."""
+    """The project file an import names (relative, an alias such as "@/lib/x", or a workspace package of the project
+    such as "@acme/db"), else None."""
     from . import handlers
-    return handlers.resolve_module(ctx, rel, module) or _aliased(ctx, module, rel)
+    return handlers.resolve_module(ctx, rel, module) or _aliased(ctx, module, rel) or _workspace_file(ctx, module)
 
 
 def _js_binding(ctx, rel, name, at, depth=0):
@@ -4817,6 +4969,8 @@ def _js_export_bodies(ctx, resolved):
     if resolved is None:
         return []
     if resolved[0] == "local":
+        if _js_destructured_from_call(ctx, resolved[1], resolved[2]):
+            return []       # const { signIn } = NextAuth({...}): what the call gives, not a method called signIn
         return [(resolved[1], body) for body in _js_file_functions(ctx, resolved[1]).get(resolved[2], ())]
     if resolved[0] == "span":
         tokens = ctx.tokens(resolved[1])
@@ -4890,6 +5044,44 @@ def _js_resolve_import(ctx, rel, module, original, depth):
     if original == "*":
         return ("module", target)
     return _js_resolve_export(ctx, target, original, depth) if target != rel else None
+
+
+def _js_destructured_from_call(ctx, rel, name):
+    """True when a file declares name at its own level by destructuring what a call gives
+    (`export const { handlers, signIn, auth } = NextAuth({...})`): the binding is the call's product, so a method of
+    the same name in the call's arguments (the config's callbacks.signIn) is not it."""
+    def build():
+        tokens = ctx.tokens(rel)
+        match = events.pairs(tokens)
+        found = set()
+        depth_zero = _js_top_level_indexes(tokens, match)
+        for i in depth_zero:
+            if tokens[i].value not in ("const", "let", "var") or i + 1 >= len(tokens) \
+                    or not jslex.is_punct(tokens[i + 1], "{") or (i + 1) not in match:
+                continue
+            k = match[i + 1] + 1
+            if k >= len(tokens) or not jslex.is_punct(tokens[k], "="):
+                continue
+            k += 1
+            while k < len(tokens) and tokens[k].value in ("await", "new"):
+                k += 1
+            while k + 1 < len(tokens) and tokens[k].kind == "name" and jslex.is_punct(tokens[k + 1], "."):
+                k += 2
+            if k + 1 < len(tokens) and tokens[k].kind == "name" and jslex.is_punct(tokens[k + 1], "("):
+                found |= {local for _key, local in jslex.destructured(tokens, i + 1)}
+        return frozenset(found)
+    return name in _cached(ctx, ("js_destructured_from_call", rel), build)
+
+
+def _js_top_level_indexes(tokens, match):
+    """The indexes of a file's tokens that sit at its own level, outside every bracket."""
+    found, k = [], 0
+    while k < len(tokens):
+        found.append(k)
+        if tokens[k].kind == "punct" and tokens[k].value in jslex.OPEN and k in match:
+            k = match[k]
+        k += 1
+    return found
 
 
 def _js_declares(ctx, rel, name):
@@ -8261,11 +8453,15 @@ def js_secret_gated(ctx, rel, site):
     return False
 
 
-def _js_gate_before(ctx, rel, tokens, match, span, site, lo=None, hi=None, results=None):
+def _js_gate_before(ctx, rel, tokens, match, span, site, lo=None, hi=None, results=None, test=None):
     """True when a statement before tokens[site], in the block that holds it (the function's top level, then a try,
     a plain block or an if's or else's branch holding it, in turn), is a gate (js_secret_gated). A statement
-    earlier in the same block runs on every path to the site."""
+    earlier in the same block runs on every path to the site. test(a, b) says whether an if's condition at
+    tokens[a:b] holds only when the request failed (default: it failed to show a secret, _js_failure_test)."""
     results = set() if results is None else results
+    if test is None:
+        def test(a, b):
+            return _js_failure_test(ctx, rel, tokens, match, a, b)
     k, hi = (span[0] if lo is None else lo), (span[1] if hi is None else hi)
     while k < hi:
         end = js_statement_end(tokens, match, k, hi)
@@ -8273,12 +8469,12 @@ def _js_gate_before(ctx, rel, tokens, match, span, site, lo=None, hi=None, resul
         if k <= site < end:
             for a, b in _js_blocks(tokens, match, k, end):
                 if a <= site < b:
-                    return _js_gate_before(ctx, rel, tokens, match, span, site, a, b, results)
+                    return _js_gate_before(ctx, rel, tokens, match, span, site, a, b, results, test)
             return False
         if token.value == "if" and token.kind == "name" and _js_paren(tokens, match, k + 1):
             a, b = k + 2, match[k + 1]
             if _js_exit(tokens, match, match[k + 1] + 1, span) in ("return", "throw") and (
-                    _js_failure_test(ctx, rel, tokens, match, a, b)
+                    test(a, b)
                     or (results and set(_js_free_words(tokens, a, b)) & results)):
                 return True
         elif token.value in ("const", "let", "var") and token.kind == "name" and k + 3 < end \
@@ -8428,6 +8624,155 @@ def _js_compares_secret(tokens, s, e):
     secret_side = bearer or "secret" in words or env_secret
     request_side = bearer or header or bool(words & {"headers", "header", "authorization"})
     return secret_side and request_side
+
+
+# An OAuth or OpenID Connect callback's state check (js_state_gated, py_state_gated): the state in the provider's
+# redirect is matched with the copy the app put in a cookie when this browser began the sign-in, and the request is
+# refused when they differ (RFC 6749 section 10.12, RFC 9700 section 4.7.1). A link, a preview, a crawler or another
+# site's page cannot carry the state a victim's browser holds in its cookie, so what follows runs only to finish a
+# sign-in that browser began.
+_QUERY_WORDS = frozenset(("query", "search", "params", "param", "args"))
+
+
+def js_state_gated(ctx, rel, site):
+    """True when tokens[site] of rel runs only after the state in the request's query has been matched with the one in
+    a cookie: before it, in a function holding it and on its path (as js_secret_gated reads a gate), an if whose
+    branch leaves the function (a return, or a throw) and whose condition fails the request on a missing value
+    (`!state`) or a mismatch, every term joined by ||, one of them a !== or != between the query's state
+    (`url.searchParams.get("state")`, `req.query.state`) and a cookie's value (`cookies().get("oauth_state")?.value`,
+    `req.cookies.get(...)`), each side written in place or a name declared with it."""
+    tokens = ctx.tokens(rel)
+    match = events.pairs(tokens)
+
+    def test(a, b):
+        return _js_state_test(ctx, rel, tokens, match, a, b)
+    return any(_js_gate_before(ctx, rel, tokens, match, span, site, test=test)
+               for _name, span, _kind in _js_enclosing(ctx, rel, site))
+
+
+def _js_state_test(ctx, rel, tokens, match, a, b):
+    if len(_js_split_top(tokens, match, a, b, "&&")) > 1:
+        return False
+    seen = False
+    for s, e in [_js_strip_parens(tokens, match, *part) for part in _js_split_top(tokens, match, a, b, "||")]:
+        if s >= e:
+            return False
+        if jslex.is_punct(tokens[s], "!"):
+            continue        # !state, !storedState: a missing value fails the request too
+        if not _js_mismatch(tokens, match, s, e):
+            return False
+        op = next(k for k in range(s, e) if jslex.is_punct(tokens[k], "!==", "!="))
+        sides = {_js_state_side(ctx, rel, tokens, s, op, a), _js_state_side(ctx, rel, tokens, op + 1, e, a)}
+        seen = seen or sides == {"query", "cookie"}
+    return seen
+
+
+def _js_state_side(ctx, rel, tokens, s, e, at, follow=True):
+    """"query" for the request's state (a query parameter named state), "cookie" for a cookie's value, else None: the
+    expression tokens[s:e], or the value a lone name there is declared with in rel."""
+    if follow and e - s == 1 and tokens[s].kind == "name":
+        declared = _js_declared_value(ctx, rel, tokens[s].value, at)
+        if declared is None or declared[0] != rel:
+            return None
+        return _js_state_side(ctx, rel, tokens, declared[1][0], declared[1][1], at, False)
+    words = set()
+    for token in tokens[s:e]:
+        if token.kind == "name":
+            words |= set(events.words(token.value))
+    if words & {"cookie", "cookies"}:
+        return "cookie"
+    names = {token.value for token in tokens[s:e] if token.kind in ("name", "str")}
+    return "query" if words & _QUERY_WORDS and "state" in names else None
+
+
+def py_state_gated(ctx, rel, site):
+    """True when the node site of rel runs only after the state in the request's query has been matched with the one
+    in a cookie: before it, in the function holding it and in each block on its path, an if whose body ends in a
+    raise or a return and whose test fails the request on a missing value (`state is None`, `not state`) or a
+    mismatch, every term joined by `or`, one of them a != between the query's state (a parameter named state, which
+    FastAPI reads from the query, or `request.query_params.get("state")`, `request.args.get("state")`) and a cookie's
+    value (`request.cookies.get(...)`), each side written in place or a name given it earlier in the function."""
+    function = _py_function_holding(ctx, rel, site)
+    if function is None:
+        return False
+    params = {arg.arg for arg in function.args.args + function.args.kwonlyargs}
+    assigned = {}
+    for node in ast.walk(function):
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            assigned.setdefault(node.targets[0].id, node.value)
+
+    def side(node, follow=True):
+        if isinstance(node, ast.Call) and _name(node.func) == "str" and len(node.args) == 1:
+            node = node.args[0]
+        if isinstance(node, ast.Name):
+            if node.id == "state" and node.id in params and node.id not in assigned:
+                return "query"
+            return side(assigned[node.id], False) if follow and node.id in assigned else None
+        words = set()
+        texts = set()
+        for inner in ast.walk(node):
+            if isinstance(inner, ast.Attribute):
+                words |= set(events.words(inner.attr))
+            elif isinstance(inner, ast.Name):
+                words |= set(events.words(inner.id))
+            elif isinstance(inner, ast.Constant) and isinstance(inner.value, str):
+                texts.add(inner.value)
+        if words & {"cookie", "cookies"}:
+            return "cookie"
+        return "query" if words & _QUERY_WORDS and "state" in texts else None
+
+    def failure(test):
+        terms = test.values if isinstance(test, ast.BoolOp) and isinstance(test.op, ast.Or) else [test]
+        seen = False
+        for term in terms:
+            if isinstance(term, ast.UnaryOp) and isinstance(term.op, ast.Not):
+                continue
+            if isinstance(term, ast.Compare) and len(term.ops) == 1 and isinstance(term.ops[0], ast.Is) \
+                    and isinstance(term.comparators[0], ast.Constant) and term.comparators[0].value is None:
+                continue
+            if isinstance(term, ast.Compare) and len(term.ops) == 1 and isinstance(term.ops[0], ast.NotEq):
+                seen = seen or {side(term.left), side(term.comparators[0])} == {"query", "cookie"}
+                continue
+            return False
+        return seen
+
+    def leaves(body):
+        return bool(body) and isinstance(body[-1], (ast.Raise, ast.Return))
+
+    def holds(node):
+        return any(inner is site for inner in ast.walk(node))
+
+    block = function.body
+    while block:
+        holder = next((statement for statement in block if holds(statement)), None)
+        if holder is None:
+            return False
+        for statement in block[:block.index(holder)]:
+            if isinstance(statement, ast.If) and failure(statement.test) and leaves(statement.body):
+                return True
+        if isinstance(holder, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            return False
+        # the block of the statement that holds the site: an if's, a with's, a loop's or a try's own body (an except
+        # runs only on a failure, and is not followed)
+        block = next((part for part in (getattr(holder, "body", None), getattr(holder, "orelse", None),
+                                        getattr(holder, "finalbody", None))
+                      if isinstance(part, list) and any(holds(statement) for statement in part)), None)
+    return False
+
+
+def _py_function_holding(ctx, rel, site):
+    """The innermost function of rel whose code holds the node site, else None."""
+    def build():
+        tree = ctx.py_ast(rel)
+        found = {}
+        functions = [node for node in (ast.walk(tree) if tree is not None else ())
+                     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
+        for function in sorted(functions, key=lambda node: (node.end_lineno or node.lineno) - node.lineno,
+                               reverse=True):
+            for inner in ast.walk(function):
+                found[id(inner)] = function     # the innermost is written last
+        return found
+    return _cached(ctx, ("py_function_holding", rel), build).get(id(site))
 
 
 def _js_secret_check(ctx, rel, tokens, name, chain, at, depth=0):

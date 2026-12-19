@@ -22,7 +22,9 @@
   production: a ternary's or conditional expression's arm, or what follows && or `and`,
   whose condition reads the environment (NODE_ENV, isDev, settings.DEBUG), or a response
   under an if that holds only outside production (or after one that returns in production). A response reached
-  only after the request has shown a secret in a header is not reported either (routedata.js_secret_gated).
+  only after the request has shown a secret in a header is not reported either (routedata.js_secret_gated), nor one
+  only staff reach (_admins_only): every route holding it is under an admin path and checks for an admin before
+  the try whose catch sends it.
 - debug:
   - Django DEBUG = True in a settings module that is not for development or tests, unless a
     settings module sets it otherwise (at its top level, or under an if for production);
@@ -32,7 +34,7 @@
 import ast
 import re
 
-from lib import events, finding, jslex, routedata, trace
+from lib import events, finding, handlers, jslex, routedata, trace
 
 CHECK_ID = "CFG-004"
 _METHODS = frozenset(("json", "send", "end", "write"))
@@ -56,24 +58,34 @@ _PLAIN = {
              "tools let them run code."),
 }
 _LOOK_FOR = r"(?i)debug|traceback|except"
+_STAFF_SEGMENTS = frozenset(("admin", "admins", "staff"))
+# Words the lexer gives as names that may stand before a parenthesis without being a call.
+_JS_KEYWORDS = frozenset(("if", "for", "while", "switch", "catch", "function", "return", "await", "typeof", "void",
+                          "yield", "new", "do", "else", "with", "delete", "in", "of", "instanceof"))
 
 
 def run(ctx, spec):
     findings = []
     classes = project_classes(ctx)
+    routes = {}
+    for handler in handlers.handlers(ctx):
+        routes.setdefault(handler.source if handler.language == "js" else handler.file, []).append(handler)
     for rel in events.js_files(ctx):
         tokens = ctx.tokens(rel)
         if jslex.has_directive(tokens, "use client") or _client_path(rel):
             continue
         leaks = [(line, what) for line, what in _js_leaks(tokens, classes | _framework_classes(tokens))
-                 if not _behind_a_secret(ctx, rel, tokens, line)]
+                 if not _behind_a_secret(ctx, rel, tokens, line)
+                 and not _admins_only(ctx, rel, line, routes.get(rel, ()))]
         findings.extend(_findings(ctx, spec, rel, "message", leaks))
     overridden = debug_overridden(ctx)
     for rel in events.py_files(ctx):
         tree = ctx.py_ast(rel)
         if tree is None:
             continue
-        findings.extend(_findings(ctx, spec, rel, "message", _py_leaks(tree)))
+        leaks = [(line, what) for line, what in _py_leaks(tree)
+                 if not _admins_only(ctx, rel, line, routes.get(rel, ()))]
+        findings.extend(_findings(ctx, spec, rel, "message", leaks))
         for line, what in _py_debug(rel, tree, overridden):
             findings.append(_finding(ctx, spec, rel, line, "debug", what))
     if not findings:
@@ -91,6 +103,70 @@ def _behind_a_secret(ctx, rel, tokens, line):
     a scheduler's or another server's call proven with a shared secret, whose holder already runs the code."""
     at = next((i for i, token in enumerate(tokens) if token.line == line), None)
     return at is not None and routedata.js_secret_gated(ctx, rel, at)
+
+
+def _admins_only(ctx, rel, line, routes):
+    """True when the response on a line is sent only to staff: it sits in one or more route handlers, every one of
+    them served under an admin path (/admin/, /admins/, /staff/) and checking for an admin before the try whose catch
+    sends it (or before the response, outside a catch), by a call, middleware or a dependency
+    (routedata.admin_gated). Both are needed: an admin path alone is no check, and an admin check alone may be for an
+    admin of a customer's own account (requireRole("admin") in a workspace), who is a customer like any other."""
+    holders = []
+    for handler in routes:
+        if handler.language == "py":
+            body = handler.body
+            if body.lineno <= line <= (body.end_lineno or body.lineno):
+                holders.append((handler, _py_anchor(body, line)))
+        else:
+            tokens = ctx.tokens(rel)
+            at = next((i for i in range(*handler.body) if tokens[i].line == line), None)
+            if at is not None:
+                anchor = _js_anchor(tokens, events.pairs(tokens), at)
+                holders.append((handler, _js_checked_first(tokens, events.pairs(tokens), anchor) or anchor))
+    return bool(holders) and all(_STAFF_SEGMENTS & set(handler.path.lower().split("/"))
+                                 and routedata.admin_gated(ctx, handler, before) for handler, before in holders)
+
+
+def _js_checked_first(tokens, match, anchor):
+    """When tokens[anchor] is a try whose first call is an admin check (requireAdmin(), isAdmin(user)), with only
+    calls that read the signed-in user before it (getSession, getUser), the index just after that check, else None:
+    what fails in the try after the check reaches only staff."""
+    if tokens[anchor].value != "try" or not jslex.is_punct(tokens[anchor + 1], "{") or (anchor + 1) not in match:
+        return None
+    for k in range(anchor + 2, match[anchor + 1]):
+        if tokens[k].kind != "name" or not jslex.is_punct(tokens[k + 1], "(") or tokens[k].value in _JS_KEYWORDS:
+            continue
+        if routedata.admin_check_name(tokens[k].value):
+            return k + 1
+        if not routedata.is_user_call(tokens[k].value):
+            return None
+    return None
+
+
+def _js_anchor(tokens, match, at):
+    """The index of the try whose catch holds tokens[at] (the innermost), else at."""
+    k = at
+    while True:
+        opener = events.enclosing(tokens, match, k)
+        if opener is None:
+            return at
+        if jslex.is_punct(tokens[opener], "{"):
+            j = opener - 1
+            if j >= 0 and jslex.is_punct(tokens[j], ")") and j in match and match[j] >= 1:
+                j = match[j] - 1
+            if j >= 1 and tokens[j].value == "catch" and jslex.is_punct(tokens[j - 1], "}") and (j - 1) in match:
+                return max(match[j - 1] - 1, 0)
+        k = opener
+
+
+def _py_anchor(function, line):
+    """The line of the try whose except holds a line (the innermost), else the line."""
+    found = line
+    for node in ast.walk(function):
+        if isinstance(node, ast.Try) and any(handler.lineno <= line <= (handler.end_lineno or handler.lineno)
+                                             for handler in node.handlers):
+            found = node.lineno if found == line or node.lineno > found else found
+    return found
 
 
 def _findings(ctx, spec, rel, shape, found):
