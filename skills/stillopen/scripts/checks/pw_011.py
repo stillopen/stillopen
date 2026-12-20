@@ -65,7 +65,7 @@ class Query:
     def __init__(self, table, line, action, client, filters, loose=(), proof=None, at=None):
         self.table, self.line, self.action, self.client, self.filters = table, line, action, client, filters
         self.loose, self.proof = list(loose), proof
-        self.at = at        # for Prisma in JavaScript: the index of the method's name token
+        self.at = at        # in JavaScript: the index of Prisma's method name, or of Supabase's from
 
 
 def run(ctx, spec):
@@ -105,28 +105,80 @@ def run(ctx, spec):
 def _verified_keys(ctx, handler, queries, keys, tables):
     """[(from, to, names)]: caller-controlled names the route confirms are the signed-in user's own, for the queries
     between from (the check) and to (the end of the block the check sits in, so a check in one branch of a handler,
-    `if (req.method === "PATCH") {...}`, vouches for nothing in another). A Prisma lookup whose where ties its row to the user (_proves: `team.findUnique({ where: { id: teamId, users:
-    { some: { userId } } } })`, or a membership row by userId and teamId) and filters on such a name, its result
-    held in a name that an `if (!result)` then stops on (return or throw): from that check on, the name holds a value
-    the server has vouched for. JavaScript only."""
+    `if (req.method === "PATCH") {...}`, vouches for nothing in another). A lookup that ties its row to the user and
+    filters on such a name, its result held in a name that an `if (!result)` then stops on (return or throw): from
+    that check on, the name holds a value the server has vouched for. The lookup is Prisma's, its where read by
+    _proves (`team.findUnique({ where: { id: teamId, users: { some: { userId } } } })`, or a membership row by userId
+    and teamId), its result `const team = await prisma...`; or Supabase's, filtered on an owner or tenant column by a
+    value the server holds, its rows the data a destructuring takes (`const { data: webhook } = await
+    supabaseAdmin.from(...)...`). Read until nothing more is vouched for, so a lookup tied to the user by a name
+    vouched for earlier vouches in turn: the team confirmed, then a document found by its id and that team, then the
+    document's id is the user's own. JavaScript only."""
     if handler.language == "py":
         return []
     tokens = ctx.tokens(handler.source)
+    match = events.pairs(tokens)
     found = []
-    for query in queries:
-        if query.at is None or query.proof is None:
-            continue
-        columns = tables.get(query.table, ())
-        owners = {c for c in columns if c in OWNER_COLUMNS or c in TENANT_COLUMNS}
-        if not _proves(query.proof, keys, owners):
-            continue
-        names = {chain[0] for _column, chains in query.filters + query.loose for chain in chains
-                 if chain and chain[0] in keys}
-        held = _assigned_to(tokens, query.at)
-        guard = _stops_without(tokens, held, query.at, handler.body[1]) if held else None
-        if names and guard is not None:
-            found.append((guard, _block_end(tokens, guard, handler.body[1]), names))
+    for _round in range(_VOUCH_ROUNDS):
+        added = False
+        for query in queries:
+            if query.at is None:
+                continue
+            here = keys - {name for after, until, names in found if after < query.at < until for name in names}
+            proof = query.proof if query.proof is not None else (
+                "and", [("col", column, chains) for column, chains in query.filters])
+            columns = tables.get(query.table, ())
+            owners = {c for c in columns if c in OWNER_COLUMNS or c in TENANT_COLUMNS}
+            if not _proves(proof, here, owners):
+                continue
+            names = frozenset(chain[0] for _column, chains in query.filters + query.loose for chain in chains
+                              if chain and chain[0] in here)
+            held = _assigned_to(tokens, query.at) if query.proof is not None else _supabase_rows(tokens, match,
+                                                                                                 query.at)
+            guard = _stops_without(tokens, held, query.at, handler.body[1]) if held else None
+            if names and guard is not None:
+                entry = (guard, _block_end(tokens, guard, handler.body[1]), names)
+                if entry not in found:
+                    found.append(entry)
+                    added = True
+        if not added:
+            break
     return found
+
+
+# How many times _verified_keys reads a handler's lookups: each round can vouch for what the last one confirmed.
+_VOUCH_ROUNDS = 4
+
+
+def _supabase_rows(tokens, match, at):
+    """The name a Supabase query's rows are put in: webhook in `const { data: webhook } = await
+    supabaseAdmin.from(...)`, data in `const { data, error } = ...` (at: the from). None when the result is kept
+    whole (`const result = ...`, whose if (!result) never stops), or is not declared there."""
+    j = at - 1
+    while j >= 1 and jslex.is_punct(tokens[j], ".", "?."):
+        j -= 1
+        if jslex.is_punct(tokens[j], ")") and j in match:      # supabase.schema("x").from(...)
+            j = match[j] - 1
+        if tokens[j].kind != "name":
+            return None
+        j -= 1
+    k = j - 1 if tokens[j].value == "await" else j       # the = before the client's name
+    if k < 1 or not jslex.is_punct(tokens[k], "=") or not jslex.is_punct(tokens[k - 1], "}") or (k - 1) not in match:
+        return None
+    opener = match[k - 1]
+    if opener < 1 or tokens[opener - 1].value not in ("const", "let", "var"):
+        return None
+    i = opener + 1
+    while i < k - 1:
+        stop = jslex.scan_to_comma(tokens, i, k - 1)
+        if tokens[i].value == "data" and tokens[i].kind == "name":
+            if stop == i + 1:
+                return "data"
+            if stop == i + 3 and jslex.is_punct(tokens[i + 1], ":") and tokens[i + 2].kind == "name":
+                return tokens[i + 2].value
+            return None
+        i = stop + 1
+    return None
 
 
 def _block_end(tokens, k, limit):
@@ -311,7 +363,7 @@ def _supabase_chain(tokens, match, k, root):
             entries = jslex.object_entries(tokens, *args[0]) or {}
             filters.extend((key, _chains(tokens, a, b)) for key, (a, b) in entries.items())
         j = close + 1
-    return Query(table, tokens[k].line, action, root, filters)
+    return Query(table, tokens[k].line, action, root, filters, at=k)
 
 
 def _prisma_query(tokens, k, schema=None):

@@ -41,6 +41,45 @@ class RuleTest(unittest.TestCase):
         with TempProject(files) as root:
             return run_check(wh_001, root)
 
+    def test_words_that_are_not_text(self):
+        """Python 3.12's `type Payload = dict` gives its name as a node among the words: passed over, where it
+        stopped the check before."""
+        import ast
+        alias = ast.Name(id="Payload")
+        self.assertFalse(wh_001._stripe_named("app/events.py", [alias, "customer"]))
+        self.assertTrue(wh_001._stripe_named("app/events.py", [alias, "Stripe"]))
+
+    def test_another_providers_customer_event(self):
+        """Stripe's customer events are a known few: Polar's customer.state_changed is not one of them."""
+        polar = UNVERIFIED_JS.replace("checkout.session.completed", "customer.state_changed")
+        self.assertEqual(self.check({"lib/outpost/client.ts": polar})["outcome"], "passed")
+        stripe = UNVERIFIED_JS.replace("checkout.session.completed", "customer.updated")
+        self.assertEqual(where(self.check({"lib/outpost/client.ts": stripe})), [("lib/outpost/client.ts", 2)])
+
+    def test_python_check_in_the_last_statement(self):
+        """polar's shape: the event types are a list at module level, so the check must come before the end of the
+        function that reads the body, here a FastAPI dependency whose try returns construct_event and whose excepts
+        raise."""
+        source = ("import stripe\nfrom fastapi import APIRouter, Depends, HTTPException, Request\n"
+                  "router = APIRouter()\nHANDLED = ['invoice.paid', 'charge.refunded']\n\n\n"
+                  "class EventGetter:\n    def __init__(self, secret):\n        self.secret = secret\n\n"
+                  "    async def __call__(self, request: Request):\n        payload = await request.body()\n"
+                  "        header = request.headers.get('Stripe-Signature')\n"
+                  "        try:\n            return stripe.Webhook.construct_event(payload, header, self.secret)\n"
+                  "        except stripe.SignatureVerificationError as e:\n"
+                  "            raise HTTPException(status_code=401) from e\n\n\n"
+                  "@router.post('/webhook')\nasync def webhook(event=Depends(EventGetter('whsec'))):\n"
+                  "    if event['type'] in HANDLED:\n        await enqueue(event)\n")
+        self.assertEqual(self.check({HOOK: source})["outcome"], "passed")
+        unverified = source.replace(
+            "        try:\n            return stripe.Webhook.construct_event(payload, header, self.secret)\n"
+            "        except stripe.SignatureVerificationError as e:\n"
+            "            raise HTTPException(status_code=401) from e\n",
+            "        if header:\n            return stripe.Webhook.construct_event(payload, header, self.secret)\n"
+            "        return json.loads(payload)\n")
+        self.assertNotEqual(unverified, source)
+        self.assertEqual(where(self.check({HOOK: unverified})), [(HOOK, 12)], "verified only with a header")
+
     def test_unverified_next_route(self):
         result = self.check({"app/api/hook/route.ts": UNVERIFIED_JS})
         self.assertEqual(where(result), [("app/api/hook/route.ts", 2)])

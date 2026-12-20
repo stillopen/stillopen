@@ -250,10 +250,14 @@ def stillopen_state(bench, runner):
 
 
 def summarise(fragment):
+    """(findings, errors) of one repository's checks. A check that raised is an error: run_checks.py answers it
+    could not check, "The check stopped with TypeError.", and its findings are lost, so it must not pass as quiet."""
     findings, errors = [], []
     for check in fragment.get("checks") or []:
-        if check.get("outcome") == "error":
-            errors.append("%s: %s" % (check.get("id"), check.get("reason") or "error"))
+        reason = check.get("reason") or ""
+        if check.get("outcome") == "error" or (check.get("outcome") == "could_not_check"
+                                               and reason.startswith("The check stopped with ")):
+            errors.append("%s: %s" % (check.get("id"), reason or "error"))
         for finding in check.get("findings") or []:
             place = (finding.get("files") or [{}])[0]
             findings.append({"id": finding.get("id"), "check": finding.get("check_id"), "path": place.get("path"),

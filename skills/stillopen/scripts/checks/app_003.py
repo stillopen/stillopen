@@ -366,9 +366,17 @@ def _bookkeeping(ctx, item):
         rel, (a, b) = declared
         tokens = ctx.tokens(rel)
         match = events.pairs(tokens)
-    members = _js_members(tokens, match, a, b)
+    members = _js_members(tokens, match, a, b, shorthand=True)
     data = [span for key, span in members or () if key == "data"]
-    return bool(data) and None not in dict(members) and _js_use_times(tokens, match, *data[0], ctx=ctx, rel=rel)
+    if not data or None in dict(members):
+        return False
+    a, b = routedata._js_strip(tokens, match, *data[0])
+    if b - a == 1 and tokens[a].kind == "name":     # update({ where, data }), data declared before
+        held = _js_held_object(tokens, match, a, item.at) if rel == item.file else None
+        if held is None:
+            return False
+        a, b = held
+    return _js_use_times(tokens, match, a, b, ctx=ctx, rel=rel)
 
 
 def _logs_access(ctx, item):
@@ -636,7 +644,8 @@ def _mirrors_answer(ctx, item):
     condition tests the answer, every value it writes taken from the answer or a literal (a value made from both,
     `answer.error || "failed"`, too). The answer is what a read from another service gives (fetch() with no method
     or GET, axios.get(), a Stripe retrieve, list or search), and every name declared from it before the update, in
-    the function that holds it. An upsert's create may also repeat what its where looks the row up by."""
+    the function that holds it. An upsert's create may also repeat what its where looks the row up by. The values are
+    read through shorthands, objects held in names and spreads of fixed values (_js_written_members)."""
     if item.file.endswith(".py") or not isinstance(item.at, int) or not item.what.startswith(_JS_MIRRORS):
         return False
     tokens = ctx.tokens(item.file)
@@ -658,7 +667,7 @@ def _mirrors_answer(ctx, item):
     if not answer or not (_js_under_answer(tokens, match, top, item.at, answer)
                           or _js_after_answer_exit(ctx, item.file, tokens, match, top, item.at, answer)):
         return False
-    values = _js_written_values(tokens, match, item)
+    values = _js_written_values(ctx, tokens, match, item)
     return bool(values) and all(_js_from_answer(tokens, match, a, b, answer) for a, b in values)
 
 
@@ -828,21 +837,24 @@ def _js_under_answer(tokens, match, top, at, answer):
         k = opener
 
 
-def _js_written_values(tokens, match, item):
-    """[(start, end)] of each value the update writes, or [] when they cannot all be told: a spread, a computed key, a
-    data object declared elsewhere."""
+def _js_written_values(ctx, tokens, match, item):
+    """[(start, end)] of each value the update writes, or [] when they cannot all be told: a computed key, a method,
+    a spread or an object held in a name that _js_written_members cannot read. A shorthand's value is its name
+    ({ active })."""
     k = item.at + 1
     if k >= len(tokens) or not jslex.is_punct(tokens[k], "(") or k not in match:
         return []
     args = jslex.split_args(tokens, k)
     if len(args) != 1:
         return []
-    members = _js_members(tokens, match, *args[0])
-    if members is None or None in dict(members):
+
+    def written(span):
+        return _js_written_members(ctx, item.file, tokens, match, span, item.at)
+    members = written(args[0])
+    if members is None:
         return []
     if item.what.startswith("a Supabase"):
-        spans = [span for _key, span in members]
-        return spans if None not in spans else []
+        return [span for _key, span in members]
     parts = dict(members)
     names = ("create", "update") if item.what.startswith("a Prisma upsert") else ("data",)
     if any(parts.get(name) is None for name in names):
@@ -855,22 +867,136 @@ def _js_written_values(tokens, match, item):
                 looked_up[key] = tuple(token.value for token in tokens[span[0]:span[1]])
     values = []
     for name in names:
-        written = _js_members(tokens, match, *parts[name])
-        if written is None or None in dict(written):
+        found = written(parts[name])
+        if found is None:
             return []
-        for key, span in written:
-            if span is None:
-                return []       # a shorthand, { status }: left as a change
+        for key, span in found:
             if name == "create" and looked_up.get(key) == tuple(token.value for token in tokens[span[0]:span[1]]):
                 continue        # the key the row is looked up by
             values.append(span)
     return values
 
 
+# How many names deep an object an update writes may be held (_js_written_members): update: data, where const data =
+# { ...base, ... }.
+_JS_HELD_DEPTH = 2
+
+
+def _js_written_members(ctx, rel, tokens, match, span, before, depth=0):
+    """[(key, (start, end))] of what the object at tokens[span] writes, else None when it cannot be told. A shorthand
+    is its name ({ active }). An object held in a name is read where the function or the file declares it (`update:
+    subscriptionData`, `...subscriptionData`), when the name is given nothing else and goes unused between there and
+    the update at tokens[before]. A spread of a const object of fixed values (_js_fixed_object) writes nothing a
+    request could choose and adds no member. A computed key, a method or any other spread gives None."""
+    a, b = routedata._js_strip(tokens, match, *span)
+    if b - a == 1 and tokens[a].kind == "name":
+        held = _js_held_object(tokens, match, a, before) if depth < _JS_HELD_DEPTH else None
+        return None if held is None else _js_written_members(ctx, rel, tokens, match, held, before, depth + 1)
+    if a >= b or not jslex.is_punct(tokens[a], "{") or match.get(a) != b - 1:
+        return None
+    members = []
+    k = a + 1
+    while k < b - 1:
+        stop = jslex.scan_to_comma(tokens, k, b - 1)
+        token = tokens[k]
+        if token.kind in ("name", "str") and k + 1 < stop and jslex.is_punct(tokens[k + 1], ":"):
+            members.append((token.value, (k + 2, stop)))
+        elif token.kind == "name" and k + 1 == stop:
+            members.append((token.value, (k, k + 1)))
+        elif jslex.is_punct(token, "...") and k + 2 == stop and tokens[k + 1].kind == "name":
+            if not _js_fixed_object(ctx, rel, tokens[k + 1].value, k + 1):
+                spread = _js_written_members(ctx, rel, tokens, match, (k + 1, stop), before, depth)
+                if spread is None:
+                    return None
+                members.extend(spread)
+        elif stop > k:
+            return None
+        k = stop + 1
+    return members
+
+
+def _js_bound_by(tokens, start, name):
+    """const, let or var when the value at tokens[start] is what `const name = ` (maybe with a type, `const name: T
+    = `) gives name, else None: a destructuring does not count."""
+    if start < 2 or not jslex.is_punct(tokens[start - 1], "="):
+        return None
+    for j in range(start - 2, max(0, start - 60) - 1, -1):
+        token = tokens[j]
+        if token.kind == "name" and token.value in ("const", "let", "var"):
+            following = tokens[j + 1]
+            return token.value if following.kind == "name" and following.value == name else None
+        if jslex.is_punct(token, ";", "{", "}"):
+            return None
+    return None
+
+
+def _js_held_object(tokens, match, at, before):
+    """(start, end) of the object literal the name at tokens[at] holds: the nearest `const|let|var name = { ... }`
+    before it whose block holds it (a declaration of the same name in an earlier, closed block is another name), the
+    name used nowhere between that declaration and tokens[before] (a member set on it, a call given it). Else None."""
+    name = tokens[at].value
+    for j in range(at - 1, 0, -1):
+        token = tokens[j]
+        if not (token.kind == "name" and token.value in ("const", "let", "var") and tokens[j + 1].kind == "name"
+                and tokens[j + 1].value == name):
+            continue
+        opener = events.enclosing(tokens, match, j)
+        while opener is not None and not jslex.is_punct(tokens[opener], "{"):
+            opener = events.enclosing(tokens, match, opener)
+        if opener is not None and not opener < at < match.get(opener, -1):
+            continue
+        eq = j + 2
+        while eq < at and not jslex.is_punct(tokens[eq], "=", ";"):     # past a type: const data: Data = {...}
+            eq = match[eq] + 1 if tokens[eq].kind == "punct" and tokens[eq].value in jslex.OPEN and eq in match \
+                else eq + 1
+        if eq + 1 >= at or not jslex.is_punct(tokens[eq], "=") or not jslex.is_punct(tokens[eq + 1], "{") \
+                or eq + 1 not in match:
+            return None
+        a, b = eq + 1, match[eq + 1] + 1
+        if b > before:
+            return None
+        for k in range(b, before):
+            other = tokens[k]
+            if other.kind == "name" and other.value == name and not jslex.is_punct(tokens[k - 1], ".", "?."):
+                return None
+        return a, b
+    return None
+
+
+def _js_fixed_object(ctx, rel, name, at):
+    """True when the name at tokens[at] of rel is a const object literal, declared in rel or imported from the
+    project, whose every member is a fixed value: null, undefined, a boolean, a number, a plain string, or a member of
+    something its file imports (Prisma.DbNull, an enum's member): export const storeReset = { productId: null }."""
+    found = routedata._js_declared_value(ctx, rel, name, at)
+    if found is None:
+        return False
+    file, span = found
+    tokens = ctx.tokens(file)
+    match = events.pairs(tokens)
+    if _js_bound_by(tokens, span[0], name) != "const":
+        return False
+    members = _js_members(tokens, match, *span)
+    if not members:
+        return False
+    imports = routedata._js_imports(ctx, file)
+    for key, value in members:
+        if key is None or value is None:
+            return False
+        a, b = routedata._js_strip(tokens, match, *value)
+        if routedata._js_nothing(tokens, match, a, b):
+            continue
+        chain = b - a >= 3 and (b - a) % 2 == 1 and tokens[a].value in imports and all(
+            jslex.is_punct(tokens[j], ".") if (j - a) % 2 else tokens[j].kind == "name" for j in range(a, b))
+        if not chain:
+            return False
+    return True
+
+
 def _js_from_answer(tokens, match, a, b, answer):
     """True when the value at tokens[a:b] reads nothing but the answer: its names are the answer's, literals and what
     builds a value from them (new Date(...), String(...), typeof), or a function called on those
-    (cleanJsonString(outputText))."""
+    (cleanJsonString(outputText)). A TypeScript cast around it is no part of it ("APPLE" as const, x as unknown as T)."""
+    a, b = routedata._js_strip(tokens, match, a, b)
     for k in range(a, b):
         token = tokens[k]
         if token.kind != "name" or token.value in answer or token.value in _JS_VALUE_WORDS:

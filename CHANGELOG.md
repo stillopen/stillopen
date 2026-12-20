@@ -52,6 +52,28 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   another service's answer is also left out when the answer comes through a function of the project that reads that
   service (`getConfigResponse(domain)`, which asks Vercel), or when an earlier `if` leaves unless the answer is
   there.
+- **Checks that stopped on some code.** Each made its whole result "could not check" for the project:
+  - APP-003 on a Prisma update on a GET path whose `data` was a shorthand (`update({ where, data })`), since 0.1.0.
+    That `data` is now read where the function declares it.
+  - PAY-003 on a function whose name holds no word (`_`, `$`).
+  - WH-001 on a Python file with a Python 3.12 type alias (`type Payload = dict[str, str]`).
+
+  `tools/bench_checks.py` now counts a check that stopped as an error of the run, where before the findings it
+  lost went unnoticed; that is how the last two were found.
+- **APP-003: values read through names.** The values of an update that stores another service's answer are read
+  through shorthands (`{ active }`), objects held in a name (`update: subscriptionData`, the declaration in scope where
+  the function declares the name twice), spreads of constant objects (`...stripeStoreReset`, whose values are `null`
+  and `Prisma.DbNull`) and TypeScript casts (`"APPLE" as const`).
+- **PW-011: an id an earlier lookup confirmed.** A Supabase lookup filtered by the visitor's id and by the user's own
+  column, its `data` stopped on with `if (!row) return`, now confirms that id for later queries, as a Prisma lookup
+  already did. And a confirmed value confirms another: a document looked up by its id and a team the route has
+  confirmed, then stopped on, makes the document's id the user's own, so a later update by that id alone is not
+  reported.
+- **WH-001 false positives.** When a Python webhook names its event types only in a list at module level, a signature
+  check in the last statement of the function that reads the body now counts (`try: return
+  stripe.Webhook.construct_event(...)` in a FastAPI dependency's `__call__`); before, only the statements ahead of
+  the last one did. Of the `customer.` events only Stripe's own make a Stripe handler, so another provider's (Polar's
+  `customer.state_changed`) does not.
 
 ## [0.2.0] - 2026-12-18
 

@@ -22,9 +22,11 @@ from checks import auth_004
 from lib import events, finding, jslex, routedata, routes, trace
 
 CHECK_ID = "WH-001"
+# Stripe's event types. Of customer's own, only Stripe's: another provider's (Polar's customer.state_changed) is not.
 _EVENT = re.compile(
-    r"^(?:checkout\.session|customer\.subscription|customer|invoice|payment_intent|charge"
-    r"|setup_intent|subscription_schedule)\.[a-z_]+(?:\.[a-z_]+)*$"
+    r"^(?:(?:checkout\.session|customer\.subscription|invoice|payment_intent|charge|setup_intent"
+    r"|subscription_schedule)\.[a-z_]+(?:\.[a-z_]+)*"
+    r"|customer\.(?:created|updated|deleted|(?:discount|source|tax_id)\.[a-z_]+|cash_balance_transaction\.created))$"
 )
 _JS_VERIFY = (
     ("webhooks", "constructEvent"),
@@ -58,10 +60,11 @@ _STRIPE_PATH = re.compile(r"stripe|webhook", re.I)
 def _stripe_named(rel, words):
     """True when a file is plainly about Stripe's messages: its path names stripe or a webhook, or its code names
     stripe (an import, a client) or the stripe-signature header. A file that only holds a string shaped like an event
-    type ("customer.email" in a query, "invoice.not_found" as a message key) and compares none is no handler."""
+    type ("customer.email" in a query, "invoice.not_found" as a message key) and compares none is no handler. Words
+    that are not text are passed over: a Python 3.12 `type X = ...` gives the alias's name as a node."""
     if _STRIPE_PATH.search(rel):
         return True
-    return any(word and (word.lower() == "stripe" or word.lower() == "stripe-signature") for word in words)
+    return any(isinstance(word, str) and word.lower() in ("stripe", "stripe-signature") for word in words)
 
 
 def _py_event_literal(node):
@@ -287,7 +290,7 @@ def _py_unverified(ctx, rel, tree):
             sites.append((node, node))
     if not sites:
         function = routedata._py_innermost(ctx, rel, read)
-        sites = [(function.body[-1] if function is not None else read, named[0])]
+        sites = [(_py_end(function) if function is not None else read, named[0])]
     for site, event in sites:
         guard = routedata.guarded(ctx, rel, site, _js_guard, _py_guard, _js_guard, _py_guard)
         if guard.verdict != routedata.ON_PATH:
@@ -295,6 +298,21 @@ def _py_unverified(ctx, rel, tree):
             return {"read": own.lineno, "entry": _route_line(tree, own.lineno), "event": event.lineno,
                     "event_name": event.value, "guard": guard}
     return None
+
+
+def _py_end(function):
+    """The last node of a function's own code, standing for its end: a check must come before it. Inside its last
+    statement, so a check in a try that ends the function (return construct_event(...)) is before it; never in a
+    function, lambda or class it holds, whose code is another function's."""
+    best = function.body[-1]
+    stack = [best]
+    while stack:
+        node = stack.pop()
+        if (node.lineno, node.col_offset) > (best.lineno, best.col_offset):
+            best = node
+        stack.extend(child for child in ast.iter_child_nodes(node) if hasattr(child, "lineno") and not isinstance(
+            child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)))
+    return best
 
 
 def _py_own_read(ctx, rel, reads, site, first):

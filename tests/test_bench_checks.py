@@ -262,6 +262,17 @@ class GitTest(BenchCase):
                              "the folder named before the command was used: acme__shop is not fetched")
 
 
+class SummariseTest(unittest.TestCase):
+    def test_a_check_that_stopped_is_an_error(self):
+        fragment = {"checks": [
+            {"id": "APP-003", "outcome": "could_not_check", "reason": "The check stopped with TypeError."},
+            {"id": "CFG-004", "outcome": "could_not_check", "reason": "src/app.py does not parse here."},
+            {"id": "AUTH-003", "outcome": "error", "reason": ""},
+            {"id": "SEC-004", "outcome": "passed", "reason": "", "findings": []}]}
+        self.assertEqual(bench_checks.summarise(fragment),
+                         ([], ["APP-003: The check stopped with TypeError.", "AUTH-003: error"]))
+
+
 class RunTest(BenchCase):
     def test_run_records_what_the_checks_found(self):
         self.corpus(repo(), repo("acme__blog", BLOG))

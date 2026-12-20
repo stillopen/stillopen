@@ -77,7 +77,7 @@ def decides_access(name, strict=True):
         return bool(_VERBS & found) and bool(_PAID_WORDS & found)
     if _FLOW_WORDS & found and not _GRANT_WORDS & found:
         return False
-    if not _VERBS & found and ordered[-1] in _COLLECTIONS:
+    if not _VERBS & found and ordered and ordered[-1] in _COLLECTIONS:
         return False
     return bool((_VERBS | _ACCESS_WORDS) & found)
 

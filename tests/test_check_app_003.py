@@ -999,6 +999,8 @@ class BookkeepingTest(unittest.TestCase):
                             "  await prisma.apiKey.update({ where: { id: 1 }, data: { lastUsedAt } });\n"),
             "in a callback run later": (stamp + "  after(async () => {\n    await supabaseAdmin.from(\"api_keys\")"
                                         ".update({ last_used_at: usedAt }).eq(\"id\", 1);\n  });\n"),
+            "the data object in a name": ("  const data = { lastUsedAt: new Date() };\n"
+                                          "  await prisma.apiKey.update({ where: { id: 1 }, data });\n"),
         }
         for name, body in cases.items():
             with self.subTest(name):
@@ -1010,6 +1012,9 @@ class BookkeepingTest(unittest.TestCase):
             "not the time": ("  const usedAt = req.headers.get('d');\n"
                              '  await supabaseAdmin.from("api_keys").update({ last_used_at: usedAt }).eq("id", 1);\n'),
             "a shorthand never declared": "  await prisma.apiKey.update({ where: { id: 1 }, data: { lastUsedAt } });\n",
+            "a data object given more": ("  const data = { lastUsedAt: new Date() };\n  Object.assign(data, await req.json());\n"
+                                         "  await prisma.apiKey.update({ where: { id: 1 }, data });\n"),
+            "a data object never declared": "  await prisma.apiKey.update({ where: { id: 1 }, data });\n",
         }
         for name, body in changes.items():
             with self.subTest(name):
@@ -1335,12 +1340,77 @@ class MirroredAnswerTest(unittest.TestCase):
             "a create": self.POLL % ("", '    if (state) {\n      await prisma.job.create({ data: { status: state } });\n'
                                          "    }\n"),
             "a fetch whose options are not known": self.POLL % (", options", self.STORE % ""),
-            "a shorthand": self.POLL % ("", "    if (state) {\n      await prisma.job.update({ where: { id: 1 }, "
-                                            "data: { state } });\n    }\n"),
+            "a shorthand of something else": self.POLL % ("", (
+                '    const owner = new URL(req.url).searchParams.get("owner");\n'
+                "    if (state) {\n      await prisma.job.update({ where: { id: 1 }, data: { state, owner } });\n"
+                "    }\n")),
         }
         for name, body in cases.items():
             with self.subTest(name):
                 self.assertEqual(self.outcome(body), "failed")
+
+    def test_values_read_through_names_and_spreads(self):
+        """A shorthand is its name, an object held in a name is read where it is declared, and a spread of a const
+        object of fixed values (linkwarden's stripeStoreReset, imported from the project) writes nothing a request
+        could choose."""
+        retrieve = "  const sub = await stripe.subscriptions.retrieve(subId);\n  if (!sub) return Response.json({});\n"
+        reset = ('import { Prisma } from "@prisma/client";\n'
+                 "export const storeReset = { productId: null, storeMetadata: Prisma.DbNull, provider: \"STRIPE\" };\n")
+        head = 'import { storeReset } from "../../../lib/reset";\n'
+
+        def outcome(body, helper=reset):
+            files = next_route(body, extra={"lib/reset.ts": helper})
+            files["app/api/thing/route.ts"] = head + files["app/api/thing/route.ts"]
+            with TempProject(files) as root:
+                return run_check(app_003, root)["outcome"]
+        passed = {
+            "a shorthand": "  const { status, quantity } = sub;\n"
+                           "  await prisma.subscription.update({ where: { userId: 1 }, data: { status, quantity } });\n",
+            "a spread of fixed values": "  const status = sub.status;\n  await prisma.subscription.upsert({ where: "
+                                        "{ userId: 1 }, create: { userId: 1, status, ...storeReset }, "
+                                        "update: { status, ...storeReset } });\n",
+            "an object held in a name": "  const data = { status: sub.status, cancelAt: null };\n"
+                                        "  await prisma.subscription.update({ where: { userId: 1 }, data });\n",
+            "spread from a name": "  const cleared = { priceId: null, status: null };\n"
+                                  "  await prisma.subscription.upsert({ where: { userId: 1 }, update: cleared, "
+                                  "create: { ...cleared, userId: 1 } });\n",
+            "the name declared again after an earlier block": (
+                "  if (!sub.items) {\n    const data = { status: null };\n"
+                "    await prisma.subscription.update({ where: { userId: 1 }, data });\n  }\n"
+                "  const data = { status: sub.status };\n"
+                "  await prisma.subscription.update({ where: { userId: 1 }, data });\n"),
+            "casts": "  await prisma.subscription.update({ where: { userId: 1 }, data: { provider: \"APPLE\" as const, "
+                     "raw: sub.raw as unknown as Prisma.InputJsonValue } });\n",
+        }
+        for name, body in passed.items():
+            with self.subTest(name):
+                self.assertEqual(outcome(retrieve + body), "passed")
+        failed = {
+            "a held value from the request": '  const data = { status: sub.status, plan: new URL(req.url)'
+                                             '.searchParams.get("plan") };\n'
+                                             "  await prisma.subscription.update({ where: { userId: 1 }, data });\n",
+            "a held object changed before the update": "  const data = { status: sub.status };\n"
+                                                       "  data.plan = await req.text();\n"
+                                                       "  await prisma.subscription.update({ where: { userId: 1 }, "
+                                                       "data });\n",
+            "a spread of the request": "  const body = await req.json();\n"
+                                       "  await prisma.subscription.update({ where: { userId: 1 }, data: "
+                                       "{ status: sub.status, ...body } });\n",
+            "the one in scope from the request": (
+                "  if (!sub.items) {\n    const data = { status: null };\n  }\n"
+                '  const data = { status: sub.status, plan: new URL(req.url).searchParams.get("plan") };\n'
+                "  await prisma.subscription.update({ where: { userId: 1 }, data });\n"),
+            "declared only in a closed block": (
+                "  if (sub.items) {\n    const data = { status: sub.status };\n  }\n"
+                "  await prisma.subscription.update({ where: { userId: 1 }, data });\n"),
+        }
+        for name, body in failed.items():
+            with self.subTest(name):
+                self.assertEqual(outcome(retrieve + body), "failed")
+        for name, helper in (("a let", reset.replace("export const", "export let")),
+                             ("a value that is not fixed", reset.replace("productId: null", "productId: pick()"))):
+            with self.subTest(name):
+                self.assertEqual(outcome(retrieve + passed["a spread of fixed values"], helper), "failed")
 
     def test_an_answer_a_helper_returns(self):
         """A function of the project that reads another service, itself or through one it calls, gives its answer:

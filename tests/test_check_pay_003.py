@@ -33,6 +33,12 @@ class RuleTest(unittest.TestCase):
         result = self.check({"lib/plans.ts": source})
         self.assertEqual(where(result), [("lib/plans.ts", 1), ("lib/plans.ts", 2)])
 
+    def test_a_function_named_without_words(self):
+        """A name with no words in it (`_`, `$`) decides nothing, and stopped the check before."""
+        source = ('export const _ = (user) => user.plan !== "free";\n'
+                  'export function $(profile) { return profile.plan !== "free"; }\n')
+        self.assertEqual(self.check({"lib/plans.ts": source})["outcome"], "passed")
+
     def test_catch_returning_true_in_an_access_check(self):
         source = ("export async function hasProAccess(id) {\n  try {\n    return await lookup(id);\n"
                   "  } catch (error) {\n    return true;\n  }\n}\n")

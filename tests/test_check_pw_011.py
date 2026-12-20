@@ -75,6 +75,29 @@ class SupabaseTest(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(self.check(files)["outcome"], "passed")
 
+    def test_an_id_a_lookup_confirmed_is_the_users_own(self):
+        """devtrack's shape: the row is looked up by the visitor's id and the user's own, the route stops when none is
+        found, and a later query by that id alone reads the same row."""
+        route = ('import { getUser } from "@/lib/auth";\nimport { supabaseAdmin } from "@/lib/supabaseAdmin";\n'
+                 "export async function POST(req: Request, { params }: { params: { id: string } }) {\n"
+                 "  const user = await getUser(req);\n  const { id } = params;\n"
+                 '  const { data: found, error } = await supabaseAdmin\n    .from("subscriptions")\n    .select("id")\n'
+                 '    .eq("id", id)\n    .eq("user_id", user.id)\n    .single();\n'
+                 '  if (!found) {\n    return Response.json({ error: "Not found" }, { status: 404 });\n  }\n'
+                 '  const { data } = await supabaseAdmin.from("subscriptions").select("status").eq("id", id).single();\n'
+                 "  return Response.json({ data });\n}\n")
+        self.assertEqual(self.check(project(route))["outcome"], "passed")
+        for name, changed, places in (
+                ("never checked", route.replace('  if (!found) {\n    return Response.json({ error: "Not found" }, '
+                                                "{ status: 404 });\n  }\n", ""), [(ROUTE, 12)]),
+                ("checked without leaving", route.replace("    return Response.json", "    console.warn(1);\n    "
+                                                                                       "Response.json"), [(ROUTE, 16)]),
+                ("not looked up by the user", route.replace('    .eq("user_id", user.id)\n', ""),
+                 [(ROUTE, 7), (ROUTE, 14)]),
+                ("the whole result kept", route.replace("{ data: found, error }", "found"), [(ROUTE, 15)])):
+            with self.subTest(name):
+                self.assertEqual(where(self.check(project(changed))), places)
+
     def test_service_key_clients_by_how_they_are_built(self):
         client = ('import { createClient } from "@supabase/supabase-js";\n'
                   "export const db = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SECRET_KEY!);\n")
@@ -227,6 +250,39 @@ class PrismaRelationTest(unittest.TestCase):
         with TempProject({"prisma/schema.prisma": schema, rel: unchecked}) as root:
             self.assertEqual(where(run_check(pw_011, root)), [(rel, 10), (rel, 13)],
                              "a lookup whose result is never checked vouches for nothing")
+
+    def test_a_record_found_through_a_confirmed_team_is_the_users_own(self):
+        """papermark's shape: the team is confirmed, then the document is looked up by its id and that team and the
+        route stops when none is found, so the document's id is the user's own from there on: the update by id alone
+        touches a document of the user's team."""
+        schema = (self.SCHEMA + "model Document {\n  id     String @id\n  teamId String\n  pages  Int\n"
+                  "  team   Team   @relation(fields: [teamId], references: [id])\n}\n")
+        handler = ('import { prisma } from "@/lib/prisma";\nimport { getServerSession } from "next-auth/next";\n'
+                   "export default async function handler(req, res) {\n"
+                   "  const session = await getServerSession(req, res, authOptions);\n"
+                   "  if (!session) return res.status(401).end();\n"
+                   "  const userId = session.user.id;\n  const { teamId } = req.query;\n"
+                   "  const { documentId, pages } = req.body;\n"
+                   "  const team = await prisma.team.findUnique({ where: { id: teamId, members: { some: { userId } } } });\n"
+                   "  if (!team) return res.status(401).end();\n"
+                   "  const document = await prisma.document.findUnique({ where: { id: documentId, teamId } });\n"
+                   "  if (!document) {\n    return res.status(404).end();\n  }\n"
+                   "  await prisma.document.update({ where: { id: documentId }, data: { pages } });\n"
+                   "  return res.json({ ok: true });\n}\n")
+        rel = "pages/api/teams/[teamId]/documents/update.ts"
+        with TempProject({"prisma/schema.prisma": schema, rel: handler}) as root:
+            self.assertEqual(run_check(pw_011, root)["outcome"], "passed")
+        for name, changed, places in (
+                ("the document never checked", handler.replace("  if (!document) {\n    return res.status(404).end();\n"
+                                                               "  }\n", ""), [(rel, 12)]),
+                ("the team never checked", handler.replace("  if (!team) return res.status(401).end();\n", ""),
+                 [(rel, 10), (rel, 14)]),
+                ("the document not looked up by the team", handler.replace("{ id: documentId, teamId }",
+                                                                           "{ id: documentId }"),
+                 [(rel, 11), (rel, 15)])):
+            with self.subTest(name):
+                with TempProject({"prisma/schema.prisma": schema, rel: changed}) as root:
+                    self.assertEqual(where(run_check(pw_011, root)), places)
 
     def test_relations_that_tie_the_row_to_the_user(self):
         for clause in ("{ id, owner: { is: { email: session.user.email } } }",
