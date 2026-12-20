@@ -103,3 +103,11 @@
 .vx-step.is-lit { animation: vx-lit 1.4s ease-out; }
 @keyframes vx-lit { from { background: color-mix(in srgb, var(--vx-hot) 12%, transparent); } to { background: transparent; } }
 @media (prefers-reduced-motion: reduce) { .vx-step.is-lit { animation: none; outline: 1px solid var(--vx-hot); } }
+
+/* The findings a review of the code set aside, below the list. */
+.vx-aside { margin-top: 24px; border: 1px solid var(--vx-line); background: var(--vx-panel); padding: 14px 18px; }
+.vx-aside > h2 { margin: 0; }
+.vx-aside > .vx-note { margin: 10px 0 4px; }
+.vx-aside-item { display: flex; flex-direction: column; gap: 8px; padding: 16px 0 4px; border-top: 1px solid var(--vx-line-soft);
+  margin-top: 12px; min-width: 0; }
+.vx-aside-title { margin: 0; font-size: 15px; font-weight: 600; }

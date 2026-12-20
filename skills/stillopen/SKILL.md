@@ -87,11 +87,18 @@ Add these when you have them:
 
 Exit code 2 means bad input. A note's cited line does not hold the quoted text, or a file could not be read; the message says which. Fix the citation after reading the file again. If the evidence is not there after all, remove the note.
 
-### 8. Report back
+### 8. Review the findings
+
+The checks follow patterns, so some findings are safe because of code a pattern could not follow. Read the code behind each medium and low finding, as `references/review.md` says, and set aside only the ones you can show are safe, with the lines that show it. When none of its six grounds fits, or you are unsure, the finding stays. High and critical findings always stay in the list.
+
+Then run the same `audit.py` command again with `--review .stillopen/review.json`. It checks every cited line, keeps high, critical and log-confirmed findings in the list whatever the review says, and moves the rest of what you set aside to a list of its own in the report, never deleting it.
+
+### 9. Report back
 
 Relay what `audit.py` printed:
 - the counts by severity;
 - the top three findings;
+- what the review read and set aside, with each set-aside finding named in a line with its reason;
 - the checks it could not run, and why (it prints a reason for each);
 - the report's path.
 
@@ -105,7 +112,7 @@ If `audit.py` printed the `.gitignore` tip, suggest adding `.stillopen/` to `.gi
 
 ## Running it again
 
-`audit.py` reuses the snapshots in `.stillopen/snapshots/`, so ask before collecting fresh ones. Notes cite line numbers: after the code changes, check them again before running.
+`audit.py` reuses the snapshots in `.stillopen/snapshots/`, so ask before collecting fresh ones. Notes and the review cite line numbers: after the code changes, check the notes again, and review the new findings afresh rather than reusing `review.json`.
 
 ## On Claude.ai
 

@@ -106,7 +106,8 @@ def build(report):
         "rules": _rules(report.get("hunt"), findings),
         "coverage": _coverage(checks, by_check),
         "checked": _checked(report),
-        "security": _security(findings, report["coverage"], report.get("hidden_low_confidence") or 0),
+        "security": _security(findings, report["coverage"], report.get("hidden_low_confidence") or 0,
+                              report.get("set_aside") or []),
         "hunt": _hunt(report.get("hunt")),
         "leads": _leads((report.get("run") or {}).get("leads") or []),
     }
@@ -290,6 +291,12 @@ def _not_covered(report):
     if hidden:
         items.append(("hidden", "%s with little evidence %s left out of this report." % (
             _plural(hidden, "finding", "findings"), "was" if hidden == 1 else "were")))
+    aside = len(report.get("set_aside") or [])
+    if aside:
+        items.append(("set_aside", "%s %s set aside after a review of the code found %s safe: the Security view "
+                                   "lists %s under Findings, with the reason." % (
+                                       _plural(aside, "finding", "findings"), "was" if aside == 1 else "were",
+                                       "it" if aside == 1 else "them", "it" if aside == 1 else "each")))
     return [dict({"kind": item[0], "text": item[1]}, **({"details": item[2]} if len(item) > 2 else {}))
             for item in items]
 
@@ -485,9 +492,9 @@ def _rules(hunt, findings):
     return sorted(rows, key=lambda row: (-row["hits"], row["id"]))
 
 
-def _security(findings, coverage, hidden):
-    """The security Overview's headline and sub, the most severe findings, the confidence counts, and a note when
-    merge.py left low-confidence findings out."""
+def _security(findings, coverage, hidden, aside=()):
+    """The security Overview's headline and sub, the most severe findings, the confidence counts, a note when
+    merge.py left low-confidence findings out, and the title and note of the findings a review set aside."""
     checks = _plural(coverage["total"], "check", "checks")
     signs = sum(1 for finding in findings if _signs_of(finding))
     if findings:
@@ -504,8 +511,14 @@ def _security(findings, coverage, hidden):
         left_out = "%s left out. Run merge.py with --all to include %s." % (
             "1 low-confidence finding was" if hidden == 1 else "%d low-confidence findings were" % hidden,
             "it" if hidden == 1 else "them")
+    if aside:
+        left_out = (left_out + " " if left_out else "") + "%s set aside by a review of the code, below the list." % (
+            "1 finding was" if len(aside) == 1 else "%d findings were" % len(aside))
+    noted = sum(1 for finding in findings if finding.get("review"))
     return {"headline": headline, "sub": sub, "top": [f["id"] for f in findings[:TOP]], "signs": signs,
             "left_out": left_out,
+            "aside": {"title": "Set aside by the review (%d)" % len(aside) if aside else "",
+                      "note": ASIDE_NOTE if aside else "", "kept_note": KEPT_NOTE if noted else ""},
             "confidence": [{"confidence": key, "label": label,
                             "count": sum(1 for f in findings if f["confidence"] == key)} for key, label in CONFIDENCE]}
 
@@ -625,6 +638,11 @@ def _checked(report):
             "tags": dict(OUTCOME_TAGS), "limits": limits}
 
 
+ASIDE_NOTE = ("A review of the code found these safe and cited the lines that show it. They are kept here, not "
+              "deleted: read the reason, and if you disagree, treat the finding as open.")
+KEPT_NOTE = "A review of the code thought this may be safe, for the reason below."
+
+
 LEADS_HEADLINE = "Free and paid accounts got the same answer"
 LEADS_LEDE = ("The live scan asked these routes as a free account and as a paid one, and both got the fields below "
               "with the same values. If any of them is sold as a paid feature, the server gives it away. A row that "
@@ -640,12 +658,19 @@ def _leads(leads):
 
 
 def _check_text(check, outcome, by_check):
-    """What a check found, in plain words: the problem's headline, why it could not run, or that all was fine."""
+    """What a check found, in plain words: the problem's headline, why it could not run, or that all was fine. A
+    finding a review set aside is named as such, so a check that found something never reads as fine."""
     if outcome == "failed":
         found = by_check.get(check["id"], [])
+        aside = check.get("set_aside") or 0
         if found:
             more = len(found) - 1
-            return found[0]["headline"] + (" (and %s)" % _plural(more, "more", "more") if more else "")
+            text = found[0]["headline"] + (" (and %s)" % _plural(more, "more", "more") if more else "")
+            return text + (" %s set aside by the review." % ("Another was" if aside == 1 else "%d others were" % aside)
+                           if aside else "")
+        if aside:
+            return "%s set aside by the review: the Security view lists %s under Findings, with the reason." % (
+                "Its finding was" if aside == 1 else "Its %d findings were" % aside, "it" if aside == 1 else "them")
         return check.get("title", check["id"])
     if outcome == "could_not_check":
         return check.get("reason") or "It could not run."

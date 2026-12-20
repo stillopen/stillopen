@@ -4,7 +4,9 @@ Each check that found something becomes a rule (its title, risk, fix and referen
 security-severity GitHub sorts by), and each finding with a file location a result: its message, the file and line,
 a fingerprint that follows the code when lines move, and its trace as a code flow when the trace passes through more
 than one place in the code. Findings with no file location (provider settings, live requests) are left out of the
-SARIF, which says how many in the run's properties: the HTML report has them.
+SARIF, which says how many in the run's properties: the HTML report has them. Findings a review of the code set aside
+(audit.py --review) stay in the SARIF as results like the others, the review's reason added to the message and kept in
+the result's properties, so code scanning still shows them and --fail-on still counts them.
 
 A baseline holds the fingerprints of the findings already known. --write-baseline FILE writes one from these findings;
 --baseline FILE leaves the findings it holds out of the SARIF, so code scanning and --fail-on see only new ones.
@@ -121,7 +123,7 @@ def build(report, baseline=(), specs=None):
     """(the SARIF document, the findings it holds). baseline: fingerprints to leave out. specs: the checks' documents
     (lib.spec.load_all), for the rules' general text."""
     specs = specs or {}
-    findings = report.get("findings", [])
+    findings = report.get("findings", []) + (report.get("set_aside") or [])
     marks = fingerprints(findings)
     left_out = {"no_file_location": 0, "in_baseline": 0}
     rules, index, results, kept = [], {}, [], []
@@ -139,6 +141,9 @@ def build(report, baseline=(), specs=None):
         message = finding.get("headline") or finding.get("title") or finding["check_id"]
         if finding.get("actually"):
             message = "%s. %s" % (message.rstrip("."), finding["actually"])
+        review = finding.get("review")
+        if review and review.get("outcome") == "set_aside":
+            message = "%s A review of the code set this aside: %s. %s" % (message, review["label"], review["reason"])
         result = {
             "ruleId": finding["check_id"],
             "ruleIndex": index[finding["check_id"]],
@@ -149,6 +154,9 @@ def build(report, baseline=(), specs=None):
             "properties": {"severity": finding.get("severity"), "confidence": finding.get("confidence"),
                            "stillopenId": finding["id"]},
         }
+        if review:
+            result["properties"]["review"] = {"outcome": review["outcome"], "kind": review["kind"],
+                                              "reason": review["reason"]}
         if len(places) > 1:
             result["relatedLocations"] = [dict(_physical(loc), id=k) for k, loc in enumerate(places[1:], start=1)]
         flow = _code_flow(finding)

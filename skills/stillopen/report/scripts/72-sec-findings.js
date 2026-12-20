@@ -366,6 +366,39 @@
     return list;
   }
 
+  /* A review of the code doubted this finding but kept it: it is high, critical or seen in the logs. It comes after
+     the evidence and the trace, so the finding is read before the doubt. */
+  function reviewNote(f) {
+    var box = SO.el("div", "vx-stackv");
+    SO.add(box, SO.el("p", "vx-note", V.security.aside.kept_note + " It stays in the list because " +
+                      f.review.kept_because + "."),
+            SO.el("p", "vx-dtext", f.review.label + ". " + f.review.reason));
+    f.review.evidence.forEach(function (loc) { box.appendChild(SO.artifact(loc)); });
+    return box;
+  }
+
+  /* The findings a review of the code set aside: never deleted, each with what it reported, why it was set aside and
+     the lines that show it. */
+  function setAside() {
+    var list = R.set_aside || [];
+    if (!list.length) return null;
+    var box = SO.el("section", "vx-aside");
+    box.id = "fx-aside";
+    box.setAttribute("aria-label", V.security.aside.title);
+    SO.add(box, SO.el("h2", "vx-label", V.security.aside.title), SO.el("p", "vx-note", V.security.aside.note));
+    list.forEach(function (f) {
+      var item = SO.el("article", "vx-aside-item");
+      var tags = SO.el("div", "vx-dtags");
+      SO.add(tags, SO.sevTag(f.severity), SO.el("span", "vx-mono", f.check_id),
+              SO.el("span", "vx-mono vx-dim", SO.locationLabel(f.files[0])));
+      SO.add(item, tags, SO.el("h3", "vx-aside-title", f.title), SO.el("p", "vx-note", f.headline),
+              SO.el("p", "vx-dtext", f.review.label + ". " + f.review.reason));
+      f.review.evidence.forEach(function (loc) { item.appendChild(SO.artifact(loc)); });
+      box.appendChild(item);
+    });
+    return box;
+  }
+
   /* Everything about one finding, top to bottom. */
   SO.findingDetail = function (f) {
     var box = SO.el("article", "vx-detail");
@@ -376,6 +409,7 @@
     refs.id = "fx-refs";
     SO.add(body, section("Should and actually", sva(f)), section("What could happen", happen(f)),
             section("Evidence", evidence(f)), section("Trace", trace(f)),
+            f.review ? section("Reviewer's note", reviewNote(f)) : null,
             section("Exploit path", exploit(f)), section("Fix", fix(f)), section("Detection", detection(f)), logs,
             refs);
     SO.add(box, header(f), body);
@@ -432,7 +466,7 @@
     detail.id = "fx-detail";
     SO.add(frame, list, detail);
     SO.add(page, head, V.security.left_out ? SO.el("p", "vx-note vx-left-out", V.security.left_out) : null,
-            filters(), frame);
+            filters(), frame, setAside());
     apply();
     show("");
   });
@@ -447,7 +481,16 @@
           nodes.length === (f.trace.length > 1 ? f.trace.length : 0) &&
           box.querySelectorAll(".vx-node.is-bad").length === (f.trace.length > 1 ? f.trace.filter(isBad).length : 0) &&
           box.querySelectorAll(".vx-broken").length === broken &&
-          box.querySelectorAll("h3").length === 9;
+          box.querySelectorAll("h3").length === 9 + (f.review ? 1 : 0);
+      });
+    }},
+    {name: "findings: each finding set aside is listed with its reason", run: function () {
+      var list = R.set_aside || [], box = document.getElementById("fx-aside");
+      if (!list.length) return box === null;
+      var items = box.querySelectorAll(".vx-aside-item");
+      return items.length === list.length && list.every(function (f, i) {
+        return items[i].querySelectorAll(".artifact").length === f.review.evidence.length &&
+          items[i].textContent.indexOf(SO.shown(f.review.reason)) >= 0;
       });
     }},
     {name: "findings: the filters match the rows", run: function () {

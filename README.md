@@ -193,6 +193,7 @@ The full finding also carries the exploit path, the code snippets, the HTTP evid
 3. **Reasoning.** One check (PW-001) needs judgement: Claude traces the code and records notes that cite file, line and the quoted text. `reasoned.py` rejects a note whose citation does not match the file.
 4. **Live scan and log hunt.** Both are offered, never assumed. The scan asks the running app what the code says it allows; the hunt runs the Sigma rules over logs collected with the providers' own CLIs.
 5. **Report.** `audit.py` runs every check that applies, merges the results and writes the report and `findings.json`.
+6. **Review.** Claude reads the code behind each medium and low finding and sets aside only the ones it can show are safe, citing the lines that show it. `audit.py` checks every citation, keeps high, critical and log-confirmed findings in the list whatever the review says, and lists the rest apart in the report with the reasons, never deleting them. The SARIF output keeps them all.
 
 ## Live verification
 

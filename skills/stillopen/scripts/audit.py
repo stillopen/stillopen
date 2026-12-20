@@ -2,7 +2,9 @@
 
 Maps the project (recon.json), runs every deterministic check that applies, adds the
 reasoning notes, probe results and log hunt you pass in, merges everything into
-findings.json and renders report.html, all under OUT (default ROOT/.stillopen).
+findings.json and renders report.html, all under OUT (default ROOT/.stillopen). A review
+of the findings (--review, review.py) sets aside the ones it found safe, each with the
+lines that show it, into a list of their own in the report.
 Without --snapshots it reads OUT/snapshots when that folder exists, so a re-run reuses
 the provider settings collected before; the summary says when they were collected. It
 reads files only: it never uses the network and never changes the project. Then it
@@ -15,9 +17,9 @@ OUT, or a file in it, that is a symbolic link, a junction or a hard link stops t
 before anything is written, and says why (lib.outfile).
 
 Usage: audit.py --root PATH [--out DIR] [--snapshots DIR] [--notes FILE] [--probe FILE ...]
-                [--hunt FILE] [--app-name NAME] [--date ISO] [--all] [--raw-report]
-Exit codes: 0 done, 2 bad input (a missing folder, a note that cites a line that is not
-there, a file that is not what its option needs).
+                [--hunt FILE] [--review FILE] [--app-name NAME] [--date ISO] [--all] [--raw-report]
+Exit codes: 0 done, 2 bad input (a missing folder, a note or review that cites a line that
+is not there, a review the guard rails refuse, a file that is not what its option needs).
 """
 import argparse
 import datetime
@@ -28,6 +30,7 @@ import merge
 import reasoned
 import recon as recon_module
 import render
+import review as review_module
 import run_checks
 from lib import context, gitignore, jsonio, outfile, paths, schema_check
 from lib import spec as speclib
@@ -38,9 +41,10 @@ OUTPUTS = ("recon.json", "checks.json", "reasoned.json", "findings.json", "repor
 
 
 def audit(root, out, snapshots=None, notes=None, probes=(), hunt=None, app_name=None, generated_at=None,
-          show_all=False, raw_report=False):
+          show_all=False, raw_report=False, review=None):
     """Write recon.json, checks.json, findings.json and report.html under out. Returns the report."""
     notes_data = _notes(notes, root) if notes else None
+    review_data = _object(review, "a review file", root) if review else None
     hunt_data = _hunt(hunt, root) if hunt else None
     probe_data = [_object(path, "a probe result", root) for path in probes]
     outfile.prepare(out)
@@ -57,6 +61,11 @@ def audit(root, out, snapshots=None, notes=None, probes=(), hunt=None, app_name=
     fragments.extend(probe_data)
     report = merge.merge(fragments, specs, app_name or _app_name(root), generated_at, show_all=show_all,
                          hunt=hunt_data, raw_report=raw_report)
+    if review_data is not None:
+        report = review_module.apply(report, review_data, root)
+        errors = schema_check.validate(report, jsonio.load(paths.SCHEMA_PATH))
+        if errors:
+            raise ValueError("; ".join(errors))
     jsonio.dump(report, os.path.join(out, "findings.json"), out)
     outfile.write_text(os.path.join(out, "report.html"), render.render(report), out)
     return report
@@ -105,6 +114,14 @@ def summary(report, out, snapshots=None, not_read=(), root=None):
         where = item["files"][0]
         place = where["path"] + (":%d" % where["line"] if where.get("line") else "")
         lines.append("- [%s] %s (%s, %s)" % (item["severity"], item["headline"], item["check_id"], place))
+    if "reviewed" in report:
+        aside = len(report.get("set_aside", []))
+        noted = sum(1 for item in report["findings"] if item.get("review"))
+        lines.append("Review: read %d, set %d aside as safe%s." % (
+            report["reviewed"], aside, " (the report lists each with its reason)" if aside else ""))
+        if noted:
+            lines.append("Kept %d the review doubted: high, critical or seen in the logs, so a person should judge "
+                         "%s." % (noted, "it" if noted == 1 else "them"))
     could_not = [check for check in coverage["checks"] if check["outcome"] == "could_not_check"]
     if could_not:
         lines.append("Could not check %d:" % len(could_not))
@@ -180,6 +197,7 @@ def main(argv=None):
     parser.add_argument("--notes", help="reasoning notes to validate and add")
     parser.add_argument("--probe", action="append", default=[], help="a probe result from probe.py (repeatable)")
     parser.add_argument("--hunt", help="hunt.json from hunt.py")
+    parser.add_argument("--review", help="review.json: the findings a review of their code found safe (review.py)")
     parser.add_argument("--app-name", help="the name shown on the report (default: the folder's name)")
     parser.add_argument("--date", help="ISO time shown on the report (default now, UTC)")
     parser.add_argument("--all", action="store_true", help="keep low-confidence findings")
@@ -203,7 +221,7 @@ def main(argv=None):
     try:
         report = audit(args.root, out, snapshots=snapshots, notes=args.notes, probes=args.probe, hunt=args.hunt,
                        app_name=args.app_name, generated_at=args.date, show_all=args.all,
-                       raw_report=args.raw_report)
+                       raw_report=args.raw_report, review=args.review)
     except (ValueError, OSError) as exc:
         print("Audit stopped: %s" % exc, file=sys.stderr)
         return 2

@@ -15,6 +15,15 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   for each log the hours it read, failed reads, and the hours a provider may have dropped before a read, from
   each plan's retention (`--supabase-plan`, `--vercel-plan`; the shortest when not given). No token is stored:
   each CLI keeps its own login. See [docs/watch.md](docs/watch.md).
+- **A review of the findings.** In the skill, after the audit runs, Claude reads the code behind each medium and low
+  finding and sets aside only the ones it can show are safe, on one of six grounds (a check the analysis did not
+  follow, code that never runs, a value the server sets, a value that is not secret, data the app already serves to
+  anyone, a misread), each citing the lines that show it ([references/review.md](skills/stillopen/references/review.md)).
+  `audit.py --review` applies it with guard rails of its own: every cited line must hold the quoted text, high and
+  critical findings and those with signs in the logs stay in the list with the review as a note, and a finding a live
+  probe confirmed cannot be named. Nothing is deleted: the report lists what was set aside, with the reasons, and the
+  SARIF output keeps every finding. `findings.json` is now schema 1.3, with `set_aside`, `reviewed` and a finding's
+  `review`.
 
 ### Fixed
 
