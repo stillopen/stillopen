@@ -211,13 +211,15 @@ _NOT_TYPE_WORDS = frozenset(("if", "else", "for", "while", "do", "return", "swit
                              "await", "yield", "delete", "instanceof", "new"))
 
 
-def type_arguments_end(tokens, index, end=None, annotation=False):
+def type_arguments_end(tokens, index, end=None, annotation=False, parameters=False):
     """The index just past the TypeScript type argument (or parameter) list whose '<' is at tokens[index]:
     f<A, B>(...), Map<K, V> in an annotation, <T,>(x) => ...; else None. Only what can be nothing but a type counts:
     a '<' after a name or where a value starts; inside, names, strings, numbers and type punctuation, brackets
     balanced, ':' ';' '?' only inside a bracket (or '?' ':' after extends); then '(' or a token no value starts with
     ('[' and '{' too in an annotation, Map<K, V>[]). Anything else may be a comparison (a < b, c > d) or a
-    statement and gives None, so a caller that splits on commas keeps two parts, never one that hides the second."""
+    statement and gives None, so a caller that splits on commas keeps two parts, never one that hides the second.
+    With parameters, where a declaration's type parameters stand (function f<T>(, a method's), a parameter's
+    default counts too: <TItem, TMeta = unknown>."""
     end = len(tokens) if end is None else min(end, len(tokens))
     if index >= end or not is_punct(tokens[index], "<"):
         return None
@@ -234,6 +236,9 @@ def type_arguments_end(tokens, index, end=None, annotation=False):
             continue
         if token.kind in ("str", "num"):
             continue
+        if parameters and is_punct(token, "=") and depth == 1 and not brackets and k > index \
+                and (tokens[k - 1].kind == "name" or is_punct(tokens[k - 1], ">", "]", ")", "}")):
+            continue        # a type parameter's default: <TItem, TMeta = unknown>
         if token.kind != "punct" or token.value not in _TYPE_PUNCTS:
             return None
         value = token.value

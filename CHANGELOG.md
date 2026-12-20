@@ -37,6 +37,21 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **CFG-004 false positives.** Error text that only staff reach is left out: the route is served under an admin path
   and checks for an admin before the `try` whose `catch` sends it, or as the first call in that `try`. Both are
   needed, since on other routes an admin check may be for an admin of a customer's own account.
+- **Inherited methods, braced return types and type parameter defaults.** A method a class gets from a class of the
+  project it extends (`class SlackProvider extends OAuthProvider`) is now followed; a function whose return type
+  holds braces (`Promise<{ id: string }>`, `{ ok: boolean }`) is read from its body, no longer from the type; and
+  one whose type parameters have defaults (`function createPageBuffer<TItem, TMeta = unknown>(...)`) is found at
+  all. Code these hid is now checked, so a scan may report findings it missed before.
+- **More APP-003 false positives.** An OAuth callback is also left out when it checks the state the app stored when
+  the sign-in began: a lookup by the query's state (in Redis, its database, or a function named for the state) that
+  refuses the request when nothing is found, a function given both the query's state and the cookie's
+  (`validateOAuthCallback({ receivedState, storedState })`) whose failure ends it, a call that throws on an unknown
+  state, or Authlib's `authorize_access_token` in Python. An insert into an audit trail or an access log
+  (`data_export_audit`, `AuditLog`, `access_log`) is left out as a record of the visit, and a use timestamp may come
+  from a name declared with the current time (`const usedAt = new Date().toISOString()`). An update that stores
+  another service's answer is also left out when the answer comes through a function of the project that reads that
+  service (`getConfigResponse(domain)`, which asks Vercel), or when an earlier `if` leaves unless the answer is
+  there.
 
 ## [0.2.0] - 2026-12-18
 

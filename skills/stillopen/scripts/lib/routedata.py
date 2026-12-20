@@ -4104,7 +4104,26 @@ def _js_member_definitions(ctx, rel, binding, name):
         if entry is not None and entry[0] == "name":
             return _own_definitions(ctx, "js", other, entry[1])
         return []       # a member the object does not have
-    return [(other, body) for body in _js_file_functions(ctx, other).get(name, ())]
+    own = [(other, body) for body in _js_file_functions(ctx, other).get(name, ())]
+    if own or binding[0] != "class":
+        return own
+    # a method the class inherits: one of a class it extends that its file imports from the project
+    return [(base, body) for base in _js_base_files(ctx, other) for body in _js_file_functions(ctx, base).get(name, ())]
+
+
+def _js_base_files(ctx, rel):
+    """The project files that define the classes rel's classes extend, when rel imports them (class
+    SlackOAuthProvider extends OAuthProvider, with OAuthProvider from "../oauth-provider")."""
+    tokens = ctx.tokens(rel)
+    imports = _js_imports(ctx, rel)
+    found = []
+    for k in range(1, len(tokens) - 1):
+        if tokens[k].value == "extends" and tokens[k].kind == "name" and tokens[k + 1].kind == "name" \
+                and tokens[k + 1].value in imports:
+            target = events.js_module_file(ctx, rel, imports[tokens[k + 1].value][0])
+            if target is not None and target != rel and target not in found:
+                found.append(target)
+    return found
 
 
 def _js_member_may_be_set(ctx, rel, span, member):
@@ -8453,11 +8472,12 @@ def js_secret_gated(ctx, rel, site):
     return False
 
 
-def _js_gate_before(ctx, rel, tokens, match, span, site, lo=None, hi=None, results=None, test=None):
+def _js_gate_before(ctx, rel, tokens, match, span, site, lo=None, hi=None, results=None, test=None, stops=None):
     """True when a statement before tokens[site], in the block that holds it (the function's top level, then a try,
     a plain block or an if's or else's branch holding it, in turn), is a gate (js_secret_gated). A statement
     earlier in the same block runs on every path to the site. test(a, b) says whether an if's condition at
-    tokens[a:b] holds only when the request failed (default: it failed to show a secret, _js_failure_test)."""
+    tokens[a:b] holds only when the request failed (default: it failed to show a secret, _js_failure_test); stops(k,
+    end), when given, whether another statement at tokens[k:end] throws when the request fails."""
     results = set() if results is None else results
     if test is None:
         def test(a, b):
@@ -8469,8 +8489,10 @@ def _js_gate_before(ctx, rel, tokens, match, span, site, lo=None, hi=None, resul
         if k <= site < end:
             for a, b in _js_blocks(tokens, match, k, end):
                 if a <= site < b:
-                    return _js_gate_before(ctx, rel, tokens, match, span, site, a, b, results, test)
+                    return _js_gate_before(ctx, rel, tokens, match, span, site, a, b, results, test, stops)
             return False
+        if stops is not None and token.value != "if" and stops(k, end):
+            return True
         if token.value == "if" and token.kind == "name" and _js_paren(tokens, match, k + 1):
             a, b = k + 2, match[k + 1]
             if _js_exit(tokens, match, match[k + 1] + 1, span) in ("return", "throw") and (
@@ -8632,21 +8654,40 @@ def _js_compares_secret(tokens, s, e):
 # site's page cannot carry the state a victim's browser holds in its cookie, so what follows runs only to finish a
 # sign-in that browser began.
 _QUERY_WORDS = frozenset(("query", "search", "params", "param", "args"))
+# Where an app keeps the states it issued until the provider sends the browser back (js_state_gated): a store a call
+# reads one back from by its value, as redis.getdel(`oauth:state:${state}`) does.
+_STATE_STORES = frozenset(("redis", "kv", "cache", "upstash", "getdel", "prisma", "db", "database", "supabase", "knex"))
+# Words of a call that only reads the state's text: decoding or parsing it checks nothing.
+_STATE_READERS = frozenset(("decode", "parse", "deserialize", "unpack", "split", "from", "to", "encode", "atob"))
+# Authlib's OAuth clients (Starlette, Flask, Django): authorize_access_token checks the callback's state against the one
+# authorize_redirect saved in this browser's session and raises MismatchingStateError when they differ
+# (docs.authlib.org/en/latest/oauth2/client/web/).
+_AUTHLIB_TOKEN = "authorize_access_token"
 
 
 def js_state_gated(ctx, rel, site):
-    """True when tokens[site] of rel runs only after the state in the request's query has been matched with the one in
-    a cookie: before it, in a function holding it and on its path (as js_secret_gated reads a gate), an if whose
-    branch leaves the function (a return, or a throw) and whose condition fails the request on a missing value
-    (`!state`) or a mismatch, every term joined by ||, one of them a !== or != between the query's state
-    (`url.searchParams.get("state")`, `req.query.state`) and a cookie's value (`cookies().get("oauth_state")?.value`,
-    `req.cookies.get(...)`), each side written in place or a name declared with it."""
+    """True when tokens[site] of rel runs only after the state in the request's query has been checked: before it, in
+    a function holding it and on its path (as js_secret_gated reads a gate), one of
+
+    - an if whose branch leaves the function (a return, or a throw) and whose condition fails the request on a
+      missing value (`!state`) or a mismatch, every term joined by ||, one of them a !== or != between the query's
+      state (`url.searchParams.get("state")`, `req.query.state`, `const { state } = parse(getSearchParams(req.url))`)
+      and a cookie's value (`cookies().get("oauth_state")?.value`, `req.cookies.get(...)`), each side written in
+      place or a name declared with it, or `!found` for a name declared with a lookup of the state the app stored
+      (_js_state_lookup: `await redis.get(`slack:state:${state}`)`, `await getStoredOAuthState(state)`);
+    - a call, alone or giving a value, maybe in a try whose catch leaves too, to a function of the project named for
+      the state and given the query's (`await consumeOAuthState({ state, userId })`), or to one that throws on such
+      an if at its own top level (`await provider.exchangeCodeForToken(req)`, which takes the state from Redis and
+      throws when it is unknown)."""
     tokens = ctx.tokens(rel)
     match = events.pairs(tokens)
 
     def test(a, b):
         return _js_state_test(ctx, rel, tokens, match, a, b)
-    return any(_js_gate_before(ctx, rel, tokens, match, span, site, test=test)
+
+    def stops(k, end):
+        return _js_state_stop(ctx, rel, tokens, match, k, end)
+    return any(_js_gate_before(ctx, rel, tokens, match, span, site, test=test, stops=stops)
                for _name, span, _kind in _js_enclosing(ctx, rel, site))
 
 
@@ -8658,7 +8699,14 @@ def _js_state_test(ctx, rel, tokens, match, a, b):
         if s >= e:
             return False
         if jslex.is_punct(tokens[s], "!"):
-            continue        # !state, !storedState: a missing value fails the request too
+            # !state, !storedState: a missing value fails the request too; !found or !validation.success, for a
+            # lookup of the stored state or a check of it, fails it when the state is not one the app issued
+            inner = _js_strip_parens(tokens, match, s + 1, e)
+            root = inner[0] if inner[0] < inner[1] and tokens[inner[0]].kind == "name" else None
+            plain = root is not None and all(jslex.is_punct(tokens[j], ".", "?.") if (j - inner[0]) % 2 else
+                                             tokens[j].kind == "name" for j in range(inner[0], inner[1]))
+            seen = seen or (plain and _js_state_lookup(ctx, rel, tokens, match, tokens[root].value, a))
+            continue
         if not _js_mismatch(tokens, match, s, e):
             return False
         op = next(k for k in range(s, e) if jslex.is_punct(tokens[k], "!==", "!="))
@@ -8667,14 +8715,15 @@ def _js_state_test(ctx, rel, tokens, match, a, b):
     return seen
 
 
-def _js_state_side(ctx, rel, tokens, s, e, at, follow=True):
+def _js_state_side(ctx, rel, tokens, s, e, at, follow=True, named=None):
     """"query" for the request's state (a query parameter named state), "cookie" for a cookie's value, else None: the
-    expression tokens[s:e], or the value a lone name there is declared with in rel."""
+    expression tokens[s:e], or the value a lone name there is declared with in rel (a name with state in it read from
+    the query: const { code, state } = schema.parse(getSearchParams(req.url)))."""
     if follow and e - s == 1 and tokens[s].kind == "name":
         declared = _js_declared_value(ctx, rel, tokens[s].value, at)
         if declared is None or declared[0] != rel:
             return None
-        return _js_state_side(ctx, rel, tokens, declared[1][0], declared[1][1], at, False)
+        return _js_state_side(ctx, rel, tokens, declared[1][0], declared[1][1], at, False, tokens[s].value)
     words = set()
     for token in tokens[s:e]:
         if token.kind == "name":
@@ -8682,16 +8731,171 @@ def _js_state_side(ctx, rel, tokens, s, e, at, follow=True):
     if words & {"cookie", "cookies"}:
         return "cookie"
     names = {token.value for token in tokens[s:e] if token.kind in ("name", "str")}
-    return "query" if words & _QUERY_WORDS and "state" in names else None
+    stated = "state" in names or (named is not None and "state" in events.words(named))
+    return "query" if words & _QUERY_WORDS and stated else None
+
+
+def _js_call_at(tokens, match, i, end):
+    """(name, receiver chain, index of the name, index of its "(") of the call the expression at tokens[i:end] is,
+    past an await (a.b.name(...), name<T>(...)), else None."""
+    while i < end and tokens[i].value == "await":
+        i += 1
+    chain = []
+    while i + 2 < end and tokens[i].kind == "name" and jslex.is_punct(tokens[i + 1], ".", "?.") \
+            and tokens[i + 2].kind == "name":
+        chain.append(tokens[i].value)
+        i += 2
+    if i >= end or tokens[i].kind != "name":
+        return None
+    paren = i + 1
+    if paren < end and jslex.is_punct(tokens[paren], "<"):
+        paren = jslex.type_arguments_end(tokens, paren, end)
+        if paren is None:
+            return None
+    if paren < end and jslex.is_punct(tokens[paren], "(") and paren in match:
+        return tokens[i].value, tuple(chain), i, paren
+    return None
+
+
+def _js_state_lookup(ctx, rel, tokens, match, name, at):
+    """True when a name is declared in rel with a lookup or a check of a state the app stored: a call given the query's
+    state (_js_carries_query_state) that is on a store (_STATE_STORES) or to a function named for the state, not one
+    that only decodes it (_STATE_READERS), or a call given a cookie's value beside it, which compares the two
+    (validateOAuthCallback({ receivedState: searchParams.get("state"), storedState }))."""
+    declared = _js_declared_value(ctx, rel, name, at)
+    if declared is None or declared[0] != rel:
+        return False
+    found = _js_call_at(tokens, match, *declared[1])
+    if found is None:
+        return False
+    called, chain, _k, paren = found
+    words = set(events.words(called))
+    for part in chain:
+        words |= set(events.words(part))
+    if words & _STATE_READERS or not _js_carries_query_state(ctx, rel, tokens, match, paren + 1, match[paren], at):
+        return False
+    return bool(words & (_STATE_STORES | {"state"})) \
+        or _js_carries_query_state(ctx, rel, tokens, match, paren + 1, match[paren], at, side="cookie")
+
+
+def _js_carries_query_state(ctx, rel, tokens, match, a, b, at, depth=0, side="query"):
+    """True when tokens[a:b] read the query's state (_js_state_side; with side="cookie", a cookie's value): in place,
+    as an argument or an object's member, by a name, or by a name declared in rel with a value that does (const key =
+    `oauth:state:${state}`)."""
+    if _js_state_side(ctx, rel, tokens, a, b, at, False) == side:
+        return True
+    for s, e in _js_parts(tokens, match, a, b):
+        if (s, e) != (a, b) and _js_state_side(ctx, rel, tokens, s, e, at, False) == side:
+            return True
+    for k in range(a, b):
+        token = tokens[k]
+        if token.kind != "name" or (k > 0 and jslex.is_punct(tokens[k - 1], ".", "?.")):
+            continue
+        if k + 1 < b and jslex.is_punct(tokens[k + 1], ":") and k > 0 and jslex.is_punct(tokens[k - 1], "{", ","):
+            continue        # a key: { state: value } reads value
+        if _js_state_side(ctx, rel, tokens, k, k + 1, at) == side:
+            return True
+        if depth < 1:
+            declared = _js_declared_value(ctx, rel, token.value, at)
+            if declared is not None and declared[0] == rel and _js_carries_query_state(
+                    ctx, rel, tokens, match, declared[1][0], declared[1][1], at, depth + 1, side):
+                return True
+    return False
+
+
+def _js_parts(tokens, match, a, b):
+    """The values tokens[a:b] holds: each argument split at its commas, and each member's value of an object literal
+    among them, in turn ({ code, receivedState: searchParams.get("state") } gives searchParams.get("state"))."""
+    found = []
+    for s, e in _js_split_top(tokens, match, a, b, ","):
+        s, e = _js_strip_parens(tokens, match, s, e)
+        if s < e and jslex.is_punct(tokens[s], "{") and match.get(s) == e - 1:
+            for ks, ke in _js_split_top(tokens, match, s + 1, e - 1, ","):
+                colon = next((j for j in range(ks, ke) if jslex.is_punct(tokens[j], ":")), None)
+                if colon is not None and colon == ks + 1:
+                    found.extend(_js_parts(tokens, match, colon + 1, ke))
+                elif ks < ke:
+                    found.append((ks, ke))
+        elif s < e:
+            found.append((s, e))
+    return found
+
+
+def _js_state_stop(ctx, rel, tokens, match, k, end, depth=0):
+    """True when the statement at tokens[k:end] throws unless the query's state is one the app issued: a call, alone
+    or giving a value, to a function of the project named for the state and given the query's, or to one whose own
+    top level throws on a failed state test (_js_state_test) before anything else leaves it; or a try whose block holds
+    such a statement and whose catch leaves the function too."""
+    if tokens[k].value == "try" and k + 1 < end and jslex.is_punct(tokens[k + 1], "{") and (k + 1) in match:
+        close = match[k + 1]
+        after = close + 1
+        if after < end and tokens[after].value == "catch":
+            j = after + 1
+            if j < end and jslex.is_punct(tokens[j], "(") and j in match:
+                j = match[j] + 1
+            if not (j < end and jslex.is_punct(tokens[j], "{") and j in match) \
+                    or _js_exit(tokens, match, j, (k, end)) not in ("return", "throw"):
+                return False
+        i = k + 2
+        while i < close:
+            stop = js_statement_end(tokens, match, i, close)
+            if _js_state_stop(ctx, rel, tokens, match, i, stop, depth):
+                return True
+            i = stop
+        return False
+    i = k
+    if tokens[i].value in ("const", "let", "var") and i + 1 < end:
+        i = match[i + 1] + 1 if jslex.is_punct(tokens[i + 1], "{", "[") and (i + 1) in match else i + 2
+        while i < end and not jslex.is_punct(tokens[i], "="):
+            i = match[i] + 1 if tokens[i].value in jslex.OPEN and i in match else i + 1
+        i += 1
+    elif tokens[i].kind == "name" and i + 1 < end and jslex.is_punct(tokens[i + 1], "="):
+        i += 2      # oauthState = await consumeOAuthState(...)
+    found = _js_call_at(tokens, match, i, end)
+    if found is None:
+        return False
+    name, chain, at, paren = found
+    words = set(events.words(name))
+    if "state" in words and not words & _STATE_READERS \
+            and _js_carries_query_state(ctx, rel, tokens, match, paren + 1, match[paren], at):
+        return True
+    if depth:
+        return False
+    for other, language, body in events.resolve(ctx, rel, name, chain, at, guess=False):
+        if language == "js" and _js_throws_on_state(ctx, other, body):
+            return True
+    return False
+
+
+def _js_throws_on_state(ctx, rel, body):
+    """True when a function's body (a token span of rel), at its own top level and before any other statement that
+    may leave it, throws on a failed state test: if (!contextId) throw new Error("Invalid or expired state")."""
+    tokens = ctx.tokens(rel)
+    match = events.pairs(tokens)
+    start, end = body
+    k = start
+    while k < end:
+        stop = js_statement_end(tokens, match, k, end)
+        token = tokens[k]
+        if token.value == "if" and token.kind == "name" and _js_paren(tokens, match, k + 1):
+            if _js_exit(tokens, match, match[k + 1] + 1, body) == "throw" \
+                    and _js_state_test(ctx, rel, tokens, match, k + 2, match[k + 1]):
+                return True
+        elif token.value in ("return", "throw") or _js_state_stop(ctx, rel, tokens, match, k, stop, 1):
+            return token.value != "return"
+        k = stop
+    return False
 
 
 def py_state_gated(ctx, rel, site):
-    """True when the node site of rel runs only after the state in the request's query has been matched with the one
-    in a cookie: before it, in the function holding it and in each block on its path, an if whose body ends in a
-    raise or a return and whose test fails the request on a missing value (`state is None`, `not state`) or a
-    mismatch, every term joined by `or`, one of them a != between the query's state (a parameter named state, which
-    FastAPI reads from the query, or `request.query_params.get("state")`, `request.args.get("state")`) and a cookie's
-    value (`request.cookies.get(...)`), each side written in place or a name given it earlier in the function."""
+    """True when the node site of rel runs only after the state in the request's query has been checked: before it,
+    in the function holding it and in each block on its path, an if whose body ends in a raise or a return and whose
+    test fails the request on a missing value (`state is None`, `not state`) or a mismatch, every term joined by
+    `or`, one of them a != between the query's state (a parameter named state, which FastAPI reads from the query, or
+    `request.query_params.get("state")`, `request.args.get("state")`) and a cookie's value
+    (`request.cookies.get(...)`), each side written in place or a name given it earlier in the function; or a call of
+    Authlib's authorize_access_token (_AUTHLIB_TOKEN), alone or giving a value, maybe in a try whose every except
+    raises or returns."""
     function = _py_function_holding(ctx, rel, site)
     if function is None:
         return False
@@ -8742,6 +8946,16 @@ def py_state_gated(ctx, rel, site):
     def holds(node):
         return any(inner is site for inner in ast.walk(node))
 
+    def checks_state(statement):
+        # Authlib's authorize_access_token, alone or giving a value, maybe in a try whose every except leaves
+        if isinstance(statement, ast.Try):
+            return all(leaves(handler.body) for handler in statement.handlers) \
+                and any(checks_state(inner) for inner in statement.body)
+        value = statement.value if isinstance(statement, (ast.Expr, ast.Assign, ast.AnnAssign)) else None
+        if isinstance(value, ast.Await):
+            value = value.value
+        return isinstance(value, ast.Call) and _name(value.func) == _AUTHLIB_TOKEN
+
     block = function.body
     while block:
         holder = next((statement for statement in block if holds(statement)), None)
@@ -8749,6 +8963,8 @@ def py_state_gated(ctx, rel, site):
             return False
         for statement in block[:block.index(holder)]:
             if isinstance(statement, ast.If) and failure(statement.test) and leaves(statement.body):
+                return True
+            if checks_state(statement):
                 return True
         if isinstance(holder, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             return False

@@ -117,6 +117,27 @@ class FunctionsTest(unittest.TestCase):
         start, end = bodies["confirm"][0]
         self.assertEqual([token.value for token in tokens[start:end]], ["return", "rows", ";"])
 
+    def test_return_types_with_braces(self):
+        """A return type's own braces (an object type, or one inside type arguments) are not the body."""
+        source = ("class Provider {\n"
+                  "  async exchange<K>(request: Request): Promise<{ id: K; token: z.infer<T>; }> { return go(request); }\n"
+                  "  shape(): { ok: boolean } { return { ok: true }; }\n"
+                  "  either(): { ok: true } | { ok: false; error: string } { return done(); }\n"
+                  "  list(): string[] { return names(); }\n"
+                  "}\n"
+                  "function isRow(x: unknown): x is { id: string } { return check(x); }\n"
+                  "const arrow = async (id: string): Promise<{ id: string }> => { return load(id); };\n"
+                  "export function buffer<TItem, TMeta = unknown>(scope: S): Buffer<TItem, TMeta> | undefined "
+                  "{ return make(scope); }\n")
+        tokens = jslex.tokenize(source)
+        bodies = events.js_functions(tokens)
+        for name in ("exchange", "shape", "either", "list", "isRow", "arrow", "buffer"):
+            with self.subTest(name):
+                start, end = bodies[name][0]
+                self.assertEqual(tokens[start].value, "return")
+                self.assertEqual(tokens[end].value, "}")
+                self.assertEqual(tokens[end - 1].value, ";")
+
     def test_definitions_across_files(self):
         files = {"lib/billing.ts": "export async function cancelBilling(id) { await stripe.subscriptions.cancel(id); }\n",
                  "app/views.py": "def delete_account(request):\n    request.user.delete()\n",

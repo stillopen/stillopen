@@ -16,7 +16,8 @@ A change is left out when every request that reaches it has passed a check that 
 link, a preview, a crawler or another site cannot pass (_behind_a_check), on its path from the
 route: a secret the request carries in a header (routedata.js_secret_gated: a scheduler's Bearer CRON_SECRET,
 checked before the change and failing the request), an OAuth callback's match of the state in its query with the one
-the app stored in a cookie when the sign-in began (routedata.js_state_gated, py_state_gated), a Stripe webhook's
+the app stored in a cookie or on its own side when the sign-in began, or Authlib's own check of it
+(routedata.js_state_gated, py_state_gated), a Stripe webhook's
 signature check, or Supabase's exchange of a sign-in code for a session
 (lib.routedata.guarded: on every path before the change, and stopping it when it fails), or
 NextAuth's signIn callback, which runs only while a sign-in completes. One finding per route, at
@@ -25,9 +26,10 @@ a function it calls. The live scan never asks such a route (lib.scan).
 
 A change is also left out when it only records that something was used (_bookkeeping): an update
 that sets nothing but use timestamps (lastUsed, lastSeenAt, last_login_at, updatedAt) to the
-current time, as an API key's last use is noted on each request. Opening the link moves the time
-and changes nothing a user acts on. The live scan still counts it as a write and never asks the
-route.
+current time, as an API key's last use is noted on each request, or an insert into an audit trail
+or an access log (_logs_access), as a data export notes who downloaded it. Opening the link moves
+the time or adds a line to the record and changes nothing a user acts on. The live scan still
+counts it as a write and never asks the route.
 
 A SQLAlchemy commit with nothing to save is left out (_saves_nothing): the code the route runs (its dependencies, the
 functions it calls and the ones it hands to another, as transact(session, egress.require, host) does) makes no other
@@ -108,6 +110,11 @@ _SQL_NOW_TOKENS = frozenset((("now", "(", ")"), ("current_timestamp",), ("curren
                              ("localtimestamp",), ("clock_timestamp", "(", ")"), ("statement_timestamp", "(", ")"),
                              ("transaction_timestamp", "(", ")")))
 _RPC_WRITE = re.compile(r"^a Supabase call to ([\w.]+), whose body ")
+# The inserts _logs_access reads, by the text routedata gives them (the table follows), and the kinds of log whose rows
+# record that something was reached (_audit_table).
+_LOG_INSERTS = ("a Supabase insert on ", "a Prisma create on ", "a Prisma createMany on ")
+_LOG_KINDS = frozenset(("access", "activity", "request", "requests", "download", "downloads", "export", "exports",
+                        "usage", "visit", "visits"))
 _PY_NOW = frozenset(("now", "utcnow", "time"))
 _PY_CLOCKS = frozenset(("datetime", "timezone", "func", "time", "dt", "arrow", "pendulum"))
 
@@ -328,6 +335,8 @@ def _bookkeeping(ctx, item):
     if rpc:
         what, found = routedata.rpc_writes(ctx, rpc.group(1), skip=_sql_bookkeeping)
         return found and what is None
+    if _logs_access(ctx, item):
+        return True
     if item.file.endswith(".py"):
         return isinstance(item.at, ast.Call) and (item.what.startswith(_PY_UPDATES)
                                                   or item.what == "a Django ORM update") and _py_bookkeeping(item)
@@ -348,7 +357,7 @@ def _bookkeeping(ctx, item):
     if len(args) != 1:
         return False
     if not item.what.startswith("a Prisma"):
-        return _js_use_times(tokens, match, *args[0])
+        return _js_use_times(tokens, match, *args[0], ctx=ctx, rel=item.file)
     rel, (a, b) = item.file, args[0]
     if b - a == 1 and tokens[a].kind == "name":      # update(prismaArgs), its object declared before
         declared = routedata._js_declared_value(ctx, item.file, tokens[a].value, a)
@@ -359,7 +368,32 @@ def _bookkeeping(ctx, item):
         match = events.pairs(tokens)
     members = _js_members(tokens, match, a, b)
     data = [span for key, span in members or () if key == "data"]
-    return bool(data) and None not in dict(members) and _js_use_times(tokens, match, *data[0])
+    return bool(data) and None not in dict(members) and _js_use_times(tokens, match, *data[0], ctx=ctx, rel=rel)
+
+
+def _logs_access(ctx, item):
+    """True for an insert into an audit trail or an access log (_audit_table): Supabase's insert, Prisma's create or
+    createMany, Drizzle's insert(table), or SQLAlchemy's add of a new row of such a model."""
+    table = next((item.what[len(head):] for head in _LOG_INSERTS if item.what.startswith(head)), None)
+    if table is not None:
+        return _audit_table(table)
+    if item.what == "a Drizzle insert" and isinstance(item.at, int):
+        tokens = ctx.tokens(item.file)
+        args = jslex.split_args(tokens, item.at + 1) if item.at + 1 < len(tokens) \
+            and jslex.is_punct(tokens[item.at + 1], "(") else []
+        return len(args) == 1 and args[0][1] - args[0][0] == 1 and _audit_table(tokens[args[0][0]].value)
+    if item.what == "a SQLAlchemy add" and isinstance(item.at, ast.Call) and len(item.at.args) == 1:
+        row = item.at.args[0]
+        return isinstance(row, ast.Call) and _audit_table(getattr(row.func, "id", None) or getattr(row.func, "attr", None))
+    return False
+
+
+def _audit_table(name):
+    """True for a table or model that records who reached what: one named for an audit (data_export_audit, AuditLog,
+    audit_events), or a log of accesses, requests, activity, downloads, exports, usage or visits (access_log,
+    request_logs)."""
+    words = events.words(name or "")
+    return "audit" in words or (len(words) > 1 and words[-1] in ("log", "logs") and bool(set(words) & _LOG_KINDS))
 
 
 def _sql_bookkeeping(tokens):
@@ -428,12 +462,29 @@ def _js_members(tokens, match, a, b, shorthand=False):
     return members
 
 
-def _js_use_times(tokens, match, a, b):
+def _js_use_times(tokens, match, a, b, ctx=None, rel=None):
     """True when the object literal at tokens[a:b] sets one or more fields, every one a use timestamp given the
-    current time."""
-    members = _js_members(tokens, match, a, b)
+    current time: written in place, or (with ctx and rel, the file of tokens) a name declared with it in rel and given
+    no other value there (const usedAt = new Date().toISOString(); ... { last_used_at: usedAt }, { lastUsedAt })."""
+    members = _js_members(tokens, match, a, b, shorthand=ctx is not None)
     return bool(members) and all(key is not None and span is not None and _USE_FIELD.match(key)
-                                 and _js_now(tokens, match, *span) for key, span in members)
+                                 and _js_time_value(ctx, rel, tokens, match, span) for key, span in members)
+
+
+def _js_time_value(ctx, rel, tokens, match, span):
+    if _js_now(tokens, match, *span):
+        return True
+    a, b = routedata._js_strip(tokens, match, *span)
+    if ctx is None or b - a != 1 or tokens[a].kind != "name":
+        return False
+    name = tokens[a].value
+    declared = routedata._js_declared_value(ctx, rel, name, a)
+    if declared is None or declared[0] != rel or not _js_now(tokens, match, *declared[1]):
+        return False
+    return not any(token.kind == "name" and token.value == name and jslex.is_punct(tokens[j + 1], "=")
+                   and not (j > 0 and (tokens[j - 1].value in ("const", "let", "var")
+                                       or jslex.is_punct(tokens[j - 1], ".", "?.")))
+                   for j, token in enumerate(tokens[:-1]))
 
 
 def _js_now(tokens, match, a, b):
@@ -600,17 +651,70 @@ def _mirrors_answer(ctx, item):
         k = opener
     if top is None:
         return False
-    answer = _js_answer_names(tokens, match, top + 1, item.at)
-    if not answer or not _js_under_answer(tokens, match, top, item.at, answer):
+
+    def reads(a, b):
+        return _js_reads_another_service(tokens, match, a, b) or _js_calls_a_reader(ctx, item.file, tokens, a, b)
+    answer = _js_answer_names(tokens, match, top + 1, item.at, reads)
+    if not answer or not (_js_under_answer(tokens, match, top, item.at, answer)
+                          or _js_after_answer_exit(ctx, item.file, tokens, match, top, item.at, answer)):
         return False
     values = _js_written_values(tokens, match, item)
     return bool(values) and all(_js_from_answer(tokens, match, a, b, answer) for a, b in values)
 
 
-def _js_answer_names(tokens, match, start, end):
-    """The names in tokens[start:end] that hold another service's answer: given a read from another service, or a
-    value made from the answer, and given nothing else (a literal, the name itself, a call on those aside) in every
-    declaration and assignment before end."""
+# How many functions of the project deep a read from another service may sit under the call that gives its answer
+# (_js_calls_a_reader): getConfigResponse(domain) calls getVercelConfigResponse, which fetches.
+_READER_DEPTH = 2
+
+
+def _js_calls_a_reader(ctx, rel, tokens, a, b, depth=1):
+    """True when tokens[a:b] call a function of the project whose code reads another service (as
+    _js_reads_another_service), itself or through one it calls, _READER_DEPTH functions deep: what it returns is taken
+    to be that service's answer."""
+    for k in range(a, b - 1):
+        token = tokens[k]
+        if token.kind != "name" or not jslex.is_punct(tokens[k + 1], "(") or token.value in _JS_VALUE_WORDS:
+            continue
+        chain, m = [], k - 1
+        while m >= 1 and jslex.is_punct(tokens[m], ".", "?.") and tokens[m - 1].kind == "name":
+            chain.insert(0, tokens[m - 1].value)
+            m -= 2
+        if chain and not (m >= 0 and jslex.is_punct(tokens[m], ".", "?.")) and chain[0] in _JS_VALUE_WORDS:
+            continue
+        key = ("app003_reader", rel, k, depth)
+        if routedata._cached(ctx, key, lambda: _js_reader_body(ctx, rel, token.value, tuple(chain), k, depth)):
+            return True
+    return False
+
+
+def _js_reader_body(ctx, rel, name, chain, at, depth):
+    for other, language, (start, end) in events.resolve(ctx, rel, name, chain, at, guess=False):
+        if language != "js":
+            continue
+        other_tokens = ctx.tokens(other)
+        other_match = events.pairs(other_tokens)
+        if _js_reads_another_service(other_tokens, other_match, start, end):
+            return True
+        if depth < _READER_DEPTH and _js_calls_a_reader(ctx, other, other_tokens, start, end, depth + 1):
+            return True
+    return False
+
+
+def _js_after_answer_exit(ctx, rel, tokens, match, top, at, answer):
+    """True when tokens[at] runs only past an if, earlier on its path in the block at top, whose condition reads the
+    answer and whose branch leaves (a return or a throw): if (!subscription || !subscription.id) return null."""
+    def test(a, b):
+        return any(name in answer for name in _js_free_names(tokens, a, b))
+    return routedata._js_gate_before(ctx, rel, tokens, match, (top + 1, match[top]), at, test=test)
+
+
+def _js_answer_names(tokens, match, start, end, reads=None):
+    """The names in tokens[start:end] that hold another service's answer: given a read from another service (reads(a,
+    b), by default _js_reads_another_service), or a value made from the answer, and given nothing else (a literal, the
+    name itself, a call on those aside) in every declaration and assignment before end."""
+    if reads is None:
+        def reads(a, b):
+            return _js_reads_another_service(tokens, match, a, b)
     given = {}
     for i in range(start, end):
         token = tokens[i]
@@ -648,11 +752,11 @@ def _js_answer_names(tokens, match, start, end):
         for name, spans in given.items():
             if name in answer:
                 continue
-            reads = [_js_reads_another_service(tokens, match, a, b) for a, b in spans]
+            read = [reads(a, b) for a, b in spans]
             known = answer | {name}
-            if any(reads[n] or any(word in answer for word in _js_free_names(tokens, a, b))
+            if any(read[n] or any(word in answer for word in _js_free_names(tokens, a, b))
                    for n, (a, b) in enumerate(spans)) and all(
-                    reads[n] or _js_from_answer(tokens, match, a, b, known) for n, (a, b) in enumerate(spans)):
+                    read[n] or _js_from_answer(tokens, match, a, b, known) for n, (a, b) in enumerate(spans)):
                 answer.add(name)
                 grown = True
     return answer

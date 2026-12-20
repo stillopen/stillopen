@@ -430,8 +430,7 @@ def js_functions(tokens):
             continue
         k = match[paren] + 1
         if k < len(tokens) and jslex.is_punct(tokens[k], ":"):
-            while k < len(tokens) and not jslex.is_punct(tokens[k], "{", "=>", ";"):
-                k += 1
+            k = _past_return_type(tokens, k + 1, match)
         if k < len(tokens) and jslex.is_punct(tokens[k], "=>"):
             body = _arrow_body(tokens, k + 1, match)
         elif k < len(tokens) and jslex.is_punct(tokens[k], "{") and k in match:
@@ -443,10 +442,34 @@ def js_functions(tokens):
     return found
 
 
+def _past_return_type(tokens, k, match):
+    """The index of the { or => that follows a TypeScript return type starting at tokens[k] (or of a ; that ends a
+    declaration), its brackets stepped over: Promise<{ contextId: K }>, { ok: boolean }, string[], x is Foo. A { where
+    a type starts (first, or after | & , : ?) is an object type; any other is the body."""
+    starts = True
+    while k < len(tokens) and not jslex.is_punct(tokens[k], "=>", ";"):
+        token = tokens[k]
+        if jslex.is_punct(token, "{"):
+            if not starts or k not in match:
+                return k
+            k, starts = match[k] + 1, False
+        elif jslex.is_punct(token, "<"):
+            end = jslex.type_arguments_end(tokens, k, annotation=True)
+            k, starts = (end, False) if end is not None else (k + 1, True)
+        elif jslex.is_punct(token, "(", "[") and k in match:
+            k, starts = match[k] + 1, False
+        else:
+            starts = jslex.is_punct(token, "|", "&", ",", ":", "?") or (token.kind == "name" and token.value in (
+                "keyof", "typeof", "readonly", "is", "asserts", "infer", "new", "unique"))
+            k += 1
+    return k
+
+
 def _type_parameters_end(tokens, k):
-    """k, or the index past a TypeScript type parameter list that opens at tokens[k] and is followed by '('."""
+    """k, or the index past a TypeScript type parameter list that opens at tokens[k] and is followed by '(' (its
+    parameters' defaults read too: <T, U = unknown>)."""
     if k < len(tokens) and jslex.is_punct(tokens[k], "<"):
-        end = jslex.type_arguments_end(tokens, k)
+        end = jslex.type_arguments_end(tokens, k, parameters=True)
         if end is not None and end < len(tokens) and jslex.is_punct(tokens[end], "("):
             return end
     return k

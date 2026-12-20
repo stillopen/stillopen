@@ -147,6 +147,13 @@ class TypeArgumentsTest(unittest.TestCase):
         self.assertEqual(jslex.type_arguments_end(toks, 4, annotation=True), 9)
         self.assertIsNone(jslex.type_arguments_end(toks, 4))
 
+    def test_a_type_parameter_default_only_where_parameters_are_declared(self):
+        toks = jslex.tokenize("function make<TItem, TMeta = unknown>(scope: S) {}")
+        self.assertEqual(jslex.type_arguments_end(toks, 2, parameters=True), 9)
+        self.assertIsNone(jslex.type_arguments_end(toks, 2))
+        toks = jslex.tokenize("f(a < b, c = d > (e))")
+        self.assertIsNone(jslex.type_arguments_end(toks, 3))
+
 
 if __name__ == "__main__":
     unittest.main()

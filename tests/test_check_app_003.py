@@ -766,6 +766,72 @@ class MoreFormsTest(unittest.TestCase):
                 self.assertEqual(self.check({"requirements.txt": "fastapi\n", "app/main.py": app % check})["outcome"],
                                  outcome)
 
+    def test_an_oauth_callback_that_checks_a_state_it_stored(self):
+        """The state the app kept server-side when the sign-in began (Redis, its database, a helper named for it): a
+        lookup by the query's state that refuses when nothing is found, or a call that throws."""
+        write = "  await prisma.installation.create({ data: { code } });\n"
+        query = ('  const url = new URL(req.url);\n  const code = url.searchParams.get("code");\n'
+                 '  const state = url.searchParams.get("state");\n')
+        parsed = "  const { code, state } = callbackSchema.parse(getSearchParams(req.url));\n"
+        refused = "  if (!%s) return new Response(null, { status: 400 });\n"
+        for name, check in (
+                ("redis, by a key built from it", parsed + "  const key = `slack:install:state:${state}`;\n"
+                 "  const teamId = await redis.get<string>(key);\n" + refused % "teamId"),
+                ("a helper named for it", query + "  const stored = await getStoredOAuthState(state, 1);\n"
+                 + refused % "stored"),
+                ("a helper that throws, in a try whose catch leaves", query + "  let found;\n  try {\n"
+                 "    found = await consumeOAuthState({ provider: 'notion', userId: 1, state });\n"
+                 "  } catch (error) {\n    if (error instanceof Error) return new Response(null);\n    throw error;\n"
+                 "  }\n"),
+                ("a helper given the state and the cookie", "  const params = req.nextUrl.searchParams;\n"
+                 '  const storedState = req.cookies.get("linking_state")?.value;\n'
+                 "  const validation = validateOAuthCallback({ code: params.get(\"code\"), "
+                 "receivedState: params.get(\"state\"), storedState });\n"
+                 "  if (!validation.success) return validation.response;\n  const { code } = validation;\n")):
+            with self.subTest(name):
+                self.assertIsNone(self.changes(check + write))
+        for name, check in (
+                ("only decoded", query + "  const data = decodeState(state);\n" + refused % "data"),
+                ("a lookup by something else", query + '  const team = await redis.get("team");\n'
+                 + refused % "team"),
+                ("a state helper not given it", query + "  await consumeOAuthState({ userId: 1 });\n"),
+                ("a helper given the state alone", query + "  const validation = validateCallback({ state });\n"
+                 + refused % "validation.success"),
+                ("a catch that goes on", query + "  try {\n    await consumeOAuthState({ state });\n"
+                 "  } catch (error) {\n    console.warn(error);\n  }\n")):
+            with self.subTest(name):
+                self.assertEqual(self.changes(check + write), "a Prisma create on installation.")
+        # a method the provider's class inherits, which takes the state from Redis and throws when it is unknown
+        base = ("export class OAuthProvider {\n"
+                "  async exchange(request: Request): Promise<{ id: string; token: string }> {\n"
+                "    const { code, state } = schema.parse(getSearchParams(request.url));\n"
+                "    const id = await redis.getdel(`oauth:${state}`);\n"
+                "    if (!id) {\n      throw new Error(\"Invalid or expired state\");\n    }\n"
+                "    return { id, token: code };\n  }\n}\n")
+        slack = ('import { OAuthProvider } from "./provider";\n\nclass SlackProvider extends OAuthProvider {}\n\n'
+                 "export const slack = new SlackProvider();\n")
+        head = 'import { slack } from "../../../lib/slack";\n'
+        call = "  const { id: code } = await slack.exchange(req);\n"
+        self.assertIsNone(self.changes(call + write, head, {"lib/provider.ts": base, "lib/slack.ts": slack}))
+        unchecked = base.replace("    if (!id) {\n      throw new Error(\"Invalid or expired state\");\n    }\n", "")
+        self.assertEqual(self.changes(call + write, head, {"lib/provider.ts": unchecked, "lib/slack.ts": slack}),
+                         "a Prisma create on installation.")
+
+    def test_authlib_checks_the_state_itself(self):
+        app = ("from fastapi import FastAPI, Request\n\napp = FastAPI()\n\n\n"
+               '@app.get("/oauth/callback")\nasync def callback(request: Request):\n%s'
+               "    session.add(Account(sub=token['sub']))\n    return {}\n")
+        for name, check, outcome in (
+                ("alone", "    token = await oauth.google.authorize_access_token(request)\n", "passed"),
+                ("in a try whose except raises", "    try:\n        token = await client.authorize_access_token(request)\n"
+                 "    except Exception as exc:\n        raise ValueError('oauth') from exc\n", "passed"),
+                ("an except that goes on", "    try:\n        token = await client.authorize_access_token(request)\n"
+                 "    except Exception:\n        token = {}\n", "failed"),
+                ("another call", "    token = await client.fetch_access_token(code='x')\n", "failed")):
+            with self.subTest(name):
+                self.assertEqual(self.check({"requirements.txt": "fastapi\n", "app/main.py": app % check})["outcome"],
+                                 outcome)
+
     def test_a_name_destructured_from_a_call_is_not_a_method_of_its_arguments(self):
         """export const { signIn } = NextAuth({ callbacks: { async signIn() {...} } }): the route's signIn("workos")
         starts a sign-in, and the callback runs on the provider's return, not on this GET."""
@@ -924,6 +990,59 @@ class BookkeepingTest(unittest.TestCase):
         for name, body in cases.items():
             with self.subTest(name):
                 self.assertEqual(self.outcome(body), "passed")
+
+    def test_a_use_time_held_in_a_name(self):
+        stamp = "  const usedAt = new Date().toISOString();\n"
+        cases = {
+            "supabase": stamp + '  await supabaseAdmin.from("api_keys").update({ last_used_at: usedAt }).eq("id", 1);\n',
+            "a shorthand": ("  const lastUsedAt = new Date();\n"
+                            "  await prisma.apiKey.update({ where: { id: 1 }, data: { lastUsedAt } });\n"),
+            "in a callback run later": (stamp + "  after(async () => {\n    await supabaseAdmin.from(\"api_keys\")"
+                                        ".update({ last_used_at: usedAt }).eq(\"id\", 1);\n  });\n"),
+        }
+        for name, body in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.outcome(body), "passed")
+        changes = {
+            "given another value later": ("  let usedAt = new Date();\n  usedAt = new Date(req.headers.get('d')!);\n"
+                                          '  await supabaseAdmin.from("api_keys").update({ last_used_at: usedAt })'
+                                          '.eq("id", 1);\n'),
+            "not the time": ("  const usedAt = req.headers.get('d');\n"
+                             '  await supabaseAdmin.from("api_keys").update({ last_used_at: usedAt }).eq("id", 1);\n'),
+            "a shorthand never declared": "  await prisma.apiKey.update({ where: { id: 1 }, data: { lastUsedAt } });\n",
+        }
+        for name, body in changes.items():
+            with self.subTest(name):
+                self.assertEqual(self.outcome(body), "failed")
+
+    def test_audit_trail_inserts(self):
+        row = "{ user_id: 1, action: 'export', ip: req.headers.get('x-forwarded-for') }"
+        cases = {
+            "supabase": '  await supabaseAdmin.from("data_export_audit").insert(%s);\n' % row,
+            "prisma": "  await prisma.auditLog.create({ data: { action: 'view' } });\n",
+            "an access log": "  await prisma.accessLog.createMany({ data: [{ path: '/a' }] });\n",
+            "drizzle": "  await db.insert(auditEvents).values({ action: 'view' });\n",
+        }
+        for name, body in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.outcome(body), "passed")
+        changes = {
+            "a log of something else": "  await prisma.emailLog.create({ data: { to: 'a@b.example' } });\n",
+            "a table named logs": '  await supabaseAdmin.from("logs").insert({ line: 1 });\n',
+            "an update of the trail": "  await prisma.auditLog.update({ where: { id: 1 }, data: { action: 'x' } });\n",
+            "an upsert": '  await supabaseAdmin.from("audit_log").upsert({ id: 1 });\n',
+        }
+        for name, body in changes.items():
+            with self.subTest(name):
+                self.assertEqual(self.outcome(body), "failed")
+        app = "from fastapi import FastAPI\n\napp = FastAPI()\n\n\n"
+        for table, outcome in (("audit_log", "passed"), ("orders", "failed")):
+            with self.subTest(table):
+                body = '    client.table("%s").insert({"action": "view"}).execute()\n' % table
+                files = {"requirements.txt": "fastapi\n", "app/main.py": app + '@app.get("/a")\ndef a():\n' + body
+                         + "    return {}\n"}
+                with TempProject(files) as root:
+                    self.assertEqual(run_check(app_003, root)["outcome"], outcome)
 
     def test_through_a_helper_every_route_calls(self):
         helper = ('export async function withKey(key: string) {\n'
@@ -1222,6 +1341,43 @@ class MirroredAnswerTest(unittest.TestCase):
         for name, body in cases.items():
             with self.subTest(name):
                 self.assertEqual(self.outcome(body), "failed")
+
+    def test_an_answer_a_helper_returns(self):
+        """A function of the project that reads another service, itself or through one it calls, gives its answer:
+        dub's getConfigResponse(domain) asks Vercel for the domain's configuration."""
+        vercel = ("const getVercelConfig = async (domain: string) => {\n"
+                  "  return await fetch(`https://api.vercel.example/v6/domains/${domain}/config`, "
+                  '{ method: "GET", headers: { Authorization: "Bearer x" } }).then((res) => res.json());\n};\n\n'
+                  "export const getConfigResponse = async (domain: string) => {\n"
+                  "  if (!domain) return { misconfigured: false };\n  return await getVercelConfig(domain);\n};\n")
+        body = ('  const config = await getConfigResponse("a.example");\n'
+                "  if (config.misconfigured) {\n"
+                '    await prisma.domain.update({ where: { slug: "a.example" }, '
+                "data: { verified: false, lastChecked: new Date() } });\n  }\n")
+        head = 'import { getConfigResponse } from "../../../lib/vercel";\n'
+        files = {"package.json": '{"dependencies": {"next": "15.0.0"}}\n',
+                 "app/api/thing/route.ts": head + "export async function GET(req: Request) {\n" + body
+                 + "  return Response.json({});\n}\n"}
+        for name, helper, outcome in (
+                ("read through another function", vercel, "passed"),
+                ("a write to the service", vercel.replace('method: "GET"', 'method: "POST"'), "failed"),
+                ("the database, not another service", "export const getConfigResponse = async (domain: string) => "
+                 "prisma.domain.findFirst({ where: { slug: domain } });\n", "failed")):
+            with self.subTest(name):
+                with TempProject(dict(files, **{"lib/vercel.ts": helper})) as root:
+                    self.assertEqual(run_check(app_003, root)["outcome"], outcome)
+
+    def test_an_answer_tested_before_the_update(self):
+        """An if that leaves when the answer says no, earlier on the update's path, makes the update depend on the
+        answer as one that holds it does."""
+        retrieve = "  const sub = await stripe.subscriptions.retrieve(subId);\n"
+        update = "  await prisma.subscription.update({ where: { userId: 1 }, data: { status: sub.status, active: true } });\n"
+        self.assertEqual(self.outcome(retrieve + "  if (!sub || !sub.status) return Response.json({});\n" + update),
+                         "passed")
+        for name, test in (("a test of something else", "  if (!subId) return Response.json({});\n"),
+                           ("a test that does not leave", "  if (!sub) console.warn('no subscription');\n")):
+            with self.subTest(name):
+                self.assertEqual(self.outcome(retrieve + test + update), "failed")
 
 
 class SecretGateTest(unittest.TestCase):
