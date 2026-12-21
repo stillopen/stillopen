@@ -33,6 +33,9 @@ export async function POST(req: Request) {
     } else if (event.type === "customer.subscription.updated") {
       const subscription = event.data.object as Stripe.Subscription;
       await supabaseAdmin.from("subscriptions").upsert({ id: subscription.id, status: subscription.status });
+    } else if (event.type === "refund.failed") {
+      const refund = event.data.object as Stripe.Refund;
+      console.error("A refund failed: pay the customer another way", { refund: refund.id });
     }
   } catch (error) {
     console.error("Stripe webhook failed", error);

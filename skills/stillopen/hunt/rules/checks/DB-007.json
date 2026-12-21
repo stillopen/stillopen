@@ -1,0 +1,63 @@
+{
+  "match": [
+    {
+      "log_attributes": {
+        "request.headers.cf_connecting_ip": "198.51.100.23",
+        "request.method": "GET",
+        "request.path": "/rest/v1/receipts",
+        "request.sb.jwt.apikey.payload.role": "service_role",
+        "request.search": "?select=email&limit=50000",
+        "response.status_code": 200
+      },
+      "timestamp": "2026-12-02T15:20:00Z"
+    },
+    {
+      "log_attributes": {
+        "request.headers.cf_connecting_ip": "198.51.100.23",
+        "request.method": "GET",
+        "request.path": "/rest/v1/receipts",
+        "request.sb.jwt.apikey.payload.role": "service_role",
+        "request.search": "?limit=1500&select=id",
+        "response.status_code": 200
+      },
+      "timestamp": "2026-12-02T15:21:00Z"
+    }
+  ],
+  "no_match": [
+    {
+      "log_attributes": {
+        "request.headers.cf_connecting_ip": "198.51.100.23",
+        "request.method": "GET",
+        "request.path": "/rest/v1/receipts",
+        "request.sb.jwt.apikey.payload.role": "service_role",
+        "request.search": "?select=email&limit=1000",
+        "response.status_code": 200
+      },
+      "timestamp": "2026-12-02T15:22:00Z"
+    },
+    {
+      "log_attributes": {
+        "request.headers.cf_connecting_ip": "198.51.100.23",
+        "request.method": "GET",
+        "request.path": "/rest/v1/receipts",
+        "request.sb.jwt.apikey.payload.role": "service_role",
+        "request.search": "?select=email&offset=0&limit=500",
+        "response.status_code": 200
+      },
+      "timestamp": "2026-12-02T15:23:00Z"
+    },
+    {
+      "log_attributes": {
+        "request.headers.cf_connecting_ip": "198.51.100.23",
+        "request.method": "GET",
+        "request.path": "/rest/v1/receipts",
+        "request.sb.jwt.apikey.payload.role": "service_role",
+        "request.search": "?select=email",
+        "response.status_code": 200
+      },
+      "timestamp": "2026-12-02T15:24:00Z"
+    }
+  ],
+  "placeholders": {},
+  "source": "supabase-api"
+}

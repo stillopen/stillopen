@@ -12,7 +12,8 @@
         "enabled_events": [
           "checkout.session.completed",
           "customer.subscription.updated",
-          "invoice.paid"
+          "invoice.paid",
+          "refund.failed"
         ],
         "livemode": true,
         "status": "enabled"

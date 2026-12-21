@@ -1,0 +1,50 @@
+{
+  "match": [
+    {
+      "created": 1764687660,
+      "data": {
+        "object": {
+          "id": "re_1",
+          "object": "refund",
+          "status": "failed"
+        }
+      },
+      "id": "evt_refund_1",
+      "livemode": true,
+      "object": "event",
+      "type": "refund.failed"
+    }
+  ],
+  "no_match": [
+    {
+      "created": 1764687720,
+      "data": {
+        "object": {
+          "id": "re_2",
+          "object": "refund",
+          "status": "succeeded"
+        }
+      },
+      "id": "evt_refund_2",
+      "livemode": true,
+      "object": "event",
+      "type": "refund.created"
+    },
+    {
+      "created": 1764687780,
+      "data": {
+        "object": {
+          "id": "re_3",
+          "object": "refund",
+          "status": "succeeded"
+        }
+      },
+      "id": "evt_refund_3",
+      "livemode": true,
+      "object": "event",
+      "type": "refund.updated"
+    }
+  ],
+  "placeholders": {},
+  "source": "stripe-events"
+}

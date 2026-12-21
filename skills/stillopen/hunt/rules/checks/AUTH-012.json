@@ -1,0 +1,41 @@
+{
+  "match": [
+    {
+      "event": "request_refused",
+      "status": 401,
+      "time": "2026-12-02T15:40:00Z",
+      "upstream_status": 503,
+      "user_id": "user-1001"
+    },
+    {
+      "event": "request_refused",
+      "status": 403,
+      "time": "2026-12-02T15:41:00Z",
+      "upstream_status": 500,
+      "user_id": "user-1001"
+    }
+  ],
+  "no_match": [
+    {
+      "event": "request_refused",
+      "status": 401,
+      "time": "2026-12-02T15:42:00Z",
+      "upstream_status": 401,
+      "user_id": "user-1001"
+    },
+    {
+      "event": "request_refused",
+      "status": 503,
+      "time": "2026-12-02T15:43:00Z",
+      "upstream_status": 503,
+      "user_id": "user-1001"
+    },
+    {
+      "event": "request_refused",
+      "status": 401,
+      "time": "2026-12-02T15:44:00Z"
+    }
+  ],
+  "placeholders": {},
+  "source": "app"
+}

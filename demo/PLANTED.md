@@ -35,6 +35,7 @@ real formats (see `plant.py`), so the repository never holds a real-format secre
 | PAY-003 | lib/entitlements.ts | 12 | `canOpenProReports` lets in every plan that is not `free`, including no plan at all | `user?.plan === "pro"` |
 | PAY-004 | app/api/revenuecat/route.ts | 12 | Store purchases unlock Pro without checking for sandbox purchases | `event.environment === "PRODUCTION"` |
 | PAY-011 | app/api/account/route.ts | 11 | Deleting an account leaves the Stripe subscription billing | Cancel the subscription first |
+| PAY-012 | app/api/admin/refunds/route.ts | 9 | The admin refund answers with the refund's id only, and nothing hears of one that is pending or fails later | The status is answered, and the webhook handles refund.failed |
 | WH-002 | app/api/stripe/webhook/route.ts | 6 | The signing secret falls back to an empty string | The route refuses to start without it |
 | WH-003 | app/api/stripe/webhook/route.ts | 21 | Events are acted on without recording their id | Ids go into `processed_events` first |
 | WH-004 | app/api/stripe/webhook/route.ts | 31 | A failure is logged and answered 200, so Stripe never retries | Answer 500 and forget the event id |
@@ -53,6 +54,7 @@ real formats (see `plant.py`), so the repository never holds a real-format secre
 | AUTH-009 | supabase: auth.mailer_autoconfirm | 1 | Sign-up is open and email confirmation is off, so accounts work with any address typed in | Confirm email on |
 | AUTH-010 | supabase/migrations/20260401090000_team_notes.sql | 11 | Anonymous sign-ins are on, and `for select to authenticated using (true)` lets any anonymous visitor read every team's notes | Members read their own notes; anonymous sign-ins off |
 | AUTH-011 | app/api/mcp/route.ts | 32 | The reports agent's MCP server is wrapped in `withMcpAuth` with `requiredScopes` but not `required: true`, so a request with no key runs its tools | `required: true` |
+| AUTH-012 | services/billing/app/plan.py | 19 | Any error while checking who is calling, an outage of Supabase too, is answered 401 and counted as a failed attempt | An outage is answered 503; only a refused token counts |
 | SEC-002 | scripts/backfill-plans.ts | 3 | A one-off script falls back to a service-role key written into it | The script reads the key from the environment only |
 | SEC-002 | .github/workflows/nightly-backfill.yml | 7 | The service-role key is set for every step, including a Slack action | Set only on the step that runs the script |
 | SEC-003 | .gitleaks.toml | 9 | The allowlist entry `\.env` hides the committed `.env` from gitleaks | Only `^docs/` is allowed |
@@ -78,6 +80,7 @@ real formats (see `plant.py`), so the repository never holds a real-format secre
 | DB-005 | supabase/migrations/20260310090000_billing_tools.sql | 2 | `public.grant_pro(uuid)` is SECURITY DEFINER and anyone can call it through the API | EXECUTE is revoked from public, anon and authenticated, and search_path is pinned |
 | DB-006 | supabase/migrations/20260320090000_exports_bucket.sql | 3 | The `exports` bucket of customers' report exports is public | The bucket is private |
 | DB-006 | supabase/migrations/20260320090000_exports_bucket.sql | 5 | A SELECT policy on the whole `exports` bucket lets anyone list every export | Customers read only their own exports |
+| DB-007 | lib/yearlySummary.ts | 10 | The yearly summary asks for 50,000 receipts at once and gets the first 1,000, with no error | It reads them in pages of 1,000 |
 | AB-001 | app/api/auth/magic-link/route.ts | 5 | Sends a sign-in link from the server for any email, with no rate limit | Limited per visitor address and per email |
 | AB-002 | services/billing/app/limits.py | 7 | The billing limiter counts visitors by the first `X-Forwarded-For` entry, which the client writes | Counted by the connecting address |
 | AB-002 | services/billing/app/limits.py | 11 | The limiter keeps its counts in memory while gunicorn runs 4 workers | Counts kept in Redis |

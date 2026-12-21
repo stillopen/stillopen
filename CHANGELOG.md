@@ -40,7 +40,13 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   terms or a privacy policy recorded by code that runs on its own (an auth listener, an effect when a page opens,
   NextAuth's hooks, a route that ends a sign-in) with the app's current versions; a new version written over the record
   of the old one; and a failed record, or a failed lookup, answered as done. Planted in the demo app, fixed in its
-  twin, with its Sigma rule. The catalogue is 59 checks and 207 Sigma rules.
+  twin, with its Sigma rule.
+- **AUTH-012, DB-007 and PAY-012: a failure reported as something else.** A sign-in check that answers 401 or 403 to any
+  error, an outage of the auth provider or the database too, and may count it as a failed attempt; a Supabase query that
+  asks for more rows than the API returns (`max_rows` in the project's config, else 1,000), so that totals, exports and
+  clean-ups work on part of the data; and a refund whose status is never read, in a project that handles none of the
+  events that say it failed. Each is planted in the demo app and fixed in its twin, with its Sigma rule. The catalogue
+  is 62 checks and 210 Sigma rules.
 
 ### Fixed
 

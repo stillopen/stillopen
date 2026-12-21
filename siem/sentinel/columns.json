@@ -181,6 +181,7 @@
  "triggering_actor": "string",
  "type": "string",
  "unit_amount": "long",
+ "upstream_status": "long",
  "user_agent": "string",
  "user_id": "string",
  "user_name": "string",

@@ -73,12 +73,12 @@ class LoadTest(unittest.TestCase):
     def test_no_filters_keep_everything(self):
         everything = self.load()
         self.assertEqual(everything.left_out, 0)
-        self.assertEqual(len(everything.reported()), 207)
+        self.assertEqual(len(everything.reported()), 210)
 
     def test_a_kept_correlation_keeps_its_helpers_and_still_fires(self):
         only = self.load(include_rules=["HUNT-002"])
         self.assertEqual(keys(only), ["HUNT-002"])
-        self.assertEqual(only.left_out, 206)
+        self.assertEqual(only.left_out, 209)
         self.assertGreater(len(only.rules), 1, "its helper rules came with it")
         side = next(side for key, _file, side in pack() if key == "HUNT-002")
         hits = hunt_engine.hits_for_records(only, side["tests"]["source"], side["tests"]["match"])
@@ -175,7 +175,7 @@ class HuntTest(unittest.TestCase):
     def test_a_filtered_hunt(self):
         filters = {"include_tags": ["attack.t1110"]}
         one = hunt.hunt(self.logs, config=self.config, filters=filters)
-        self.assertEqual(one["filters"], {"include_tags": ["attack.t1110"], "left_out": 194})
+        self.assertEqual(one["filters"], {"include_tags": ["attack.t1110"], "left_out": 197})
         self.assertEqual(schema_check.validate(one, SCHEMA), [])
         self.assertEqual({hit["rule"] for hit in one["hits"]}, {"AUTH-007", "HUNT-001", "HUNT-002"})
         three = hunt.hunt(self.logs, config=self.config, filters=filters, workers=3, part_bytes=4096)
@@ -201,9 +201,9 @@ class HuntTest(unittest.TestCase):
         self.assertIn("HUNT-002", text)
         self.assertIn("correlation (temporal_ordered)", text)
         self.assertRegex(text, r"\n33 rules: ")
-        self.assertIn("174 rules left out by the filters", text)
+        self.assertIn("177 rules left out by the filters", text)
         data = jsonio.load(listing)
-        self.assertEqual(data["left_out"], 174)
+        self.assertEqual(data["left_out"], 177)
         self.assertTrue(all("Credential Access" in entry["tactics"] for entry in data["rules"]))
         self.assertEqual(hunt.main(["rules", "--rules", os.path.join(self.root, "missing")], io.StringIO()), 1)
 

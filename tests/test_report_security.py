@@ -88,7 +88,8 @@ class OverviewTest(unittest.TestCase):
         self.assertEqual(re.findall(r'href="#security/findings\?conf=(\w+)"', panel), ["high", "medium", "low"])
         ticks = re.findall(r'<i class="sev-(\w+)"></i>', element(panel, r'\sclass="vx-ticks vx-stack"'))
         self.assertEqual(len(ticks), 60)
-        self.assertEqual(ticks.count("critical"), round(60 * 12 / 72))
+        critical = sum(1 for one in self.report["findings"] if one["severity"] == "critical")
+        self.assertEqual(ticks.count("critical"), round(60 * critical / len(self.report["findings"])))
 
     def test_signs_of_use(self):
         panel = by_id(self.page, "ov-signs")

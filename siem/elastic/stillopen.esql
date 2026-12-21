@@ -77,6 +77,10 @@ from stillopen-* metadata _id, _index, _version | where stillopen_source=="supab
 | eval timebucket=date_trunc(10minutes, @timestamp) | stats event_count=count() by timebucket
 | where event_count >= 30
 
+// AUTH-012: Sign-in refused because a service was down
+// level medium; Sigma id 0261f1b3-5488-5091-8a06-2d8ecb293139
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="request_refused" and (status in (401, 403)) and upstream_status>=500
+
 // CFG-002: Framing or script blocked by the content security policy
 // level medium; ATT&CK T1059.007; Sigma id c7a879d4-c0d2-574e-b0ff-f484bde9dc48
 from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="csp_violation" and (effective_directive in ("frame-ancestors", "script-src", "script-src-elem"))
@@ -131,6 +135,10 @@ from stillopen-* metadata _id, _index, _version | where stillopen_source=="supab
 // level medium; ATT&CK T1530; Sigma id e99ca2df-cf2c-59e5-bd37-ffc44536353a
 from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-api" and starts_with(path, "/storage/v1/object/list/") and jwt_role=="anon" and status<400
 
+// DB-007: Data API request for more rows than it returns
+// level low; Sigma id aee71850-0261-513e-bbb4-a0151b05c52e
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="supabase-api" and query rlike "(()|.*([?\\&]))(limit=[1-9][0-9]{3,})((\\&).*|())" and not query rlike "(()|.*([?\\&]))(limit=1000)((\\&).*|())"
+
 // MAIL-001: Mail in the domain's name failed SPF and DKIM and was delivered
 // level medium; ATT&CK T1566; Sigma id 668219e4-7a6a-5b8e-9f60-70cc392f64ce
 from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="dmarc_record" and dkim=="fail" and spf=="fail" and disposition=="none"
@@ -162,6 +170,10 @@ from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" 
 // PAY-011: Account deleted with a live subscription
 // level medium; Sigma id c5ae0111-3e4d-5735-b9ef-d11c545b7194
 from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="account_deleted" and (subscription_status in ("active", "trialing", "past_due"))
+
+// PAY-012: Stripe refund failed
+// level medium; Sigma id e2e5818b-8eb0-593a-8237-b01318edb0b2
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="stripe-events" and type=="refund.failed"
 
 // PRIV-001: Agreement recorded without the person acting
 // level medium; ATT&CK T1565.001; Sigma id ed97a7aa-8acf-5c40-9990-05b8eaeb2c77
