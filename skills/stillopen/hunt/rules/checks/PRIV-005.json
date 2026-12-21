@@ -1,0 +1,32 @@
+{
+  "match": [
+    {
+      "body_source": "user_text",
+      "event": "push_sent",
+      "time": "2026-12-02T15:10:00Z",
+      "user_id": "user-1001"
+    },
+    {
+      "body_source": "ticket",
+      "event": "push_sent",
+      "time": "2026-12-02T15:11:00Z",
+      "user_id": "user-1002"
+    }
+  ],
+  "no_match": [
+    {
+      "body_source": "template",
+      "event": "push_sent",
+      "time": "2026-12-02T15:12:00Z",
+      "user_id": "user-1003"
+    },
+    {
+      "body_source": "message",
+      "event": "inbox_item_added",
+      "time": "2026-12-02T15:13:00Z",
+      "user_id": "user-1004"
+    }
+  ],
+  "placeholders": {},
+  "source": "app"
+}

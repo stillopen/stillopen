@@ -35,14 +35,11 @@ import ast
 import re
 
 from checks import cfg_004
-from lib import events, finding, jslex, querysinks, routedata, trace
+from lib import events, finding, jslex, logcalls, querysinks, routedata, trace
 
 CHECK_ID = "SEC-004"
 _URL_PARAM = re.compile(r"[?&](api[_-]?key|apikey|access[_-]?token|client[_-]?secret|secret|password|passwd|key"
                         r"|token)=$", re.I)
-_LOG_METHODS = frozenset(("log", "info", "warn", "warning", "error", "debug", "trace", "fatal", "critical",
-                          "exception"))
-_LOG_OWNERS = frozenset(("console", "logger", "log", "logging", "_log", "_logger", "LOGGER", "LOG"))
 _SECRET_LAST = frozenset(("token", "password", "passwd", "secret", "jwt", "apikey", "credential", "credentials"))
 # Words before "token" that make it no credential: a pagination cursor (nextPageToken, pageToken, NextToken,
 # continuationToken) or Shopify's checkout id, which its web pixels receive (checkoutToken)
@@ -220,10 +217,7 @@ def _js_shapes(tokens):
                 and jslex.is_punct(tokens[i + 1], "(") and tokens[i + 2].kind == "str" \
                 and jslex.is_punct(tokens[i + 3], ","):
             found += _js_param_secret(tokens, tokens[i + 2].value, i + 4, tokens[i + 2].line)
-        if token.kind == "name" and token.value in _LOG_METHODS and i > 1 and jslex.is_punct(tokens[i - 1], ".") \
-                and tokens[i - 2].kind == "name" and (tokens[i - 2].value in _LOG_OWNERS
-                                                       or "logger" in events.words(tokens[i - 2].value)) \
-                and i + 1 < len(tokens) and jslex.is_punct(tokens[i + 1], "("):
+        if logcalls.js_log(tokens, i):
             if cfg_004.js_branch_gated(tokens, match, i):
                 continue
             what = _js_logged_secret(tokens, i + 1, lambda name, at: _js_literal(tokens, match, name, at)
@@ -746,12 +740,7 @@ def _py_shapes(tree):
                     if match and secret and (match.group(1).lower() != "token" or _py_env_secret(right.value)):
                         found.append((node.lineno, "url", secret))
         if isinstance(node, ast.Call):
-            func = node.func
-            name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
-            owner = _py_chain(func.value)[-1:] if isinstance(func, ast.Attribute) else []
-            logging_call = (name in _LOG_METHODS and owner and (owner[0] in _LOG_OWNERS
-                                                                 or "logger" in events.words(owner[0]))) or name == "print"
-            if logging_call and not cfg_004.py_gated(parents, node, None):
+            if logcalls.py_log(node) and not cfg_004.py_gated(parents, node, None):
                 what = _py_logged(node, literals)
                 if what:
                     found.append((node.lineno, "log", what))

@@ -179,6 +179,22 @@ from stillopen-* metadata _id, _index, _version | where stillopen_source=="strip
 // level medium; ATT&CK T1565.001; Sigma id ed97a7aa-8acf-5c40-9990-05b8eaeb2c77
 from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="consent_recorded" and (trigger in ("auth_listener", "session_restored", "token_refresh", "app_start"))
 
+// PRIV-002: Data export sent with sections missing
+// level medium; Sigma id a400b69e-781e-5e1b-a19b-902d669d63da
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="data_export_sent" and failed_sections>=1
+
+// PRIV-003: Ad event id that holds a raw identifier
+// level low; Sigma id d19ee40f-effc-5492-9f2e-b2952ab2d0f4
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="ad_event_sent" and event_id rlike "(.*([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}).*)|(.*([^\\@\\s]+\\@[^\\@\\s]+\\.[a-zA-Z]{2,}).*)"
+
+// PRIV-004: Email address in an application log line
+// level low; Sigma id 2132c02f-6705-502a-90d4-e97e27e587da
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and message rlike ".*([a-zA-Z0-9._%+\\-]+\\@[a-zA-Z0-9\\-]+(\\.[a-zA-Z0-9\\-]+)*\\.[a-zA-Z]{2,}).*"
+
+// PRIV-005: Push notification with text a person wrote
+// level low; Sigma id 47e10ea5-fdab-5bfe-a702-3709c2cf6ffa
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="push_sent" and (body_source in ("user_text", "message", "ticket"))
+
 // PW-001: Premium field served to a free-plan account
 // level high; ATT&CK T1213; Sigma id 4f35c47d-f87f-58e9-b172-a4885e6bdb7e
 from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="premium_field_served" and user_plan=="free"

@@ -7,8 +7,8 @@ Security audit for SaaS applications built on Next.js, Express or FastAPI with S
   <a href="https://stillopen.github.io"><img alt="Measurements at stillopen.github.io" src="https://img.shields.io/badge/measurements-stillopen.github.io-555555?style=flat-square"></a>
   <img alt="Python 3.9 or later" src="https://img.shields.io/badge/python-3.9%2B-555555?style=flat-square">
   <img alt="No dependencies" src="https://img.shields.io/badge/dependencies-none-555555?style=flat-square">
-  <img alt="62 checks" src="https://img.shields.io/badge/checks-62-555555?style=flat-square">
-  <img alt="210 Sigma rules" src="https://img.shields.io/badge/sigma%20rules-210-555555?style=flat-square">
+  <img alt="66 checks" src="https://img.shields.io/badge/checks-66-555555?style=flat-square">
+  <img alt="214 Sigma rules" src="https://img.shields.io/badge/sigma%20rules-214-555555?style=flat-square">
   <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-555555?style=flat-square"></a>
   <img alt="Pre-release" src="https://img.shields.io/badge/status-pre--release-b35900?style=flat-square">
 </p>
@@ -17,10 +17,10 @@ stillopen looks for flaws specific to this stack: authorization decided on the c
 
 | Stage | What it does |
 |---|---|
-| Static analysis | 62 checks in twelve areas over source code, SQL migrations, CI workflows and, with consent, provider settings and DNS records. Each check is mapped to CWE and OWASP ASVS 5.0. |
+| Static analysis | 66 checks in twelve areas over source code, SQL migrations, CI workflows and, with consent, provider settings and DNS records. Each check is mapped to CWE and OWASP ASVS 5.0. |
 | Live verification | 12 read-only probes (GET, HEAD and OPTIONS) test findings against a running deployment, unauthenticated and as test accounts. |
 | Detection | Each check has log signals and a Sigma rule, validated with pySigma 2.3.0. |
-| Log hunting | 210 Sigma rules run over Supabase, Vercel, Stripe, GitHub, web server and application logs. |
+| Log hunting | 214 Sigma rules run over Supabase, Vercel, Stripe, GitHub, web server and application logs. |
 | Reporting | `findings.json` and one offline HTML report, with traces, live evidence, remediation and detections. |
 
 **Status: pre-release (0.2.0).** Expect false positives and gaps. On public repositories the checks were never tuned against, about 40% of findings have been true so far, and the route checks (AUTH-008, APP-003 and PW-011) about 6%: read their findings as leads. The measurements are at [stillopen.github.io](https://stillopen.github.io). Please [report false positives](https://github.com/stillopen/stillopen/issues/new/choose) you find.
@@ -86,7 +86,7 @@ It audits `demo/vulnerable-app`, a small Next.js, Stripe, Supabase and FastAPI a
 
 ## Coverage
 
-62 checks in twelve areas:
+66 checks in twelve areas:
 
 | Area | Checks | Examples |
 |---|---|---|
@@ -100,7 +100,7 @@ It audits `demo/vulnerable-app`, a small Next.js, Stripe, Supabase and FastAPI a
 | Web configuration | 5 | Credentialed CORS for any origin; source maps served; missing security headers; unprotected preview deployments |
 | CI/CD | 4 | Pull-request code run with secrets; untrusted text in CI scripts; unpinned actions; default branch unprotected |
 | Application logic | 3 | Once-only state kept in one process of many; request bodies written whole to the database; GET routes that change data |
-| Personal data and consent | 1 | Agreement to new terms recorded when a session starts instead of when the person accepts; a new agreement written over the old one |
+| Personal data and consent | 5 | Agreement to new terms recorded when a session starts instead of when the person accepts; a data export that leaves out tables; private messages in push notifications |
 | Email and DNS | 4 | SPF and DMARC that permit spoofing; dangling CNAMEs (subdomain takeover); certificates near expiry; no CAA record |
 
 The catalogue, with severities, CWE and OWASP ASVS 5.0 references, is in [docs/checks.md](docs/checks.md). Each check has its own document with the exploit path, the fix, the log signals and the Sigma rule.
@@ -185,7 +185,7 @@ The full finding also carries the exploit path, the code snippets, the HTTP evid
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/pipeline-dark.png">
-    <img alt="How an audit runs. Repository (Code, migrations, workflows): read in place, never changed. Claude Code (Traces the code for PW-001): cites file, line and text, saved as notes.json. Provider settings (Supabase, Stripe, Vercel, GitHub): snapshot.py, keeps checked fields, saved as snapshots/, only after the user agrees. DNS records (One DNS-over-HTTPS resolver): dnslookup.py, SPF, DMARC, CNAME, CAA, saved as snapshots/dns.json, only after the user agrees. Running app (GET, HEAD and OPTIONS only): probe.py, 12 read-only probes, saved as probe-*.json, only after the user agrees. Logs (Provider CLIs or log files): collect.py, hunt.py, 210 Sigma rules, saved as hunt/hunt.json, only after the user agrees. All of it feeds audit.py: maps the project, 62 checks, validates notes, merges results, renders report. It writes report.html and findings.json." src="docs/assets/pipeline-light.png" width="880">
+    <img alt="How an audit runs. Repository (Code, migrations, workflows): read in place, never changed. Claude Code (Traces the code for PW-001): cites file, line and text, saved as notes.json. Provider settings (Supabase, Stripe, Vercel, GitHub): snapshot.py, keeps checked fields, saved as snapshots/, only after the user agrees. DNS records (One DNS-over-HTTPS resolver): dnslookup.py, SPF, DMARC, CNAME, CAA, saved as snapshots/dns.json, only after the user agrees. Running app (GET, HEAD and OPTIONS only): probe.py, 12 read-only probes, saved as probe-*.json, only after the user agrees. Logs (Provider CLIs or log files): collect.py, hunt.py, 214 Sigma rules, saved as hunt/hunt.json, only after the user agrees. All of it feeds audit.py: maps the project, 66 checks, validates notes, merges results, renders report. It writes report.html and findings.json." src="docs/assets/pipeline-light.png" width="880">
   </picture>
 </p>
 
@@ -232,7 +232,7 @@ How each probe decides, and what it never does, is in [the probes reference](ski
 
 ## Log hunting
 
-210 Sigma rules run over Supabase, Vercel, Stripe, GitHub, web server and application logs: the rule of every check, a pack of 148 hunt rules, and any rules you add.
+214 Sigma rules run over Supabase, Vercel, Stripe, GitHub, web server and application logs: the rule of every check, a pack of 148 hunt rules, and any rules you add.
 
 | Logs | Pack rules | Examples |
 |---|---|---|
@@ -248,7 +248,7 @@ Every rule carries its MITRE ATT&CK tactics and techniques:
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/attack-dark.png">
-    <img alt="210 Sigma rules by MITRE ATT&amp;CK tactic, 45 techniques in all: Reconnaissance 15 (T1595 Active Scanning, T1589 Gather Victim Identity Information); Resource Development 8 (T1584 Compromise Infrastructure, T1585 Establish Accounts); Initial Access 37 (T1190 Exploit Public-Facing Application, T1078 Valid Accounts); Execution 5 (T1059 Command and Scripting Interpreter, T1648 Serverless Execution); Persistence 38 (T1098 Account Manipulation, T1556 Modify Authentication Process); Privilege Escalation 8 (T1098 Account Manipulation, T1078 Valid Accounts); Stealth 3 (T1070 Indicator Removal, T1078 Valid Accounts); Defense Impairment 16 (T1685 Disable or Modify Tools, T1556 Modify Authentication Process); Credential Access 33 (T1110 Brute Force, T1552 Unsecured Credentials); Discovery 7 (T1083 File and Directory Discovery, T1526 Cloud Service Discovery); Lateral Movement 4 (T1550 Use Alternate Authentication Material); Collection 15 (T1213 Data from Information Repositories, T1530 Data from Cloud Storage); Command and Control 0; Exfiltration 7 (T1567 Exfiltration Over Web Service, T1020 Automated Exfiltration); Impact 47 (T1657 Financial Theft, T1565 Data Manipulation). A rule tagged with two tactics counts on both bars. Command and control happens inside networks these logs do not see." src="docs/assets/attack-light.png" width="880">
+    <img alt="214 Sigma rules by MITRE ATT&amp;CK tactic, 45 techniques in all: Reconnaissance 15 (T1595 Active Scanning, T1589 Gather Victim Identity Information); Resource Development 8 (T1584 Compromise Infrastructure, T1585 Establish Accounts); Initial Access 37 (T1190 Exploit Public-Facing Application, T1078 Valid Accounts); Execution 5 (T1059 Command and Scripting Interpreter, T1648 Serverless Execution); Persistence 38 (T1098 Account Manipulation, T1556 Modify Authentication Process); Privilege Escalation 8 (T1098 Account Manipulation, T1078 Valid Accounts); Stealth 3 (T1070 Indicator Removal, T1078 Valid Accounts); Defense Impairment 16 (T1685 Disable or Modify Tools, T1556 Modify Authentication Process); Credential Access 33 (T1110 Brute Force, T1552 Unsecured Credentials); Discovery 7 (T1083 File and Directory Discovery, T1526 Cloud Service Discovery); Lateral Movement 4 (T1550 Use Alternate Authentication Material); Collection 18 (T1213 Data from Information Repositories, T1530 Data from Cloud Storage); Command and Control 0; Exfiltration 7 (T1567 Exfiltration Over Web Service, T1020 Automated Exfiltration); Impact 48 (T1657 Financial Theft, T1565 Data Manipulation). A rule tagged with two tactics counts on both bars. Command and control happens inside networks these logs do not see." src="docs/assets/attack-light.png" width="880">
   </picture>
 </p>
 
@@ -262,7 +262,7 @@ Output: a timeline in the terminal, a summary by level, day, address, account an
 
 To keep watching, `watch.py` reads your Supabase, Vercel, Stripe and GitHub logs every few minutes through the same read-only CLIs, runs the rules over the recent days, sends a desktop notification for each new hit at or above a level, and shows a dashboard at 127.0.0.1 with the hours it read and the hours a provider may have dropped before it could. It runs on your own computer and stores no token. See [docs/watch.md](docs/watch.md).
 
-The rules also run in a SIEM. [siem/](siem/README.md) holds them as Splunk saved searches (209 of 210), KQL for Microsoft Sentinel (207) and ES|QL for Elastic (152), written by `tools/siem_queries.py` with pySigma's converters. They read the events `hunt.py export` writes, under the field names the hunt itself reads; siem/README.md lists each rule a converter cannot express, and why, and where a SIEM compares values differently.
+The rules also run in a SIEM. [siem/](siem/README.md) holds them as Splunk saved searches (213 of 214), KQL for Microsoft Sentinel (211) and ES|QL for Elastic (156), written by `tools/siem_queries.py` with pySigma's converters. They read the events `hunt.py export` writes, under the field names the hunt itself reads; siem/README.md lists each rule a converter cannot express, and why, and where a SIEM compares values differently.
 
 ## Report
 
@@ -271,7 +271,7 @@ One self-contained HTML file. The **Plain** view lists what to fix first, for wh
 <table>
   <tr>
     <td width="50%"><img alt="The plain view: 12 problems need fixing now, and the logs show signs that someone may have tried 4 of them." src="docs/assets/report-plain.png"></td>
-    <td width="50%"><img alt="The security overview: 82 findings across 62 checks, by severity and confidence, with the findings that have signs in the logs." src="docs/assets/report-overview.png"></td>
+    <td width="50%"><img alt="The security overview: 87 findings across 66 checks, by severity and confidence, with the findings that have signs in the logs." src="docs/assets/report-overview.png"></td>
   </tr>
   <tr>
     <td>Plain view: what to fix now, soon, and later.</td>

@@ -1,0 +1,31 @@
+{
+  "match": [
+    {
+      "event": "ad_event_sent",
+      "event_id": "signup-3f2b8c1e-5d47-4a90-9b1c-7e6f0a2d4c18",
+      "platform": "meta",
+      "time": "2026-12-02T15:10:00Z"
+    },
+    {
+      "event": "ad_event_sent",
+      "event_id": "signup-ada@customer.example",
+      "platform": "meta",
+      "time": "2026-12-02T15:11:00Z"
+    }
+  ],
+  "no_match": [
+    {
+      "event": "ad_event_sent",
+      "event_id": "9b74c9897bac770ffc029102a200c5de",
+      "platform": "meta",
+      "time": "2026-12-02T15:12:00Z"
+    },
+    {
+      "event": "page_view",
+      "event_id": "signup-3f2b8c1e-5d47-4a90-9b1c-7e6f0a2d4c18",
+      "time": "2026-12-02T15:13:00Z"
+    }
+  ],
+  "placeholders": {},
+  "source": "app"
+}

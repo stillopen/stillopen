@@ -1,0 +1,28 @@
+{
+  "match": [
+    {
+      "event": "data_export_sent",
+      "failed_sections": 2,
+      "sections": 5,
+      "time": "2026-12-02T15:10:00Z",
+      "user_id": "user-1001"
+    }
+  ],
+  "no_match": [
+    {
+      "event": "data_export_sent",
+      "failed_sections": 0,
+      "sections": 5,
+      "time": "2026-12-02T15:11:00Z",
+      "user_id": "user-1002"
+    },
+    {
+      "event": "data_export_failed",
+      "failed_sections": 1,
+      "time": "2026-12-02T15:12:00Z",
+      "user_id": "user-1003"
+    }
+  ],
+  "placeholders": {},
+  "source": "app"
+}

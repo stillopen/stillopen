@@ -45,8 +45,14 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   error, an outage of the auth provider or the database too, and may count it as a failed attempt; a Supabase query that
   asks for more rows than the API returns (`max_rows` in the project's config, else 1,000), so that totals, exports and
   clean-ups work on part of the data; and a refund whose status is never read, in a project that handles none of the
-  events that say it failed. Each is planted in the demo app and fixed in its twin, with its Sigma rule. The catalogue
-  is 62 checks and 210 Sigma rules.
+  events that say it failed. Each is planted in the demo app and fixed in its twin, with its Sigma rule.
+- **PRIV-002 to PRIV-005: personal data.** A data export that never reads some of the tables with a person's rows, turns
+  a failed read into an empty list, or an account deletion that leaves rows in a table nothing clears; a user's id or
+  address sent to an ad or analytics platform raw beside its own hash, also when the caller builds the event id; email
+  addresses, phone numbers and names in log lines (one finding for a project; fields the project's own logger hides do
+  not count); and private messages, replies and tickets put in push notifications. What a request carries is followed
+  through local names and the project's own functions, in JavaScript, TypeScript and Python (`lib/payloads.py`). Each is
+  planted in the demo app and fixed in its twin, with its Sigma rule. The catalogue is 66 checks and 214 Sigma rules.
 
 ### Fixed
 

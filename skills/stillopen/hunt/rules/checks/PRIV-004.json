@@ -1,0 +1,28 @@
+{
+  "match": [
+    {
+      "message": "Invoice sent to ada@customer.example",
+      "time": "2026-12-02T15:10:00Z"
+    },
+    {
+      "message": "Password reset for Grace.Hopper+billing@mail.customer.example",
+      "time": "2026-12-02T15:11:00Z"
+    }
+  ],
+  "no_match": [
+    {
+      "message": "Invoice sent to user-1001",
+      "time": "2026-12-02T15:12:00Z"
+    },
+    {
+      "message": "Installed @supabase/supabase-js 2.45.0",
+      "time": "2026-12-02T15:13:00Z"
+    },
+    {
+      "message": "No email address on file",
+      "time": "2026-12-02T15:14:00Z"
+    }
+  ],
+  "placeholders": {},
+  "source": "app"
+}

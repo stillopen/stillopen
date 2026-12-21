@@ -95,6 +95,11 @@ real formats (see `plant.py`), so the repository never holds a real-format secre
 | APP-002 | services/billing/app/profile.py | 12 | Saves the profile body as it is, so a user can send `plan` with their display name | A model that accepts `display_name` only |
 | APP-003 | app/api/unsubscribe/route.ts | 7 | The unsubscribe link in every report email turns the emails off on a GET, so a link preview, a prefetch or another site's page that opens it unsubscribes the reader | The link opens a page whose button sends a POST |
 | PRIV-001 | components/SessionProvider.tsx | 16 | The auth listener records everyone who comes back as accepting the current terms and privacy policy, and the page that asks never appears | Only the button on that page records it |
+| PRIV-002 | lib/accountExport.ts | 4 | "Download my data" never reads the subscriptions, the support notes or the accepted terms, and says nothing about it | It reads every table in one list |
+| PRIV-002 | lib/accountExport.ts | 5 | A profile or notes query that fails gives an empty section | A failed query is an error |
+| PRIV-003 | services/billing/app/ads.py | 21 | The purchase event hashes the user id for the ad platform and sends the same id raw in the event id | The event id is hashed too |
+| PRIV-004 | services/billing/app/ads.py | 27 | The customer's email address goes into the log line | It logs the user id |
+| PRIV-005 | lib/replyPush.ts | 11 | The support team's reply is in the push, on the locked screen and at the push service | "Open the app to read it.", and the app loads the reply |
 | MAIL-001 | dns: acme-insights.example | 1 | DMARC is `p=none` and SPF ends in `+all`, so mail sent as the app's address is delivered | `p=reject` and `-all` |
 | MAIL-002 | dns: status.acme-insights.example | 1 | `status` is a CNAME to an Azure app that was deleted, so anyone can create it and serve pages on the app's domain | The Azure app is still there |
 | MAIL-004 | dns: acme-insights.example | 1 | No CAA record on the domain or its hosts, so any certificate authority may issue for them | `0 issue "letsencrypt.org"` at the domain |
