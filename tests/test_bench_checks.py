@@ -1,4 +1,5 @@
 """tools/bench_checks.py: the corpus and labels it accepts, how git is called, and how a run is scored."""
+import datetime
 import json
 import os
 import shutil
@@ -291,6 +292,11 @@ class RunTest(BenchCase):
                                                     "title", "actually"})
         self.assertEqual(data["repos"]["acme__blog"]["status"], "missing: fetch it first")
         self.assertEqual(data["stillopen"]["commit"], "f" * 40)
+        beside = bench_checks.run(self.bench, bench_checks.load_corpus(self.bench), runner=git, out=self.out, jobs=4,
+                                  now=datetime.datetime(2099, 1, 1, tzinfo=datetime.timezone.utc))
+        again = load(bench_checks.latest_run(self.bench))
+        self.assertEqual((beside, list(again["repos"])), (1, list(data["repos"])), "side by side, in the same order")
+        self.assertEqual(again["repos"]["acme__shop"]["findings"], shop["findings"])
         with self.assertRaisesRegex(bench_checks.BenchError, "not in corpus.json: acme__nope"):
             bench_checks.run(self.bench, bench_checks.load_corpus(self.bench), ["acme__nope"], runner=git,
                              out=self.out)

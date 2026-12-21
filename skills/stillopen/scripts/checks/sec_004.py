@@ -15,6 +15,10 @@
   JSON.stringify) stay out of addresses and do not count: that is how OAuth token requests
   send a client secret. A one-time `token=` in a link (email verification, password reset)
   is how those links work and only counts when it carries an env secret;
+  A secret given to a function of the project that puts its argument in a query string counts
+  where it is given (lib.querysinks): `_get(http, "me", access_token=token)` when _get ends in
+  urlencode(params), or `get("/me", { access_token: token })` when get makes a URLSearchParams
+  of it, one or two functions deep;
 - log: a log call (console, logger, logging, print) given a secret: an env value with a
   secret name, an Authorization or Cookie header, all request headers (not a response's:
   resp.headers), the whole
@@ -31,7 +35,7 @@ import ast
 import re
 
 from checks import cfg_004
-from lib import events, finding, jslex, trace
+from lib import events, finding, jslex, querysinks, routedata, trace
 
 CHECK_ID = "SEC-004"
 _URL_PARAM = re.compile(r"[?&](api[_-]?key|apikey|access[_-]?token|client[_-]?secret|secret|password|passwd|key"
@@ -74,15 +78,16 @@ def secret_name(name):
 
 def run(ctx, spec):
     findings = []
+    helpers = _given_to_helpers(ctx)
     for rel in events.js_files(ctx):
         tokens = ctx.tokens(rel)
-        for line, shape, what in _one_per_line(_js_shapes(tokens)):
-            findings.append(_finding(ctx, spec, rel, line, shape, what))
+        for line, shape, what in _one_per_line(_js_shapes(tokens) + _shapes_of(helpers, rel)):
+            findings.append(_finding(ctx, spec, rel, line, shape, what, helpers.get((rel, line))))
     for rel in events.py_files(ctx):
         tree = ctx.py_ast(rel)
         if tree is not None:
-            for line, shape, what in _one_per_line(_py_shapes(tree)):
-                findings.append(_finding(ctx, spec, rel, line, shape, what))
+            for line, shape, what in _one_per_line(_py_shapes(tree) + _shapes_of(helpers, rel)):
+                findings.append(_finding(ctx, spec, rel, line, shape, what, helpers.get((rel, line))))
     if not findings:
         missed = events.unparsed(ctx, _LOOK_FOR)
         if missed:
@@ -107,9 +112,65 @@ def _one_per_line(found):
     return out
 
 
-def _finding(ctx, spec, rel, line, shape, what):
+def _shapes_of(helpers, rel):
+    return [(line, "url", what) for (path, line), (_sink, whats) in helpers.items() if path == rel for what in whats]
+
+
+def _given_to_helpers(ctx):
+    """{(file, line): (Sink, [what])}: the secrets given to a function of the project that puts them in an address."""
+    found = {}
+
+    def add(rel, sink, shapes):
+        for line, _shape, what in shapes:
+            found.setdefault((rel, line), (sink, []))[1].append(what)
+    sinks = querysinks.py_sinks(ctx, _py_query_values)
+    names = {sink.name for sink in sinks.values()}
+    for rel in events.py_files(ctx) if sinks else ():
+        tree = ctx.py_ast(rel)
+        scopes = _py_scopes(tree) if tree is not None else []
+        module = _built(scopes[-1]) if scopes else {}
+        for nodes in scopes:
+            built = _built(nodes)
+            for node in nodes:
+                if not (isinstance(node, ast.Call) and routedata._name(node.func) in names):
+                    continue
+                for sink, pairs, whole in querysinks.py_given(ctx, rel, node, sinks):
+                    for value, dropped in whole:
+                        pairs = pairs + [(key, held) for key, held in _pairs_at(value, node.lineno, built, module)
+                                         if key not in dropped]
+                    add(rel, sink, _py_param_secrets(pairs))
+    sinks = querysinks.js_sinks(ctx, _js_in_address, _in_body)
+    names = {sink.name for sink in sinks.values()}
+    for rel in events.js_files(ctx) if sinks else ():
+        tokens = ctx.tokens(rel)
+        match = events.pairs(tokens)
+        for k, token in enumerate(tokens):
+            if token.kind != "name" or token.value not in names:
+                continue
+            for sink, given in querysinks.js_given(ctx, rel, k, sinks):
+                for a, b, dropped in given:
+                    a, b = routedata._js_strip(tokens, match, a, b)
+                    if b - a == 1 and tokens[a].kind == "name":
+                        held = cfg_004.js_const_value(tokens, match, tokens[a].value, a)
+                        a, b = routedata._js_strip(tokens, match, *held[1:]) if held is not None else (a, a)
+                    for key, (start, _stop) in (jslex.object_entries(tokens, a, b) or {}).items():
+                        if key not in dropped:
+                            add(rel, sink, _js_param_secret(tokens, key, start, tokens[start].line))
+    return found
+
+
+def _finding(ctx, spec, rel, line, shape, what, helper=None):
     here = ctx.location(rel, line)
     verb = "are" if what.startswith("the secrets ") or " and " in what else "is"
+    if shape == "url" and helper is not None:
+        sink = helper[0]
+        actually = "%s gives %s to %s, which puts what it is given in a URL query string." % (rel, what, sink.name)
+        steps = [trace.step("flaw", "%s %s given to %s" % (what, verb, sink.name), here),
+                 trace.step("flaw", "%s puts it in a web address" % sink.name, ctx.location(sink.rel, sink.line)),
+                 trace.step("impact", "Web servers, proxies and browsers record full addresses, so the key ends up in "
+                                      "their logs")]
+        return finding.make_finding(spec, [here], "code", key="%s:%d" % (shape, line), trace_steps=steps,
+                                    actually=actually, **_PLAIN[shape])
     if shape == "url":
         text, impact = ("%s %s put in a web address" % (what, verb),
                         "Web servers, proxies and browsers record full addresses, so the key ends up in their logs")
@@ -440,6 +501,19 @@ def _py_secret(node):
     return None
 
 
+def _py_stored_secret(node):
+    """A description when node reads a secret-named key of an object: row["access_token"], account.get("api_key")."""
+    if isinstance(node, ast.Subscript):
+        owner, key = _py_chain(node.value), node.slice
+    elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "get" and node.args:
+        owner, key = _py_chain(node.func.value), node.args[0]
+    else:
+        return None
+    if owner and isinstance(key, ast.Constant) and isinstance(key.value, str) and secret_name(key.value):
+        return "the secret %s[%s]" % (".".join(owner), key.value)
+    return None
+
+
 def _py_logged(node, literals=frozenset()):
     for arg in list(node.args) + [kw.value for kw in node.keywords]:
         for child in ([arg] + [v.value for v in arg.values if isinstance(v, ast.FormattedValue)]
@@ -482,7 +556,7 @@ def _py_param_secrets(pairs):
     found = []
     for key, value in pairs:
         match = _URL_PARAM.search("?%s=" % key)
-        secret = _py_secret(value) if match else None
+        secret = (_py_secret(value) or _py_stored_secret(value)) if match else None
         if secret and (match.group(1).lower() != "token" or _py_env_secret(value)):
             found.append((value.lineno, "url", secret))
     return found
@@ -573,27 +647,37 @@ def _py_query_secrets(nodes, module=None):
     whose result goes into an address. Each is given a dict literal, dict(...) or the name of a dict: the one
     the name holds at that line in this scope, or else a module-level one (`module`)."""
     built = _built(nodes)
-    module = module or {}
+    found = []
+    for value, line in _py_query_values(nodes):
+        found += _py_param_secrets(_pairs_at(value, line, built, module or {}))
+    for node in nodes:
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Subscript) and isinstance(target.value, ast.Attribute) \
+                        and target.value.attr == "params" and isinstance(target.slice, ast.Constant) \
+                        and isinstance(target.slice.value, str):
+                    found += _py_param_secrets([(target.slice.value, node.value)])
+    return found
 
-    def pairs_of(value, line):
-        if isinstance(value, ast.Name):
-            if value.id in built:
-                return _latest(built[value.id], line)
-            return _latest(module.get(value.id, []), float("inf"))
-        return _py_pairs(value)
 
+def _pairs_at(value, line, built, module):
+    """The (key, value) pairs of a dict written in place, or of the one a name holds at that line."""
+    if isinstance(value, ast.Name):
+        if value.id in built:
+            return _latest(built[value.id], line)
+        return _latest(module.get(value.id, []), float("inf"))
+    return _py_pairs(value)
+
+
+def _py_query_values(nodes):
+    """[(value node, line)] of what the nodes of one scope put in a query string whole (see _py_query_secrets)."""
     address = _in_address(nodes)
     loads = {node.id for node in nodes if isinstance(node, ast.Name) and id(node) in address}
     found = []
     for node in nodes:
-        if isinstance(node, ast.Assign):
-            for target in node.targets:
-                if isinstance(target, ast.Attribute) and target.attr == "params":
-                    found += _py_param_secrets(pairs_of(node.value, node.lineno))
-                elif isinstance(target, ast.Subscript) and isinstance(target.value, ast.Attribute) \
-                        and target.value.attr == "params" and isinstance(target.slice, ast.Constant) \
-                        and isinstance(target.slice.value, str):
-                    found += _py_param_secrets([(target.slice.value, node.value)])
+        if isinstance(node, ast.Assign) and any(isinstance(target, ast.Attribute) and target.attr == "params"
+                                                for target in node.targets):
+            found.append((node.value, node.lineno))
         if not isinstance(node, ast.Call):
             continue
         func = node.func
@@ -601,15 +685,15 @@ def _py_query_secrets(nodes, module=None):
         if name in _HTTP_VERBS or name in ("Client", "AsyncClient"):
             for keyword in node.keywords:
                 if keyword.arg == "params":
-                    found += _py_param_secrets(pairs_of(keyword.value, node.lineno))
+                    found.append((keyword.value, node.lineno))
         if name == "get" and isinstance(func, ast.Attribute) and _py_chain(func.value)[-1:] == ["requests"] \
                 and len(node.args) > 1:
-            found += _py_param_secrets(pairs_of(node.args[1], node.lineno))
+            found.append((node.args[1], node.lineno))
         if name == "update" and isinstance(func, ast.Attribute) and isinstance(func.value, ast.Attribute) \
                 and func.value.attr == "params" and node.args:
-            found += _py_param_secrets(pairs_of(node.args[0], node.lineno))
+            found.append((node.args[0], node.lineno))
         if name == "urlencode" and node.args and (id(node) in address or _assigned_to(nodes, node) & loads):
-            found += _py_param_secrets(pairs_of(node.args[0], node.lineno))
+            found.append((node.args[0], node.lineno))
     return found
 
 

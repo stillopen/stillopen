@@ -312,10 +312,10 @@ class RefusalTest(Base):
         self.refused("supabase", "buckets", [bucket], "does not say whether row-level security hid rows")
 
     def test_a_providers_error_is_quoted(self):
-        github = {"message": "Upgrade to GitHub Pro or make this repository public to enable this feature.",
+        github = {"message": "Resource not accessible by personal access token",
                   "documentation_url": "https://docs.github.com/rest/repos/rules", "status": "403"}
-        self.refused("github", "branch_rules", github, "GitHub answered with an error, not settings: Upgrade to "
-                                                       "GitHub Pro or make this repository public")
+        self.refused("github", "branch_rules", github, "GitHub answered with an error, not settings: Resource not "
+                                                       "accessible by personal access token")
         stripe = {"error": {"message": "Invalid API Key provided: " + LIVE_KEY, "type": "invalid_request_error"}}
         err = self.refused("stripe", "webhook_endpoints_live", stripe, "Stripe answered with an error")
         self.assertFalse(LIVE_KEY in err, "the planted live key reached the message")
@@ -330,6 +330,30 @@ class RefusalTest(Base):
         self.assertEqual(self.run_main("github", "default_branch", {"name": "main", "protected": False,
                                                                     "message": "not an error"})[0], 0)
         self.assertEqual(self.run_main("vercel", "project", {"name": "demo", "error": {"message": "stale"}})[0], 0)
+
+    def test_a_plan_without_rules_is_an_answer(self):
+        """GitHub refusing the rules because the plan has none for a private repository says that none can apply: it
+        is recorded, replaces rules read before, and is replaced when rules are read again. Nothing else counts."""
+        path = os.path.join(self.out, "github.json")
+
+        def recorded():
+            with open(path, encoding="utf-8") as handle:
+                return json.load(handle)
+        plan = {"message": "Upgrade to GitHub Pro or make this repository public to enable this feature.",
+                "documentation_url": "https://docs.github.com/rest/repos/rules", "status": "403"}
+        rule = [{"type": "pull_request", "ruleset_source_type": "Repository", "ruleset_id": 7}]
+        self.assertEqual(self.run_main("github", "branch_rules", rule)[0], 0)
+        self.assertEqual(self.run_main("github", "branch_rules", plan)[0], 0)
+        self.assertEqual(recorded()["items"], {"branch_rules_unavailable": "plan"})
+        self.assertEqual(recorded()["operations"], ["branch_rules"])
+        self.assertEqual(self.run_main("github", "branch_rules", rule)[0], 0)
+        self.assertEqual(recorded()["items"], {"branch_rules": rule})
+        os.remove(path)
+        for message in ("Not Found", "Upgrade to GitHub Pro", "Must have admin rights to Repository.",
+                        plan["message"] + " Or ask an owner."):
+            with self.subTest(message):
+                self.refused("github", "branch_rules", dict(plan, message=message), "GitHub answered with an error")
+        self.refused("github", "default_branch", plan, "GitHub answered with an error")
 
     def test_more_error_shapes(self):
         cases = (

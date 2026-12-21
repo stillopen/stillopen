@@ -22,6 +22,11 @@ A setting an object reports as null is left out, so the check says it could not 
 rather than reading null as off. references/snapshots.md gives the command for each
 operation.
 
+A provider's error stops the run too, with one exception that is an answer: GitHub
+refusing a branch's rules because the plan has none for a private repository ("Upgrade to
+GitHub Pro or make this repository public ..."). No rule can apply there, so that is
+recorded (items.branch_rules_unavailable: "plan") in place of the rules.
+
 DNS answers come one JSON object a line, as dnslookup.py prints them, and each is kept as its
 name, type, status and records (lib.doh.answer), whichever resolver gave it.
 
@@ -34,6 +39,7 @@ import contextlib
 import datetime
 import json
 import os
+import re
 import sys
 import tempfile
 import time
@@ -134,6 +140,16 @@ NESTED = {
 }
 # Fields that hold URLs, or comma-separated lists of them.
 URL_FIELDS = frozenset(("site_url", "uri_allow_list", "url"))
+# Errors that answer the question an operation asks, instead of failing to: {(provider, operation): (the whole
+# message, the field under items that records it, its value)}. The message is matched narrowly: a permission error, a
+# missing repository or any other wording stays an error. Rulesets and protected branches on a private repository need
+# GitHub Pro, Team or Enterprise Cloud (docs.github.com, "About rulesets" and "About protected branches").
+REFUSALS = {
+    ("github", "branch_rules"): (
+        re.compile(r"Upgrade to GitHub (?:Pro|Team|Enterprise)(?: Cloud)? or make this repository public"
+                   r"(?: to enable this feature)?\.?", re.I),
+        "branch_rules_unavailable", "plan"),
+}
 PROVIDERS = sorted({provider for provider, _operation in OPERATIONS})
 _ENVELOPES = ("data", "rows", "result")
 LOCK_WAIT = 30.0
@@ -360,6 +376,13 @@ def provider_error(data):
     return None
 
 
+def refusal(provider, operation, data):
+    """True when the provider's error is itself the answer to this operation (REFUSALS)."""
+    known = REFUSALS.get((provider, operation))
+    message = provider_error(data) if known else None
+    return bool(message) and known[0].fullmatch(" ".join(message.split())) is not None
+
+
 def extract(provider, operation, data):
     """The value this operation stores, holding only its kept fields."""
     spec = OPERATIONS[(provider, operation)]
@@ -431,7 +454,8 @@ def problem(snapshot, provider, operation):
 
 
 def apply(snapshot, provider, operation, value, source, collected_at):
-    """Put the value in the snapshot, replacing what this operation stored before."""
+    """Put the value in the snapshot, replacing what this operation stored before. value None: the provider refused
+    in a way that answers the question (REFUSALS), recorded in place of the value; a value read later replaces it."""
     if snapshot is None:
         snapshot = {"provider": provider, "operations": [], "items": {}}
     snapshot["source"] = source
@@ -446,6 +470,13 @@ def apply(snapshot, provider, operation, value, source, collected_at):
         if not isinstance(items.get(key), dict):
             items[key] = {}
         items = items[key]
+    if (provider, operation) in REFUSALS:
+        _message, field, mark = REFUSALS[(provider, operation)]
+        if value is None:
+            items.pop(spec.path[-1], None)
+            items[field] = mark
+            return snapshot
+        items.pop(field, None)
     value = redact.redact_deep(value)
     if spec.partition:
         field, mine = spec.partition
@@ -555,7 +586,9 @@ def main(argv=None):
             text = read_input(context.guarded(args.input) if args.input else None)
         except ValueError as exc:
             raise BadInput(str(exc))
-        value = extract(args.provider, args.operation, parse_lines(text) if spec.lines else parse(text))
+        data = parse_lines(text) if spec.lines else parse(text)
+        refused = refusal(args.provider, args.operation, data)
+        value = None if refused else extract(args.provider, args.operation, data)
         outfile.prepare(args.out)
         # Before the snapshot already there is read: one that is a link (or a junction, or a hard link) is neither read
         # nor written, so its target's content never reaches this run.
@@ -578,6 +611,10 @@ def main(argv=None):
     except RecursionError:
         print("Nothing written: the input is nested too deeply to be a provider's answer.", file=sys.stderr)
         return 2
+    if refused:
+        print("%s %s: the provider says this plan does not offer them, recorded in %s" % (
+            args.provider, args.operation, path))
+        return 0
     count = len(value) if isinstance(value, list) else len(value.keys())
     print("%s %s: kept %d %s in %s" % (args.provider, args.operation, count,
                                        "rows" if isinstance(value, list) else "settings", path))

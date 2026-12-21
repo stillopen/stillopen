@@ -10,14 +10,20 @@ literal, a const bound to one or a spread of one; a ttl that cannot be read is r
 low confidence unless the code reads the token's expiry.
 
 Browser storage: account data (user, profile, email, account, entitlement,
-subscription, customer, billing, or a whole key or value named me or viewer) written to
-localStorage when no code ever removes that key or clears storage, so the next person on
-the device sees it. Session tokens are allowed there (ASVS 14.3.3) and are not reported.
+subscription, customer, billing, a whole key or value named me or viewer, or a map kept by
+user id) written to localStorage or sessionStorage when no code ever removes that key or
+clears storage, so the next person on the device sees it. A list of keys to clear is
+compared with the keys written (lib.webstorage), so a key added later and left off it is
+found; the other keys a sign-out list leaves out are one finding for the list, at low
+severity, settings of the device (theme, language, tours) aside. Personal data read back
+with a time limit, and left in place once too old, is reported too. Session tokens are
+allowed there (ASVS 14.3.3) and are not reported.
 """
 import ast
 import re
 
-from lib import events, finding, jslex, trace
+from checks import cfg_004
+from lib import events, finding, jslex, trace, webstorage
 
 CHECK_ID = "AUTH-005"
 TOKEN_LIFE = 3600
@@ -37,6 +43,19 @@ _PLAIN = {
         headline="Account details stay on the device after sign-out",
         risk="Your app keeps account details in the browser and never clears them, so the next person on a shared "
              "computer can read them."),
+    "list": dict(
+        headline="Signing out leaves some of what your app stored",
+        risk="Your app clears a fixed list of stored items when someone signs out, and items added later are not on it, "
+             "so they are still there for the next person.",
+        fix_prompt="Fix {check_id}: in {path} line {line}, add the missing keys to what sign-out clears, or clear by a "
+                   "shared prefix. Add a test that fails when a key the app writes is on neither the list nor an "
+                   "allow list of device settings."),
+    "expired": dict(
+        headline="Personal details with a time limit are never deleted",
+        risk="Your app stores personal details for a short time, but once the time is up it only stops reading them. "
+             "They stay in the browser.",
+        fix_prompt="Fix {check_id}: in {path} line {line}, remove the stored value when it is too old or cannot be "
+                   "read, before returning. Keep it when the stored time is ahead of the clock."),
 }
 _LOOK_FOR = r"(?i)lru_cache|TTLCache|token"
 _UNREAD = "with an expiry that could not be read"
@@ -53,8 +72,7 @@ def run(ctx, spec):
         if tree is not None:
             for line, why in _py_caches(tree):
                 findings.append(_cache_finding(ctx, spec, rel, line, why))
-    for rel, line, key in _kept_in_storage(ctx):
-        findings.append(_storage_finding(ctx, spec, rel, line, key))
+    findings += _storage_findings(ctx, spec)
     if not findings:
         missed = events.unparsed(ctx, _LOOK_FOR)
         if missed:
@@ -74,18 +92,6 @@ def _cache_finding(ctx, spec, rel, line, why):
                                           "until the cache lets go of it")],
         confidence="low" if unread else spec["confidence"],
         **_PLAIN["cache"])
-
-
-def _storage_finding(ctx, spec, rel, line, key):
-    here = ctx.location(rel, line)
-    return finding.make_finding(
-        spec, [here], "code", key="storage:%d" % line,
-        actually="%s keeps %s in localStorage and no code ever removes it." % (rel, key),
-        trace_steps=[trace.step("flaw", "Account details are written to the browser's storage", here),
-                     trace.step("missing", "Nothing removes them, on sign-out or anywhere else", None,
-                                searched=["localStorage.removeItem(...)", "localStorage.clear()"], mentions=[]),
-                     trace.step("impact", "The next person on a shared computer can read them")],
-        **_PLAIN["storage"])
 
 
 def _tokenish(name):
@@ -401,80 +407,161 @@ def _js_evicts(tokens, name):
     return False
 
 
-# Browser storage
+# Browser storage (lib.webstorage reads the writes and the removals)
 
-def _storage_calls(tokens, method):
-    """(index of the call's '(', line) for localStorage.<method>(...)."""
-    found = []
-    for i in range(len(tokens) - 3):
-        if tokens[i].kind == "name" and tokens[i].value == "localStorage" and jslex.is_punct(tokens[i + 1], ".", "?.") \
-                and tokens[i + 2].value == method and jslex.is_punct(tokens[i + 3], "("):
-            found.append((i + 3, tokens[i].line))
-    return found
-
-
-def _constants(tokens):
-    """{NAME: "value"} for `const NAME = "value"`."""
-    found = {}
-    for i in range(1, len(tokens) - 2):
-        if tokens[i - 1].value in ("const", "let", "var") and tokens[i].kind == "name" \
-                and jslex.is_punct(tokens[i + 1], "=") and tokens[i + 2].kind == "str":
-            found[tokens[i].value] = tokens[i + 2].value
-    return found
+# Keys about how the app looks or behaves on this device, or how a visitor came to it: they belong to the device, and
+# a sign-out clean-up may leave them on purpose.
+_DEVICE_WORDS = frozenset((
+    "theme", "dark", "light", "appearance", "preference", "preferences", "prefs", "settings", "color", "font", "zoom", "volume", "muted", "locale", "language", "lang",
+    "i18n", "currency", "timezone", "layout", "sidebar", "panel", "collapsed", "expanded", "width", "height", "position",
+    "tour", "onboarding", "intro", "tutorial", "hint", "tooltip", "banner", "dismissed", "dismiss", "hidden", "seen",
+    "shown", "answered", "notice", "consent", "cookie", "cookies", "gdpr", "install", "pwa", "version", "build", "debug",
+    "device", "redirect", "return", "referral", "referrer", "utm", "attribution", "campaign", "reload", "retry"))
+# What a value holds about a person, for one kept past its time.
+_PERSONAL_WORDS = frozenset(("email", "name", "fullname", "firstname", "lastname", "phone", "address", "token", "message",
+                             "profile", "user", "birthday", "dob"))
+_LISTED = 8
 
 
-def _key(tokens, args, constants):
-    """(display text, comparable key) of a storage call's first argument, or None when it is built."""
-    if not args:
-        return None
-    start, end = args[0]
-    if end - start != 1:
-        return None
-    token = tokens[start]
-    if token.kind == "str":
-        return '"%s"' % token.value, token.value
-    if token.kind == "name":
-        value = constants.get(token.value)
-        return ("%s (%s)" % (token.value, value) if value else token.value), (value or token.value)
-    return None
+def _storage_findings(ctx, spec):
+    storage = webstorage.scan(ctx)
+    findings, others = [], {}
+    lists = {area: [item for item in storage.cleanups if item.area == area and item.sign_out]
+             for area in webstorage.AREAS}
+    for write in storage.writes:
+        if storage.removed[write.area].covers(write.key):
+            continue
+        kind = _kind_of(ctx, write)
+        if kind == "account":
+            findings.append(_storage_finding(ctx, spec, write, lists[write.area]))
+        elif kind == "other" and lists[write.area]:
+            others.setdefault(write.area, {}).setdefault(write.key, write)
+    for area, missed in sorted(others.items()):
+        findings.append(_list_finding(ctx, spec, area, lists[area][0], sorted(missed.values())))
+    for item in storage.expired:
+        found = _words_of(ctx, item.rel, item.shown.strip('"'), None)[0]
+        for write in item.value:
+            found |= _words_of(ctx, write.rel, write.key, write.value)[0] | _keys_of(ctx, write)
+        if found & _PERSONAL_WORDS and not found & _DEVICE_WORDS:
+            findings.append(_expired_finding(ctx, spec, item))
+    return findings
 
 
-def _kept_in_storage(ctx):
-    sets, removed, cleared = [], set(), False
-    for rel in events.js_files(ctx):
+def _words_of(ctx, rel, key, value):
+    """(the words of a key and of the whole names in its value, those names and the key's last part)."""
+    found, names = set(events.words(key)), {re.split(r"[:/.]", key)[-1].lower()}     # acme:me is the user's own object
+    if value is not None:
         tokens = ctx.tokens(rel)
-        constants = _constants(tokens)
-        if _storage_calls(tokens, "clear"):
-            cleared = True
-        for paren, _line in _storage_calls(tokens, "removeItem"):
-            args = jslex.split_args(tokens, paren)
-            key = _key(tokens, args, constants)
-            first = tokens[paren + 1]
-            if key is None or (first.kind == "name" and first.value not in constants and not first.value.isupper()):
-                cleared = True
-            else:
-                removed.add(key[1])
-                removed.add(first.value)
-        for paren, line in _storage_calls(tokens, "setItem"):
-            args = jslex.split_args(tokens, paren)
-            key = _key(tokens, args, constants)
-            if key is None:
-                continue
-            key_words = set(events.words(key[1])) | set(events.words(tokens[args[0][0]].value))
-            value_words = set()
-            names = {re.split(r"[:/.]", key[1])[-1].lower()}    # acme:me names the user's own object; rememberMe not
-            if len(args) > 1:
-                start, end = args[1]
-                for k in range(start, end):
-                    token = tokens[k]
-                    whole = k + 1 >= end or not jslex.is_punct(tokens[k + 1], ".", "?.")
-                    if token.kind == "name" and whole and not (k > start and jslex.is_punct(tokens[k - 1], ".", "?.")):
-                        value_words |= set(events.words(token.value))
-                        names.add(token.value)
-            if key_words & _SESSION_WORDS:
-                continue
-            if (key_words | value_words) & _ACCOUNT_WORDS or names & _SELF_NAMES:
-                sets.append((rel, line, key[0], key[1], tokens[args[0][0]].value))
-    if cleared:
-        return []
-    return [(rel, line, shown) for rel, line, shown, value, name in sets if value not in removed and name not in removed]
+        for k in range(*value):
+            token = tokens[k]
+            whole = k + 1 >= value[1] or not jslex.is_punct(tokens[k + 1], ".", "?.")
+            if token.kind == "name" and whole and not (k > value[0] and jslex.is_punct(tokens[k - 1], ".", "?.")):
+                found |= set(events.words(token.value))
+                names.add(token.value)
+    return found, names
+
+
+def _keys_of(ctx, write):
+    """The words of the members of an object the value names (const pending = { email, ts }; setItem(KEY, ...pending))."""
+    tokens = ctx.tokens(write.rel)
+    found = set()
+    for k in range(*(write.value or (0, 0))):
+        if tokens[k].kind == "name" and not jslex.is_punct(tokens[k - 1], ".", "?."):
+            held = cfg_004.js_const_value(tokens, events.pairs(tokens), tokens[k].value, k)
+            for key in (jslex.object_entries(tokens, *held[1:]) or {}) if held else ():
+                found |= set(events.words(key))
+    return found
+
+
+def _kind_of(ctx, write):
+    """"account" for data about the signed-in user, "" for a session token (ASVS 14.3.3 allows it) or a setting of the
+    device, else "other". A flag (the value is a constant: "true", "1") and a bare id (subscriptionId) tell nobody
+    anything about the user, though a sign-out list may still miss them."""
+    words, names = _words_of(ctx, write.rel, write.key, write.value)
+    key_words = set(events.words(write.key)) | set(events.words(write.shown))
+    if key_words & _SESSION_WORDS:
+        return ""
+    if _by_user(ctx, write):
+        return "account"
+    if key_words & _DEVICE_WORDS:
+        return ""
+    tokens = ctx.tokens(write.rel)
+    a, b = write.value or (0, 0)
+    if b - a == 1 and tokens[a].kind in ("str", "num") or events.words(write.key)[-1:] in (["id"], ["uuid"]):
+        return "other"
+    return "account" if (words | key_words) & _ACCOUNT_WORDS or names & _SELF_NAMES else "other"
+
+
+def _by_user(ctx, write):
+    """True for a map kept by user id: JSON.stringify({ ...names, [user.id]: name }), or a name whose member of that kind
+    is set in the file (names[userId] = name). It looks tidy, and holds every past user of the device."""
+    tokens = ctx.tokens(write.rel)
+    match = events.pairs(tokens)
+
+    def user_id(k):
+        close = match.get(k)
+        if close is None or not 1 <= close - k - 1 <= 5:
+            return False
+        inside = [word for token in tokens[k + 1:close] if token.kind == "name" for word in events.words(token.value)]
+        return inside[-1:] in (["id"], ["uid"]) and (bool({"user", "account", "profile", "me"} & set(inside))
+                                                     or inside == ["uid"])
+    for k in range(*(write.value or (0, 0))):
+        if jslex.is_punct(tokens[k], "[") and jslex.is_punct(tokens[k - 1], "{", ",") and user_id(k) \
+                and jslex.is_punct(tokens[match[k] + 1], ":"):
+            return True
+        if tokens[k].kind == "name" and not jslex.is_punct(tokens[k - 1], ".", "?."):
+            for j in range(len(tokens) - 1):
+                if tokens[j].kind == "name" and tokens[j].value == tokens[k].value and jslex.is_punct(tokens[j + 1], "[") \
+                        and user_id(j + 1) and jslex.is_punct(tokens[match[j + 1] + 1], "="):
+                    return True
+    return False
+
+
+def _called(cleanup):
+    return cleanup.name or "the clean-up at sign-out"
+
+
+def _storage_finding(ctx, spec, write, cleanups):
+    here = ctx.location(write.rel, write.line)
+    steps = [trace.step("flaw", "Account details are written to the browser's storage", here)]
+    if cleanups:
+        steps.append(trace.step("missing", "%s, which clears stored data at sign-out, does not take this key out" % (
+            _called(cleanups[0])[0].upper() + _called(cleanups[0])[1:]), ctx.location(cleanups[0].rel, cleanups[0].line)))
+    else:
+        steps.append(trace.step("missing", "Nothing removes them, on sign-out or anywhere else", None,
+                                searched=["%s.removeItem(...)" % write.area, "%s.clear()" % write.area], mentions=[]))
+    tab = write.area == "sessionStorage"
+    steps.append(trace.step("impact", "Whoever signs in next in the same tab can read them, until it is closed" if tab
+                            else "The next person on a shared computer can read them"))
+    return finding.make_finding(
+        spec, [here], "code", key="storage:%d" % write.line, severity="low" if tab else spec["severity"],
+        actually="%s keeps %s in %s and no code ever removes it%s." % (
+            write.rel, write.shown, write.area, ", though %s clears other keys" % _called(cleanups[0]) if cleanups else ""),
+        trace_steps=steps, **_PLAIN["storage"])
+
+
+def _list_finding(ctx, spec, area, cleanup, missed):
+    here = ctx.location(cleanup.rel, cleanup.line)
+    shown = [write.shown for write in missed[:_LISTED]]
+    more = len(missed) - len(shown)
+    names = ", ".join(shown) + (" and %d more" % more if more else "")
+    steps = [trace.step("flaw", "%s names the keys to take out at sign-out" % (
+        _called(cleanup)[0].upper() + _called(cleanup)[1:]), here)]
+    steps += [trace.step("missing", "%s is written here and never removed" % write.shown, ctx.location(write.rel, write.line))
+              for write in missed[:_LISTED]]
+    steps.append(trace.step("impact", "What one person left is there for the next, and a flag such as \"already loaded\" "
+                                      "makes the next sign-in skip its own load"))
+    return finding.make_finding(
+        spec, [here], "code", key="list:%s" % area, severity="low",
+        actually="%s clears %s at sign-out but leaves out %s, which no code removes." % (cleanup.rel, area, names),
+        trace_steps=steps, **_PLAIN["list"])
+
+
+def _expired_finding(ctx, spec, item):
+    here = ctx.location(item.rel, item.line)
+    return finding.make_finding(
+        spec, [here], "code", key="expired:%d" % item.line, severity="low",
+        actually="%s stops using %s once it is too old, but leaves it in %s." % (item.rel, item.shown, item.area),
+        trace_steps=[trace.step("flaw", "A value found too old is ignored, not removed", here),
+                     trace.step("impact", "Personal details meant to last a short time stay on the device")],
+        **_PLAIN["expired"])

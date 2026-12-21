@@ -28,20 +28,22 @@ class DemoPairTest(unittest.TestCase):
         self.assertEqual(where(result), [(BRANCH, 1), (SCANNING, 1), (PUSH, 1)])
         by_path = {f["files"][0]["path"]: f for f in result["findings"]}
         self.assertEqual(by_path[SCANNING]["actually"], "Secret scanning is off for acme-insights/app.")
-        self.assertEqual(by_path[BRANCH]["headline"], "Changes can land on your main branch without review")
+        self.assertEqual((by_path[BRANCH]["headline"], by_path[BRANCH]["severity"]),
+                         ("Changes can go live from your main branch without review", "medium"),
+                         "deploy.yml deploys on every push")
 
     def test_fixed_app(self):
         self.assertEqual(run_check(ci_004, demo_app("fixed"), demo_snapshots("fixed"))["outcome"], "passed")
 
 
 class RuleTest(unittest.TestCase):
-    def check(self, recorded):
+    def check(self, recorded, files=None):
         folder = tempfile.mkdtemp(prefix="stillopen-github-")
         try:
             if recorded is not None:
                 jsonio.dump({"provider": "github", "source": "fixture", "collected_at": "2026-12-04T00:00:00Z",
                              "operations": ["repository"], "items": recorded}, os.path.join(folder, "github.json"))
-            with TempProject({"a.ts": ""}) as root:
+            with TempProject(files or {"a.ts": ""}) as root:
                 return run_check(ci_004, root, folder)
         finally:
             shutil.rmtree(folder, ignore_errors=True)
@@ -54,6 +56,49 @@ class RuleTest(unittest.TestCase):
     def test_rulesets_count_as_protection(self):
         rule = {"type": "pull_request", "ruleset_source_type": "Organization", "ruleset_id": 7}
         self.assertEqual(self.check(items(protected=False, rules=[rule]))["outcome"], "passed")
+
+    def test_a_plan_without_rules_leaves_the_branch_open(self):
+        """GitHub says the plan has no rules for a private repository: nothing can protect the branch, so it is
+        reported, with a way that needs no paid plan. On a public repository the record is stale."""
+        def recorded(private, protected=False):
+            found = items(protected=protected)
+            del found["branch_rules"]
+            found["repository"]["private"] = private
+            return dict(found, branch_rules_unavailable="plan")
+        result = self.check(recorded(True))
+        self.assertEqual(where(result), [(BRANCH, 1)])
+        found = result["findings"][0]
+        self.assertEqual(found["actually"], "The default branch main has no branch protection and GitHub offers no "
+                                            "rules for it on this plan.")
+        self.assertEqual(found["severity"], "low")
+        self.assertIn("needs the test job", found["fix"]["explanation"])
+        self.assertIn("Ask me whether to upgrade", found["fix_prompt"])
+        self.assertEqual(self.check(recorded(True, protected=True))["outcome"], "passed")
+        self.assertEqual(self.check(recorded(False))["outcome"], "could_not_check")
+
+    def test_a_branch_that_deploys_itself_is_worse(self):
+        job = "jobs:\n  ship:\n%s    steps:\n      - run: npx vercel deploy --prod --token=$TOKEN\n"
+        flow = "on:\n  push:\n    branches: [%s]\n"
+        name = ".github/workflows/ship.yml"
+        cases = (
+            ("this branch", flow % "main" + job % "", "medium"),
+            ("every push", "on: push\n" + job % "", "medium"),
+            ("a pattern", flow % "'ma*'" + job % "", "medium"),
+            ("a condition that names it", "on: push\n" + job % "    if: github.ref == 'refs/heads/main'\n", "medium"),
+            ("another branch", flow % "release" + job % "", "low"),
+            ("tags only", "on:\n  push:\n    tags: ['v*']\n" + job % "", "low"),
+            ("not on push", "on: workflow_dispatch\n" + job % "", "low"),
+            ("an environment, which may wait for a reviewer", flow % "main" + job % "    environment: production\n", "low"),
+            ("a condition that may not hold", "on: push\n" + job % "    if: github.ref == 'refs/heads/live'\n", "low"),
+            ("no deploy", flow % "main" + "jobs:\n  test:\n    steps:\n      - run: npm test\n", "low"),
+        )
+        for case, text, severity in cases:
+            with self.subTest(case):
+                found = self.check(items(protected=False), {name: text})["findings"][0]
+                self.assertEqual(found["severity"], severity)
+                told = [s for s in found["trace"] if s["location"] and s["location"]["path"] == name]
+                self.assertEqual([s["text"] for s in told],
+                                 ["Every push to main runs vercel deploy"] if severity == "medium" else [])
 
     def test_security_settings_only_admins_see(self):
         result = self.check(items(protected=False, analysis=False))

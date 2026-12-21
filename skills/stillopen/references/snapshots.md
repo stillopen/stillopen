@@ -98,7 +98,7 @@ gh api "repos/{owner}/{repo}/rules/branches/<default branch>?per_page=100" | SNA
 
 GitHub returns the secret scanning settings only to repository admins, and to owners and security managers of the organisation that owns the repository, and only where the plan offers them. When they are missing, CI-004 says it could not check them.
 
-A private repository on GitHub's free plan has no branch rules: the third command answers with GitHub's error ("Upgrade to GitHub Pro or make this repository public"). `snapshot.py` quotes that error and writes nothing, and CI-004 says the rules were not read. Tell the user what GitHub said.
+A private repository on GitHub's free plan has no branch rules: the third command answers with GitHub's error ("Upgrade to GitHub Pro or make this repository public"). That is an answer, not a failure: `snapshot.py` records that the plan offers no rules, and CI-004 reports the default branch when it is not protected. Any other error is quoted and nothing is written; then CI-004 says the rules were not read. Tell the user what GitHub said.
 
 ## DNS
 

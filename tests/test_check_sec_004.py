@@ -91,6 +91,123 @@ class RuleTest(unittest.TestCase):
               'fetch(`${base}?${q}`);\n')
         self.assertEqual(where(self.check({"a.ts": js})), [("a.ts", 1), ("a.ts", 2), ("a.ts", 3)])
 
+    def test_a_secret_given_to_a_python_helper(self):
+        """The helper puts its argument in the address; the secret is written where the helper is called."""
+        head = "from urllib.parse import urlencode\nimport requests\nBASE = 'https://social.example'\n\n\n"
+        call = "\n\ndef me(http, access_token):\n    return _fetch(http, 'me', fields='id', access_token=access_token)\n"
+        cases = {
+            "keyword arguments": ("def _fetch(http, path, **query):\n"
+                                  "    return http(f'{BASE}/{path}?{urlencode(query)}')\n", call, 11, 7),
+            "added to first": ("def _fetch(http, path, **query):\n"
+                               "    merged = {'v': '2', **{k: v for k, v in query.items() if v is not None}}\n"
+                               "    return http(BASE + path + '?' + urlencode(merged))\n", call, 12, 8),
+            "through another helper": ("def _send(http, url, query=None):\n    return http.get(url, params=query or {})\n\n\n"
+                                       "def _fetch(http, path, **query):\n    return _send(http, BASE + path, query)\n",
+                                       call, 15, 11),
+            "a dict by position": ("def _fetch(http, path, query):\n    return http.get(BASE + path, params=query)\n",
+                                   "\n\ndef me(http, access_token):\n"
+                                   "    return _fetch(http, 'me', {'fields': 'id', 'access_token': access_token})\n", 11, 7),
+            "a method, a stored token": ("class Client:\n    def _fetch(self, path, query):\n"
+                                         "        return requests.get(BASE + path, query)\n",
+                                         "\n    def me(self, account):\n"
+                                         "        return self._fetch('me', {'access_token': account['access_token']})\n",
+                                         11, 8),
+        }
+        for name, (helper, user, line, put) in cases.items():
+            with self.subTest(name):
+                result = self.check({"app/social.py": head + helper + user})
+                self.assertEqual(where(result), [("app/social.py", line)])
+                steps = [(s["kind"], s["location"]["line"]) for s in result["findings"][0]["trace"] if s["location"]]
+                self.assertEqual(steps, [("flaw", line), ("flaw", put)])
+        result = self.check({"app/http.py": head + cases["keyword arguments"][0],
+                             "app/me.py": "from app.http import _fetch\n" + call})
+        self.assertEqual(where(result), [("app/me.py", 5)])
+        self.assertEqual(result["findings"][0]["actually"],
+                         "app/me.py gives the secret access_token to _fetch, which puts what it is given in a URL query "
+                         "string.")
+
+    def test_python_helpers_that_keep_it_out_of_the_address(self):
+        head = "from urllib.parse import urlencode\nimport json\nBASE = 'https://social.example'\n\n\n"
+        call = "\n\ndef me(http, access_token):\n    return _fetch(http, %s'me', access_token=access_token)\n"
+        cases = {
+            "a body": ("def _fetch(http, path, **query):\n    return http.post(BASE + path, data=query)\n", call % ""),
+            "a JSON body": ("def _fetch(http, path, **query):\n"
+                            "    return http.post(BASE + path, content=json.dumps(query))\n", call % ""),
+            "a header": ("def _fetch(http, path, **query):\n    token = query.pop('access_token')\n"
+                         "    return http.get(BASE + path, params=query, headers={'Authorization': 'Bearer ' + token})\n",
+                         call % ""),
+            "a parameter of its own": ("def _fetch(http, path, access_token, **query):\n"
+                                       "    return http.get(BASE + path, params=query, headers={'X-Key': access_token})\n",
+                                       call % ""),
+            "filtered by name": ("def _fetch(http, path, **query):\n"
+                                 "    kept = {k: v for k, v in query.items() if k != 'access_token'}\n"
+                                 "    return http.get(BASE + path, params=kept)\n", call % ""),
+            "a POST of a helper that does both": (
+                "def _fetch(http, method, path, **query):\n    if method == 'GET':\n"
+                "        return http.get(BASE + path, params=query)\n    return http.post(BASE + path, data=query)\n",
+                call % "'POST', "),
+            "a value that is no secret": ("def _fetch(http, path, **query):\n    return http.get(BASE + path, params=query)\n",
+                                          "\n\ndef me(http, cursor):\n    return _fetch(http, 'me', after=cursor)\n"),
+        }
+        for name, (helper, user) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.check({"app/social.py": head + helper + user})["outcome"], "passed")
+        both = cases["a POST of a helper that does both"][0]
+        self.assertEqual(where(self.check({"app/social.py": head + both + call % "'GET', "})), [("app/social.py", 13)])
+
+    def test_a_secret_given_to_a_javascript_helper(self):
+        call = "export const me = (accessToken) => %s;\n"
+        in_object = call % 'get("/me", { fields: "id", access_token: accessToken })'
+        cases = {
+            "an arrow": ("const get = (path, params) => fetch(`${BASE}${path}?${new URLSearchParams(params)}`);\n",
+                         in_object),
+            "types and defaults": ("async function get<T>(path: string, params: Record<string, string> = {}): Promise<T> {\n"
+                                   "  const query = new URLSearchParams({ v: '2', ...params });\n"
+                                   "  return (await fetch(`${BASE}${path}?${query}`)).json();\n}\n",
+                                   call % 'get<Me>("/me", { fields: "id", access_token: accessToken })'),
+            "set one by one": ("async function get(path, params) {\n  const url = new URL(BASE + path);\n"
+                               "  for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);\n"
+                               "  return fetch(url);\n}\n", in_object),
+            "a client's params": ("function get(path, params) {\n  return axios.get(BASE + path, { params });\n}\n",
+                                  in_object),
+            "a member of an options object": (
+                "async function get({ path, params }) {\n  return axios.get(BASE + path, { params: params ?? {} });\n}\n",
+                call % 'get({ path: "/me", params: { access_token: accessToken } })'),
+            "through another helper": (
+                "const send = (url, query) => fetch(`${url}?${new URLSearchParams(query)}`);\n"
+                "const get = (path, params) => send(BASE + path, { ...params, v: 2 });\n", in_object),
+        }
+        for name, (helper, user) in cases.items():
+            with self.subTest(name):
+                source = helper + user
+                self.assertEqual(where(self.check({"lib/social.ts": source})), [("lib/social.ts", source.count("\n"))])
+        result = self.check({"lib/http.ts": "export " + cases["an arrow"][0],
+                             "lib/me.ts": 'import { get } from "./http";\n' + in_object})
+        self.assertEqual(where(result), [("lib/me.ts", 2)])
+
+    def test_javascript_helpers_that_keep_it_out_of_the_address(self):
+        user = 'export const me = (accessToken) => get("/me", { access_token: accessToken }%s);\n'
+        cases = {
+            "a body": ("const get = (path, params) => fetch(BASE + path, { method: 'POST', "
+                       "body: new URLSearchParams(params) });\n", user % ""),
+            "a JSON body": ("const get = (path, params) => fetch(BASE + path, { method: 'POST', "
+                            "body: JSON.stringify(params) });\n", user % ""),
+            "a header": ("const get = (path, params) => {\n  const { access_token, ...query } = params;\n"
+                         "  return fetch(`${BASE}${path}?${new URLSearchParams(query)}`, "
+                         "{ headers: { Authorization: `Bearer ${access_token}` } });\n};\n", user % ""),
+            "a POST of a helper that does both": (
+                "const get = (path, params, method = 'GET') => method === 'GET'\n"
+                "  ? fetch(`${BASE}${path}?${new URLSearchParams(params)}`)\n"
+                "  : fetch(BASE + path, { method, body: JSON.stringify(params) });\n", user % ", 'POST'"),
+            "another module's get": ("import { get } from 'some-client';\n", user % ""),
+        }
+        for name, (helper, source) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.check({"lib/social.ts": helper + source})["outcome"], "passed")
+        both = cases["a POST of a helper that does both"][0]
+        self.assertEqual(where(self.check({"lib/social.ts": both + user % ""})), [("lib/social.ts", 4)],
+                         "its default method uses the address")
+
     def test_secrets_in_request_bodies_pass(self):
         python = ("import os, requests, urllib.parse\n"
                   "SECRET = os.environ['CLIENT_SECRET']\n"

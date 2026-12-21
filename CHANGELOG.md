@@ -24,9 +24,23 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   probe confirmed cannot be named. Nothing is deleted: the report lists what was set aside, with the reasons, and the
   SARIF output keeps every finding. `findings.json` is now schema 1.3, with `set_aside`, `reviewed` and a finding's
   `review`.
+- **SEC-004: a secret given to a helper.** A key passed to a function of the project that puts its argument in a query
+  string is reported where it is passed (`_get(http, "me", access_token=token)` when `_get` ends in
+  `urlencode(params)`; in JavaScript, a helper that builds a `URLSearchParams`), one or two functions deep. A helper
+  that sends it in a body, or takes it out first for a header, is left alone.
+- **AUTH-005: what sign-out leaves behind.** A list of keys to clear at sign-out is now compared with the keys the code
+  writes, in `localStorage` and `sessionStorage`; before, any loop that cleared a list passed the check. New: one
+  low-severity finding for the keys a sign-out list leaves out, maps kept by user id, and personal data that is
+  ignored once too old but never removed.
+- **CI-004: a plan without branch rules is an answer.** When GitHub refuses a private repository's rules because its
+  plan has none, `snapshot.py` records that, and an unprotected default branch is reported with a way to guard the
+  deploy without a paid plan; before, it was "could not check". An open branch whose pushes a workflow deploys to
+  production is medium, not low.
 
 ### Fixed
 
+- **Test files read as app code.** `*.clienttest.tsx` and the like, component stories and test-runner setup files
+  (`vitest.setup.ts`) are now left out by every check, as other tests are.
 - **Workspace packages.** A helper in one of a monorepo's own packages, imported by its package name (`@acme/db`,
   `@acme/db/client`), is now read as Node resolves it: the package's `exports` (subpaths, conditions and `*`
   patterns), else `main` or its index, a build output such as `dist/index.js` looked for as its source under `src/`.

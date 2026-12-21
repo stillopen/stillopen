@@ -640,7 +640,7 @@ class SecurityTest(unittest.TestCase):
     def test_headline_top_and_confidence(self):
         security = self.view["security"]
         self.assertEqual(security["headline"], "75 findings across 58 checks.")
-        self.assertEqual(security["sub"], "12 critical, 27 high, 27 medium and 9 low. 23 have signs in the logs.")
+        self.assertEqual(security["sub"], "12 critical, 27 high, 28 medium and 8 low. 23 have signs in the logs.")
         self.assertEqual(security["top"], [f["id"] for f in self.report["findings"][:viewmodel.TOP]])
         self.assertEqual(security["signs"], 23)
         self.assertEqual([(row["confidence"], row["label"]) for row in security["confidence"]],

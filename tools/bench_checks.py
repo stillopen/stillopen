@@ -32,6 +32,7 @@ check, file and line, and exits 1 when a labelled true positive is no longer rep
 scanned, or a check failed.
 """
 import argparse
+import concurrent.futures
 import datetime
 import glob
 import json
@@ -267,47 +268,53 @@ def summarise(fragment):
     return findings, errors
 
 
-def run(bench, repos, names=(), runner=subprocess.run, out=print, now=None):
+def run_one(bench, repo, runner, timeout):
+    """One repository's entry in a run: its status, the findings and errors, and how long the checks took."""
+    dest = os.path.join(bench, "repos", repo["name"])
+    entry = {"commit": repo["commit"], "set": repo["set"], "findings": [], "errors": []}
+    if not os.path.isdir(dest):
+        return dict(entry, status="missing: fetch it first")
+    if head_of(bench, dest, runner) != repo["commit"]:
+        return dict(entry, status="not at the pinned commit")
+    entry["clean"] = is_clean(bench, dest, runner)
+    started = time.monotonic()
+    with tempfile.TemporaryDirectory(prefix="so-bench-") as work:
+        fragment = os.path.join(work, "fragment.json")
+        try:
+            done = runner([sys.executable, "-E", "-s", RUNNER, "--root", dest, "--out", fragment],
+                          capture_output=True, text=True, timeout=timeout, cwd=ROOT)
+            if done.returncode != 0:
+                entry["status"] = "run_checks.py exited %d: %s" % (done.returncode, tail(done.stderr))
+            else:
+                entry["findings"], entry["errors"] = summarise(load_json(fragment, "The checks' result"))
+                entry["status"] = "ok"
+        except subprocess.TimeoutExpired:
+            entry["status"] = "timed out after %d s" % timeout
+    entry["seconds"] = round(time.monotonic() - started, 1)
+    return entry
+
+
+def run(bench, repos, names=(), runner=subprocess.run, out=print, now=None, jobs=1, timeout=TIMEOUT):
+    """Run the checks on each repository, `jobs` of them at a time, and write the run in the corpus's order."""
     known = {repo["name"] for repo in repos}
     unknown = sorted(set(names) - known)
     if unknown:
         raise BenchError("not in corpus.json: " + ", ".join(unknown))
     now = now or datetime.datetime.now(datetime.timezone.utc)
     state = stillopen_state(bench, runner)
-    results, failed = {}, 0
-    for repo in repos:
-        name = repo["name"]
-        if names and name not in names:
-            continue
-        dest = os.path.join(bench, "repos", name)
-        entry = {"commit": repo["commit"], "set": repo["set"], "findings": [], "errors": []}
-        results[name] = entry
-        if not os.path.isdir(dest):
-            entry["status"] = "missing: fetch it first"
-        elif head_of(bench, dest, runner) != repo["commit"]:
-            entry["status"] = "not at the pinned commit"
-        else:
-            entry["clean"] = is_clean(bench, dest, runner)
-            started = time.monotonic()
-            with tempfile.TemporaryDirectory(prefix="so-bench-") as work:
-                fragment = os.path.join(work, "fragment.json")
-                try:
-                    done = runner([sys.executable, "-E", "-s", RUNNER, "--root", dest, "--out", fragment],
-                                  capture_output=True, text=True, timeout=TIMEOUT, cwd=ROOT)
-                    if done.returncode != 0:
-                        entry["status"] = "run_checks.py exited %d: %s" % (done.returncode, tail(done.stderr))
-                    else:
-                        entry["findings"], entry["errors"] = summarise(load_json(fragment, "The checks' result"))
-                        entry["status"] = "ok"
-                except subprocess.TimeoutExpired:
-                    entry["status"] = "timed out after %d s" % TIMEOUT
-            entry["seconds"] = round(time.monotonic() - started, 1)
-        failed += entry["status"] != "ok" or bool(entry["errors"])
-        out("%-50s %-8s %6s s  %3d findings  %s%s" % (
-            name, repo["set"], entry.get("seconds", "-"), len(entry["findings"]), entry["status"],
-            "" if entry.get("clean", True) else ", the clone has local changes"))
-        for error in entry["errors"]:
-            out("    check error: " + error)
+    chosen = [repo for repo in repos if not names or repo["name"] in names]
+    results, failed = {repo["name"]: None for repo in chosen}, 0
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
+        waiting = {pool.submit(run_one, bench, repo, runner, timeout): repo for repo in chosen}
+        for done in concurrent.futures.as_completed(waiting):
+            repo, entry = waiting[done], done.result()
+            results[repo["name"]] = entry
+            failed += entry["status"] != "ok" or bool(entry["errors"])
+            out("%-50s %-8s %6s s  %3d findings  %s%s" % (
+                repo["name"], repo["set"], entry.get("seconds", "-"), len(entry["findings"]), entry["status"],
+                "" if entry.get("clean", True) else ", the clone has local changes"))
+            for error in entry["errors"]:
+                out("    check error: " + error)
     stamp = now.strftime("%Y%m%dT%H%M%SZ")
     commit = (state["commit"] or "nogit")[:7] + ("-dirty" if state["dirty"] else "")
     path = os.path.join(bench, "runs", "%s-%s.json" % (stamp, commit))
@@ -490,6 +497,8 @@ def main(argv=None, out=print, runner=subprocess.run):
     commands.add_parser("fetch", parents=[common], help="clone every repository at its pinned commit")
     running = commands.add_parser("run", parents=[common], help="run the checks on every repository")
     running.add_argument("names", nargs="*", help="only these repositories")
+    running.add_argument("--jobs", type=int, default=1, help="repositories to check at a time (default 1)")
+    running.add_argument("--timeout", type=int, default=TIMEOUT, help="seconds each may take (default %d)" % TIMEOUT)
     scoring = commands.add_parser("score", parents=[common], help="compare a run with the labels")
     scoring.add_argument("run", nargs="?", help="the run file (default: the latest)")
     scoring.add_argument("--record", action="store_true", help="append the scores to history.jsonl")
@@ -509,7 +518,8 @@ def main(argv=None, out=print, runner=subprocess.run):
         if args.command == "fetch":
             return fetch(bench, load_corpus(bench), runner=runner, out=out)
         if args.command == "run":
-            return run(bench, load_corpus(bench), args.names, runner=runner, out=out)
+            return run(bench, load_corpus(bench), args.names, runner=runner, out=out, jobs=args.jobs,
+                       timeout=args.timeout)
         return score(bench, args.run, args.record, args.todo, out=out)
     except BenchError as exc:
         print("bench_checks: %s" % exc, file=sys.stderr)

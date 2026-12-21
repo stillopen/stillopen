@@ -39,7 +39,9 @@ _PY_BODY = {"request": ("json", "body", "get_json", "get_data", "data", "form", 
 _PY_CONSTRUCT = ("construct_event",)
 _TEST_PATH = re.compile(
     r"(?:^|/)(?:__tests__|__mocks__|tests?|specs?|e2e|cypress|playwright)/"
-    r"|\.(?:test|spec|e2e|cy)\.[cm]?[jt]sx?$|(?:^|/)test_[^/]*\.py$|_test\.py$|(?:^|/)conftest\.py$")
+    r"|\.(?:(?:client|server|unit|int|integration|e2e|component|api|browser)?test|spec|e2e|cy|stories|story)\.[cm]?[jt]sx?$"
+    r"|(?:^|/)(?:vitest|jest|playwright)[.-]setup\.[cm]?[jt]sx?$|(?:^|/)setupTests\.[jt]sx?$"
+    r"|(?:^|/)test_[^/]*\.py$|_test\.py$|(?:^|/)conftest\.py$")
 _CACHE = weakref.WeakKeyDictionary()
 _KEYWORDS = frozenset(("if", "for", "while", "switch", "catch", "function", "return", "with", "await", "typeof",
                        "new", "delete", "void", "yield", "super", "import"))
@@ -47,7 +49,8 @@ _MODIFIERS = frozenset(("async", "static", "public", "private", "protected", "ge
 
 
 def is_test(rel):
-    """True for test files and folders (__tests__, tests, e2e, *.test.ts, test_*.py and so on)."""
+    """True for test files and folders (__tests__, tests, e2e, *.test.ts, *.clienttest.tsx, test_*.py and so on), what
+    sets a test runner up (vitest.setup.ts), and component stories (*.stories.tsx), which no user is served."""
     return bool(_TEST_PATH.search(rel))
 
 

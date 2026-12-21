@@ -69,8 +69,10 @@ class RequestTest(unittest.TestCase):
 class FilesTest(unittest.TestCase):
     def test_test_files(self):
         tests = ["__tests__/hook.ts", "app/hook.test.tsx", "e2e/global-teardown.ts", "tests/test_hook.py",
-                 "billing/hook_test.py", "conftest.py", "src/webhook.spec.ts"]
-        code = ["app/api/stripe/route.ts", "services/billing/app/webhooks.py", "lib/latest.ts", "contest.py"]
+                 "billing/hook_test.py", "conftest.py", "src/webhook.spec.ts", "src/table.clienttest.tsx",
+                 "src/api.servertest.ts", "ui/button.stories.tsx", "vitest.setup.ts", "src/setupTests.ts"]
+        code = ["app/api/stripe/route.ts", "services/billing/app/webhooks.py", "lib/latest.ts", "contest.py",
+                "lib/api.latest.ts", "app/contest.tsx", "app/stories/page.tsx", "lib/setup.ts"]
         self.assertEqual([rel for rel in tests + code if events.is_test(rel)], tests)
 
     def test_unparsed_python_that_mentions_a_pattern(self):
