@@ -91,6 +91,7 @@ real formats (see `plant.py`), so the repository never holds a real-format secre
 | APP-001 | services/billing/app/usage.py | 10 | The free-export quota is counted in a module-level dict while gunicorn runs 4 workers | Counted in the database through an RPC |
 | APP-002 | services/billing/app/profile.py | 12 | Saves the profile body as it is, so a user can send `plan` with their display name | A model that accepts `display_name` only |
 | APP-003 | app/api/unsubscribe/route.ts | 7 | The unsubscribe link in every report email turns the emails off on a GET, so a link preview, a prefetch or another site's page that opens it unsubscribes the reader | The link opens a page whose button sends a POST |
+| PRIV-001 | components/SessionProvider.tsx | 16 | The auth listener records everyone who comes back as accepting the current terms and privacy policy, and the page that asks never appears | Only the button on that page records it |
 | MAIL-001 | dns: acme-insights.example | 1 | DMARC is `p=none` and SPF ends in `+all`, so mail sent as the app's address is delivered | `p=reject` and `-all` |
 | MAIL-002 | dns: status.acme-insights.example | 1 | `status` is a CNAME to an Azure app that was deleted, so anyone can create it and serve pages on the app's domain | The Azure app is still there |
 | MAIL-004 | dns: acme-insights.example | 1 | No CAA record on the domain or its hosts, so any certificate authority may issue for them | `0 issue "letsencrypt.org"` at the domain |

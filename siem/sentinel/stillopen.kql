@@ -255,6 +255,11 @@ StillopenEvents
 StillopenEvents
 | where stillopen_source =~ "app" and (event =~ "account_deleted" and (subscription_status in~ ("active", "trialing", "past_due")))
 
+// PRIV-001: Agreement recorded without the person acting
+// level medium; ATT&CK T1565.001; Sigma id ed97a7aa-8acf-5c40-9990-05b8eaeb2c77
+StillopenEvents
+| where stillopen_source =~ "app" and (event =~ "consent_recorded" and (trigger in~ ("auth_listener", "session_restored", "token_refresh", "app_start")))
+
 // PW-001: Premium field served to a free-plan account
 // level high; ATT&CK T1213; Sigma id 4f35c47d-f87f-58e9-b172-a4885e6bdb7e
 StillopenEvents

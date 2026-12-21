@@ -32,6 +32,7 @@ A check pairs a flaw with the evidence it needs and with how to detect it being 
 | CFG | website settings |
 | CI | build and deploy |
 | APP | how the app behaves |
+| PRIV | personal data and consent |
 | MAIL | email and domain |
 
 ### The files

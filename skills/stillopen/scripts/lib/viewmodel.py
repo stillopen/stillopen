@@ -16,7 +16,7 @@ AREAS = {
     "auth": "Logins and sessions", "payments": "Payments and checkout", "webhooks": "Messages from other services",
     "paywall": "Paid features", "database": "Your database", "secrets": "Secret keys", "config": "Website settings",
     "ci": "Build and deploy", "mail": "Email and domain", "native": "Mobile apps", "app": "How the app behaves",
-    "abuse": "Abuse and limits",
+    "abuse": "Abuse and limits", "privacy": "Personal data and consent",
 }
 # What someone could do, one phrase per area, for the plain lede.
 PHRASES = {
@@ -26,6 +26,7 @@ PHRASES = {
     "abuse": "run up your bills or flood your app", "ci": "change your code without review",
     "config": "use your site from other sites", "app": "repeat what should happen once",
     "mail": "send email that looks like it came from you", "native": "change how your mobile app behaves",
+    "privacy": "see or misuse people's personal data",
 }
 # How sure a finding is, in words: what its evidence supports, never more.
 SURE = {"high": "Strong evidence", "medium": "Likely", "low": "Possible"}

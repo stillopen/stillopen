@@ -563,7 +563,7 @@ class _Scan:
             if age is None:
                 continue
             stop = match.get(close + 1, close + 1) if jslex.is_punct(tokens[close + 1], "{") \
-                else events.statement_end(tokens, match, close + 1)
+                else events.statement_end(tokens, match, close + 1) - 1
             back = next((j for j in range(close + 1, min(stop + 1, end)) if tokens[j].value in ("return", "throw")), None)
             if back is None:
                 continue

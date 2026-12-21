@@ -36,6 +36,11 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   plan has none, `snapshot.py` records that, and an unprotected default branch is reported with a way to guard the
   deploy without a paid plan; before, it was "could not check". An open branch whose pushes a workflow deploys to
   production is medium, not low.
+- **PRIV-001, consent recorded without the person agreeing**, in a new area, personal data and consent: agreement to
+  terms or a privacy policy recorded by code that runs on its own (an auth listener, an effect when a page opens,
+  NextAuth's hooks, a route that ends a sign-in) with the app's current versions; a new version written over the record
+  of the old one; and a failed record, or a failed lookup, answered as done. Planted in the demo app, fixed in its
+  twin, with its Sigma rule. The catalogue is 59 checks and 207 Sigma rules.
 
 ### Fixed
 

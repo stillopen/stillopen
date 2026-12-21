@@ -63,7 +63,7 @@ NOT_FOUND_PAGE = "The deployment could not be found on Vercel.\n\nDEPLOYMENT_NOT
 # row-level security off and report previews an always-true policy for anon; in both, published previews
 # are public on purpose. Row-level security hides the rest.
 SUPABASE_TABLES = ("profiles", "reports", "report_previews", "receipts", "subscriptions", "processed_events",
-                   "support_notes", "team_notes")
+                   "support_notes", "team_notes", "terms_acceptances")
 OPEN_ROWS = {"reports": 3, "report_previews": 2}
 PUBLIC_ROWS = {"report_previews": 2}
 

@@ -328,6 +328,7 @@ class StorageTest(unittest.TestCase):
             "a clock set back": "if (Date.now() < saved.ts) return null;",
             "a clock set back, by its age": "if (Date.now() - saved.ts < 0) return null;",
             "no time limit": "if (!saved) return null;",
+            "refreshed, not left": "if (Date.now() - saved.ts > HOUR) refresh();",
         }
         for name, test in cases.items():
             with self.subTest(name):

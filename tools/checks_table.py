@@ -25,7 +25,7 @@ LABELS = {
     "auth": "Authentication and sessions", "payments": "Payments and checkout", "webhooks": "Webhooks",
     "paywall": "Paywall and access control", "database": "Database and row-level security", "secrets": "Secrets",
     "config": "Web configuration", "ci": "CI/CD", "mail": "Email and DNS", "native": "Mobile apps",
-    "app": "Application logic", "abuse": "Rate limiting and abuse",
+    "app": "Application logic", "abuse": "Rate limiting and abuse", "privacy": "Personal data and consent",
 }
 
 

@@ -1,0 +1,35 @@
+{
+  "match": [
+    {
+      "event": "consent_recorded",
+      "terms_version": "2026-12",
+      "time": "2026-12-02T15:10:00Z",
+      "trigger": "auth_listener",
+      "user_id": "user-1001"
+    },
+    {
+      "event": "consent_recorded",
+      "terms_version": "2026-12",
+      "time": "2026-12-02T15:11:00Z",
+      "trigger": "token_refresh",
+      "user_id": "user-1002"
+    }
+  ],
+  "no_match": [
+    {
+      "event": "consent_recorded",
+      "terms_version": "2026-12",
+      "time": "2026-12-02T15:12:00Z",
+      "trigger": "terms_page",
+      "user_id": "user-1003"
+    },
+    {
+      "event": "session_started",
+      "time": "2026-12-02T15:13:00Z",
+      "trigger": "auth_listener",
+      "user_id": "user-1004"
+    }
+  ],
+  "placeholders": {},
+  "source": "app"
+}

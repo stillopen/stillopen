@@ -222,7 +222,7 @@ class P03Test(unittest.TestCase):
         found, fragment, site, _run = run_p02("vulnerable", probes=("p03",))
         self.assertEqual([request[:2] for request in site.requests][:2],
                          [("HEAD", "/rest/v1/profiles?select=*&limit=0"), ("HEAD", "/rest/v1/reports?select=*&limit=0")])
-        self.assertEqual(len(site.requests), 11, "8 tables from the migrations, 3 more the billing service reads")
+        self.assertEqual(len(site.requests), 12, "9 tables from the migrations, 3 more the billing service reads")
         result = found["DB-001"]
         self.assertEqual(result["outcome"], "failed")
         self.assertEqual(sorted((made["files"][0]["path"], made["files"][0]["line"]) for made in result["findings"]),
@@ -233,8 +233,8 @@ class P03Test(unittest.TestCase):
                                               "where its row-level security is off.")
         self.assertEqual(reports["files"][1]["snippet"], "HTTP 206\nContent-Range: */3")
         self.assertIn("readable by anyone and left open by the migrations: reports, report_previews", result["reason"])
-        self.assertIn("no rows shown: profiles, receipts, subscriptions, processed_events, support_notes, team_notes "
-                      "(empty, or row-level security hides them; zero proves nothing)", result["reason"])
+        self.assertIn("no rows shown: profiles, receipts, subscriptions, processed_events, support_notes, team_notes, "
+                      "terms_acceptances (empty, or row-level security hides them; zero proves nothing)", result["reason"])
         self.assertIn("not exposed: coupons, credits, invoices", result["reason"])
         self.assertNotIn(ANON, json.dumps(fragment))
 
