@@ -1,0 +1,41 @@
+{
+  "match": [
+    {
+      "event": "dependency_alert_opened",
+      "package": "next",
+      "scope": "runtime",
+      "severity": "critical",
+      "time": "2026-12-02T16:10:00Z"
+    },
+    {
+      "enabled": false,
+      "event": "repo_setting_changed",
+      "setting": "dependabot_alerts",
+      "time": "2026-12-02T16:11:00Z"
+    }
+  ],
+  "no_match": [
+    {
+      "event": "dependency_alert_opened",
+      "package": "@babel/helpers",
+      "scope": "development",
+      "severity": "high",
+      "time": "2026-12-02T16:12:00Z"
+    },
+    {
+      "event": "dependency_alert_opened",
+      "package": "next",
+      "scope": "runtime",
+      "severity": "medium",
+      "time": "2026-12-02T16:13:00Z"
+    },
+    {
+      "enabled": true,
+      "event": "repo_setting_changed",
+      "setting": "dependabot_alerts",
+      "time": "2026-12-02T16:14:00Z"
+    }
+  ],
+  "placeholders": {},
+  "source": "app"
+}

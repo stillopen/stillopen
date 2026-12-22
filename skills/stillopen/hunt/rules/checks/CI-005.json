@@ -1,0 +1,32 @@
+{
+  "match": [
+    {
+      "event": "test_skipped",
+      "name": "webhook refuses a bad signature",
+      "run": "ci-101",
+      "time": "2026-12-02T16:10:00Z"
+    },
+    {
+      "event": "test_skipped",
+      "name": "Rate limits: blocks the sixth sign-in",
+      "run": "ci-101",
+      "time": "2026-12-02T16:11:00Z"
+    }
+  ],
+  "no_match": [
+    {
+      "event": "test_skipped",
+      "name": "renders the pricing table on Windows",
+      "run": "ci-101",
+      "time": "2026-12-02T16:12:00Z"
+    },
+    {
+      "event": "test_passed",
+      "name": "webhook refuses a bad signature",
+      "run": "ci-102",
+      "time": "2026-12-02T16:13:00Z"
+    }
+  ],
+  "placeholders": {},
+  "source": "app"
+}

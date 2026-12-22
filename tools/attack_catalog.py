@@ -51,6 +51,7 @@ TECHNIQUES = {
     "T1136.003": ("Cloud Account", ("persistence",)),
     "T1190": ("Exploit Public-Facing Application", ("initial-access",)),
     "T1195": ("Supply Chain Compromise", ("initial-access",)),
+    "T1195.001": ("Compromise Software Dependencies and Development Tools", ("initial-access",)),
     "T1195.002": ("Compromise Software Supply Chain", ("initial-access",)),
     "T1213": ("Data from Information Repositories", ("collection",)),
     "T1213.003": ("Code Repositories", ("collection",)),

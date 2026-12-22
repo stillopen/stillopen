@@ -55,6 +55,7 @@ real formats (see `plant.py`), so the repository never holds a real-format secre
 | AUTH-010 | supabase/migrations/20260401090000_team_notes.sql | 11 | Anonymous sign-ins are on, and `for select to authenticated using (true)` lets any anonymous visitor read every team's notes | Members read their own notes; anonymous sign-ins off |
 | AUTH-011 | app/api/mcp/route.ts | 32 | The reports agent's MCP server is wrapped in `withMcpAuth` with `requiredScopes` but not `required: true`, so a request with no key runs its tools | `required: true` |
 | AUTH-012 | services/billing/app/plan.py | 19 | Any error while checking who is calling, an outage of Supabase too, is answered 401 and counted as a failed attempt | An outage is answered 503; only a refused token counts |
+| AUTH-013 | lib/sessionRecovery.ts | 7 | When refreshing a tab's session fails, the app signs the person out with the default scope, which ends their sessions on every device | It signs out this device only |
 | SEC-002 | scripts/backfill-plans.ts | 3 | A one-off script falls back to a service-role key written into it | The script reads the key from the environment only |
 | SEC-002 | .github/workflows/nightly-backfill.yml | 7 | The service-role key is set for every step, including a Slack action | Set only on the step that runs the script |
 | SEC-003 | .gitleaks.toml | 9 | The allowlist entry `\.env` hides the committed `.env` from gitleaks | Only `^docs/` is allowed |
@@ -69,6 +70,10 @@ real formats (see `plant.py`), so the repository never holds a real-format secre
 | CI-004 | github: security_and_analysis.secret_scanning | 1 | Secret scanning is off | On |
 | CI-004 | github: security_and_analysis.secret_scanning_push_protection | 1 | Push protection is off | On |
 | CI-004 | github: branches.main | 1 | `main` has no branch protection and no active rules | A ruleset requires pull requests and blocks force pushes |
+| CI-005 | services/billing/tests/test_webhook_signature.py | 10 | The test that a forged Stripe signature is refused is skipped unless `STRIPE_WEBHOOK_SECRET` is set, and no workflow sets it | The test sets a value of its own |
+| CI-006 | github: dependabot alert next | 1 | GitHub has a critical open alert for `next` (CVE-2025-29927), which ships with the app | No open alerts |
+| CI-006 | github: dependabot alert @babel/helpers | 1 | A moderate alert for `@babel/helpers`, which only builds the app, so low | No open alerts |
+| CI-007 | audit-ci.jsonc | 6 | The audit accepts `GHSA-968p-4wvh-cqc8` with no expiry | Accepted until a date, with a note |
 | CFG-001 | services/billing/app/main.py | 9 | `CORSMiddleware` with `allow_origins=["*"]` and `allow_credentials=True`, so the billing API sends back any origin | Only the app's origin is allowed |
 | CFG-003 | next.config.js | 4 | `productionBrowserSourceMaps: true`, so the live site serves its source maps | Source maps stay off |
 | CFG-004 | app/api/export/route.ts | 19 | A failed export answers with the error's message and stack | The error is logged and the answer says only that the export failed |

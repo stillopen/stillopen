@@ -52,7 +52,15 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   addresses, phone numbers and names in log lines (one finding for a project; fields the project's own logger hides do
   not count); and private messages, replies and tickets put in push notifications. What a request carries is followed
   through local names and the project's own functions, in JavaScript, TypeScript and Python (`lib/payloads.py`). Each is
-  planted in the demo app and fixed in its twin, with its Sigma rule. The catalogue is 66 checks and 214 Sigma rules.
+  planted in the demo app and fixed in its twin, with its Sigma rule.
+- **CI-005, CI-006, CI-007 and AUTH-013: tests, dependencies and sign-out.** A test of a security control that never runs
+  in CI, skipped every time or by an environment variable for every value the project's CI files give it; open
+  Dependabot alerts, one finding for each package, read by a new GitHub snapshot operation (`dependabot_alerts`), and a
+  repository where GitHub says they are off; a build that installs with a command that may resolve versions the
+  committed lockfile does not hold, and audit exceptions with no expiry or review date; and a sign-out with
+  supabase-js's default global scope that the app makes on its own when a session fails, which ends the person's
+  sessions on every device. A sign-out from a button is not a finding: the check's note names those places. Each is
+  planted in the demo app and fixed in its twin, with its Sigma rule. The catalogue is 70 checks and 218 Sigma rules.
 
 ### Fixed
 

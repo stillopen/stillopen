@@ -22,10 +22,14 @@ A setting an object reports as null is left out, so the check says it could not 
 rather than reading null as off. references/snapshots.md gives the command for each
 operation.
 
-A provider's error stops the run too, with one exception that is an answer: GitHub
+A provider's error stops the run too, with two exceptions that are answers: GitHub
 refusing a branch's rules because the plan has none for a private repository ("Upgrade to
-GitHub Pro or make this repository public ..."). No rule can apply there, so that is
-recorded (items.branch_rules_unavailable: "plan") in place of the rules.
+GitHub Pro or make this repository public ..."), where no rule can apply, recorded as
+items.branch_rules_unavailable: "plan" in place of the rules; and GitHub saying Dependabot
+alerts are disabled for the repository, recorded as items.dependabot_alerts_unavailable: "off".
+
+A list read one page at a time is refused when the page is full, since there may be more;
+gh api --paginate --slurp gives every page, and is read whole.
 
 DNS answers come one JSON object a line, as dnslookup.py prints them, and each is kept as its
 name, type, status and records (lib.doh.answer), whichever resolver gave it.
@@ -55,14 +59,30 @@ from lib import context, doh, jsonio, outfile, redact
 # expect: {field: value} every row must carry, read but not kept, so one query's rows cannot pass for another's.
 # complete: the answer must say that row-level security hid nothing from the role that read it.
 # lines: the input is one JSON object a line. convert: a function that turns each row into the shape kept.
+# page: the most rows one call returns; a full page may not be the last, so it is refused.
 Operation = collections.namedtuple("Operation", "path shape fields required partition defaults expect complete "
-                                                "lines convert")
+                                                "lines convert page")
 
 
 def _op(path, shape, fields=None, required=(), partition=None, defaults=None, expect=None, complete=False,
-        lines=False, convert=None):
+        lines=False, convert=None, page=None):
     return Operation(path, shape, fields or {}, required, partition, defaults or {}, expect or {}, complete, lines,
-                     convert)
+                     convert, page)
+
+
+def _alert_row(row):
+    """A Dependabot alert, kept as the package, where it is declared, its scope, how severe it is, the advisory and the
+    first version that fixes it."""
+    def at(*keys):
+        value = row
+        for key in keys:
+            value = value.get(key) if isinstance(value, dict) else None
+        return value
+    return {"state": row.get("state"), "package": at("dependency", "package", "name"),
+            "ecosystem": at("dependency", "package", "ecosystem"), "manifest": at("dependency", "manifest_path"),
+            "scope": at("dependency", "scope"), "severity": at("security_advisory", "severity"),
+            "ghsa": at("security_advisory", "ghsa_id"), "cve": at("security_advisory", "cve_id"),
+            "fixed": at("security_vulnerability", "first_patched_version", "identifier")}
 
 
 def _dns_row(row):
@@ -128,6 +148,11 @@ OPERATIONS = {
     ("github", "branch_rules"): _op(
         ("branch_rules",), "rows", {"type": STR, "ruleset_source_type": STR + OR_NULL, "ruleset_id": (int,) + OR_NULL},
         ("type",)),
+    ("github", "dependabot_alerts"): _op(
+        ("dependabot_alerts",), "rows",
+        {"package": STR, "ecosystem": STR + OR_NULL, "manifest": STR + OR_NULL, "scope": STR + OR_NULL, "severity": STR,
+         "ghsa": STR + OR_NULL, "cve": STR + OR_NULL, "fixed": STR + OR_NULL},
+        ("package", "severity"), expect={"state": "open"}, convert=_alert_row, page=100),
     ("dns", "answers"): _op(
         ("answers",), "rows", {"name": STR, "type": STR, "status": INT, "answer": LIST},
         ("name", "type", "status", "answer"), lines=True, convert=_dns_row),
@@ -141,14 +166,19 @@ NESTED = {
 # Fields that hold URLs, or comma-separated lists of them.
 URL_FIELDS = frozenset(("site_url", "uri_allow_list", "url"))
 # Errors that answer the question an operation asks, instead of failing to: {(provider, operation): (the whole
-# message, the field under items that records it, its value)}. The message is matched narrowly: a permission error, a
-# missing repository or any other wording stays an error. Rulesets and protected branches on a private repository need
-# GitHub Pro, Team or Enterprise Cloud (docs.github.com, "About rulesets" and "About protected branches").
+# message, the field under items that records it, its value, what the command prints)}. The message is matched
+# narrowly: a permission error, a missing repository or any other wording stays an error. Rulesets and protected
+# branches on a private repository need GitHub Pro, Team or Enterprise Cloud (docs.github.com, "About rulesets" and
+# "About protected branches").
 REFUSALS = {
     ("github", "branch_rules"): (
         re.compile(r"Upgrade to GitHub (?:Pro|Team|Enterprise)(?: Cloud)? or make this repository public"
                    r"(?: to enable this feature)?\.?", re.I),
-        "branch_rules_unavailable", "plan"),
+        "branch_rules_unavailable", "plan", "the provider says this plan does not offer them"),
+    # Alerts that are off are an answer too: nothing tells the owner about a vulnerable dependency.
+    ("github", "dependabot_alerts"): (
+        re.compile(r"Dependabot alerts are disabled for this repository\.?", re.I), "dependabot_alerts_unavailable", "off",
+        "GitHub says Dependabot alerts are off for this repository"),
 }
 PROVIDERS = sorted({provider for provider, _operation in OPERATIONS})
 _ENVELOPES = ("data", "rows", "result")
@@ -413,6 +443,12 @@ def extract(provider, operation, data):
     if spec.complete and "complete" not in seen:
         raise BadInput("The %s answer does not say whether row-level security hid rows. Use the query in "
                        "queries/supabase/%s.sql." % (label, operation))
+    slurped = spec.page is not None and isinstance(data, list) and bool(data) and all(isinstance(item, list) for item in data)
+    if slurped:             # gh api --paginate --slurp: every page, each a list
+        rows = [row for page in data for row in page]
+    if spec.page is not None and not slurped and len(rows) >= spec.page:
+        raise BadInput("The answer holds %d rows, a full page, so there may be more. Read them with --paginate and "
+                       "--slurp, as references/snapshots.md shows." % len(rows))
     kept = []
     for index, row in enumerate(rows):
         if not isinstance(row, dict):
@@ -471,7 +507,7 @@ def apply(snapshot, provider, operation, value, source, collected_at):
             items[key] = {}
         items = items[key]
     if (provider, operation) in REFUSALS:
-        _message, field, mark = REFUSALS[(provider, operation)]
+        _message, field, mark, _said = REFUSALS[(provider, operation)]
         if value is None:
             items.pop(spec.path[-1], None)
             items[field] = mark
@@ -612,8 +648,8 @@ def main(argv=None):
         print("Nothing written: the input is nested too deeply to be a provider's answer.", file=sys.stderr)
         return 2
     if refused:
-        print("%s %s: the provider says this plan does not offer them, recorded in %s" % (
-            args.provider, args.operation, path))
+        print("%s %s: %s, recorded in %s" % (args.provider, args.operation, REFUSALS[(args.provider, args.operation)][3],
+                                             path))
         return 0
     count = len(value) if isinstance(value, list) else len(value.keys())
     print("%s %s: kept %d %s in %s" % (args.provider, args.operation, count,

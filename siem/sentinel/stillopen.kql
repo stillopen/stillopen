@@ -132,6 +132,11 @@ StillopenEvents
 StillopenEvents
 | where stillopen_source =~ "app" and (event =~ "request_refused" and (status in (401, 403)) and upstream_status >= 500)
 
+// AUTH-013: Every session ended after one session failed
+// level low; ATT&CK T1531; Sigma id ca9e7df7-be89-5cc9-8ea2-2b17fc55b0b1
+StillopenEvents
+| where stillopen_source =~ "app" and (event =~ "signed_out" and scope =~ "global" and (trigger in~ ("refresh_failed", "session_error", "auth_listener")))
+
 // CFG-001: Credentialed cross-origin request from an unknown origin
 // level high; ATT&CK T1213; Sigma id b5b041f4-761d-570e-9858-05c6923466eb
 StillopenEvents
@@ -179,6 +184,21 @@ StillopenEvents
 // level medium; ATT&CK T1685; Sigma id f547d69e-2713-55d8-8f35-1ef4cc9bf06c
 StillopenEvents
 | where stillopen_source =~ "app" and (event =~ "repo_setting_changed" and (setting in~ ("secret_scanning", "secret_scanning_push_protection", "branch_protection")) and enabled == false)
+
+// CI-005: Security test skipped in CI
+// level medium; Sigma id 3b62c1e4-9eb1-5eee-af8b-861319804234
+StillopenEvents
+| where stillopen_source =~ "app" and (event =~ "test_skipped" and name matches regex "(?i)auth|access|permission|webhook|signature|rate.?limit|tenant|redact|paywall|entitlement|csrf|session|sso|scim")
+
+// CI-006: Known-vulnerable dependency reported, or alerts turned off
+// level high; ATT&CK T1195.001; Sigma id bd63f31b-026f-5173-9cec-d433baf34d5f
+StillopenEvents
+| where stillopen_source =~ "app" and ((event =~ "dependency_alert_opened" and (severity in~ ("critical", "high")) and scope =~ "runtime") or (event =~ "repo_setting_changed" and setting =~ "dependabot_alerts" and enabled == false))
+
+// CI-007: Build installed versions the lockfile does not hold
+// level low; ATT&CK T1195.001; Sigma id 1e73b2b1-9fd0-50de-a689-e60cb5278cac
+StillopenEvents
+| where stillopen_source =~ "app" and (event =~ "dependencies_installed" and lockfile_changed == true)
 
 // DB-001: Anonymous REST access to a private Supabase table
 // level high; ATT&CK T1213; Sigma id 2973e6a2-22b0-5e85-9ae0-cae21fd59d96

@@ -66,6 +66,13 @@ def vendor_outputs():
     outputs[("github", "default_branch")] = dict(github["default_branch"], commit={"sha": "0" * 40},
                                                  protection={"enabled": False})
     outputs[("github", "branch_rules")] = github["branch_rules"]
+    outputs[("github", "dependabot_alerts")] = [
+        {"number": n, "state": "open", "html_url": "https://github.example/alerts/%d" % n,
+         "dependency": {"package": {"ecosystem": row["ecosystem"], "name": row["package"]}, "manifest_path": row["manifest"],
+                        "scope": row["scope"], "relationship": "direct"},
+         "security_advisory": {"ghsa_id": row["ghsa"], "cve_id": row["cve"], "severity": row["severity"], "summary": "x"},
+         "security_vulnerability": {"severity": row["severity"], "first_patched_version": {"identifier": row["fixed"]}}}
+        for n, row in enumerate(github["dependabot_alerts"], 1)]
     outputs[("dns", "answers")] = "".join(json.dumps(mock_dns.shaped(mock_dns.ZONES["vulnerable"], row["name"],
                                                                      row["type"], "google")) + "\n"
                                           for row in recorded("dns")["answers"])

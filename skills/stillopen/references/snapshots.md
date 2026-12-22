@@ -1,6 +1,6 @@
 # Reading provider settings
 
-Fifteen checks read how the user's providers and domain are set up:
+Sixteen checks read how the user's providers and domain are set up:
 
 | Provider | Operations | Checks |
 |---|---|---|
@@ -8,7 +8,7 @@ Fifteen checks read how the user's providers and domain are set up:
 | Supabase | `tables`, `policies`, `update_columns`, `functions`, `buckets`, `storage_policies`, `migrations` | DB-002, DB-003, DB-005, DB-006, and AUTH-010 when the project has no migrations |
 | Stripe | `webhook_endpoints_live`, `webhook_endpoints_test` | WH-008 |
 | Vercel | `project` | CFG-005 |
-| GitHub | `repository`, `default_branch`, `branch_rules` | CI-004 |
+| GitHub | `repository`, `default_branch`, `branch_rules`, `dependabot_alerts` | CI-004, CI-006 |
 | DNS | `answers` | MAIL-001, MAIL-002, MAIL-004 |
 
 Without a provider's settings these checks report that they could not check, and the audit says so. That is a valid result; do not guess settings.
@@ -94,7 +94,10 @@ Do not use `vercel curl`: it requests the deployment, not the settings, and it c
 gh api "repos/{owner}/{repo}" | SNAP github repository
 gh api "repos/{owner}/{repo}/branches/<default branch>" | SNAP github default_branch
 gh api "repos/{owner}/{repo}/rules/branches/<default branch>?per_page=100" | SNAP github branch_rules
+gh api "repos/{owner}/{repo}/dependabot/alerts?state=open&per_page=100" | SNAP github dependabot_alerts
 ```
+
+Dependabot alerts need a classic token with the `security_events` or `repo` scope, or a fine-grained token with Dependabot alerts read access; `gh auth refresh -s security_events` adds the scope. Each alert keeps only its package, manifest, scope, severity, advisory and fixed version. A full page of 100 is refused, since there may be more: then read them all with `gh api --paginate --slurp "repos/{owner}/{repo}/dependabot/alerts?state=open&per_page=100"`. When GitHub says Dependabot alerts are disabled for the repository, that is recorded, and CI-006 reports it.
 
 GitHub returns the secret scanning settings only to repository admins, and to owners and security managers of the organisation that owns the repository, and only where the plan offers them. When they are missing, CI-004 says it could not check them.
 

@@ -81,6 +81,10 @@ from stillopen-* metadata _id, _index, _version | where stillopen_source=="supab
 // level medium; Sigma id 0261f1b3-5488-5091-8a06-2d8ecb293139
 from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="request_refused" and (status in (401, 403)) and upstream_status>=500
 
+// AUTH-013: Every session ended after one session failed
+// level low; ATT&CK T1531; Sigma id ca9e7df7-be89-5cc9-8ea2-2b17fc55b0b1
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="signed_out" and scope=="global" and (trigger in ("refresh_failed", "session_error", "auth_listener"))
+
 // CFG-002: Framing or script blocked by the content security policy
 // level medium; ATT&CK T1059.007; Sigma id c7a879d4-c0d2-574e-b0ff-f484bde9dc48
 from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="csp_violation" and (effective_directive in ("frame-ancestors", "script-src", "script-src-elem"))
@@ -114,6 +118,18 @@ from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" 
 // CI-004: Repository protection turned off
 // level medium; ATT&CK T1685; Sigma id f547d69e-2713-55d8-8f35-1ef4cc9bf06c
 from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="repo_setting_changed" and (setting in ("secret_scanning", "secret_scanning_push_protection", "branch_protection")) and enabled==false
+
+// CI-005: Security test skipped in CI
+// level medium; Sigma id 3b62c1e4-9eb1-5eee-af8b-861319804234
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="test_skipped" and name rlike "(.*([aA][uU][tT][hH]).*)|(.*([aA][cC][cC][eE][sS][sS]).*)|(.*([pP][eE][rR][mM][iI][sS][sS][iI][oO][nN]).*)|(.*([wW][eE][bB][hH][oO][oO][kK]).*)|(.*([sS][iI][gG][nN][aA][tT][uU][rR][eE]).*)|(.*([rR][aA][tT][eE].?[lL][iI][mM][iI][tT]).*)|(.*([tT][eE][nN][aA][nN][tT]).*)|(.*([rR][eE][dD][aA][cC][tT]).*)|(.*([pP][aA][yY][wW][aA][lL][lL]).*)|(.*([eE][nN][tT][iI][tT][lL][eE][mM][eE][nN][tT]).*)|(.*([cC][sS][rR][fF]).*)|(.*([sS][eE][sS][sS][iI][oO][nN]).*)|(.*([sS][sS][oO]).*)|(.*([sS][cC][iI][mM]).*)"
+
+// CI-006: Known-vulnerable dependency reported, or alerts turned off
+// level high; ATT&CK T1195.001; Sigma id bd63f31b-026f-5173-9cec-d433baf34d5f
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and (event=="dependency_alert_opened" and (severity in ("critical", "high")) and scope=="runtime" or event=="repo_setting_changed" and setting=="dependabot_alerts" and enabled==false)
+
+// CI-007: Build installed versions the lockfile does not hold
+// level low; ATT&CK T1195.001; Sigma id 1e73b2b1-9fd0-50de-a689-e60cb5278cac
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="dependencies_installed" and lockfile_changed==true
 
 // DB-002: Anonymous write through the Supabase REST API
 // level high; ATT&CK T1565.001; Sigma id f0688bb2-b028-535f-b96a-488228da066a

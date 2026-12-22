@@ -61,7 +61,7 @@ class AuditTest(unittest.TestCase):
         self.assertRegex(lines[0], r"^\d+ problems found by \d+ checks \(\d+ critical, .*\)\.$")
         for line in lines[1:4]:
             self.assertRegex(line, r"^- \[(critical|high)\] .+ \([A-Z]+-\d{3}, [^ )]+:\d+\)$")
-        self.assertIn("Could not check 13:", printed)
+        self.assertIn("Could not check 14:", printed)
         self.assertRegex(printed, r"\n  PW-001: .{10,}\n")
         self.assertRegex(printed, r"\n  AUTH-002: No Supabase snapshot was collected")
         self.assertNotIn("Provider settings", printed)

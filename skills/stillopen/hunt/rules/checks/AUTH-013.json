@@ -1,0 +1,29 @@
+{
+  "match": [
+    {
+      "event": "signed_out",
+      "scope": "global",
+      "time": "2026-12-02T16:10:00Z",
+      "trigger": "refresh_failed",
+      "user_id": "user-1001"
+    }
+  ],
+  "no_match": [
+    {
+      "event": "signed_out",
+      "scope": "local",
+      "time": "2026-12-02T16:11:00Z",
+      "trigger": "refresh_failed",
+      "user_id": "user-1002"
+    },
+    {
+      "event": "signed_out",
+      "scope": "global",
+      "time": "2026-12-02T16:12:00Z",
+      "trigger": "button",
+      "user_id": "user-1003"
+    }
+  ],
+  "placeholders": {},
+  "source": "app"
+}
