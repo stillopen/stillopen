@@ -1,12 +1,12 @@
 # stillopen's rules in a SIEM
 
-Written by `tools/siem_queries.py` from the same 220 Sigma rules the hunt runs; do not edit by hand.
+Written by `tools/siem_queries.py` from the same 223 Sigma rules the hunt runs; do not edit by hand.
 
 | SIEM | File | Rules |
 |---|---|---|
-| Splunk | [splunk/savedsearches.conf](splunk/savedsearches.conf) | 219 of 220 |
-| Microsoft Sentinel | [sentinel/stillopen.kql](sentinel/stillopen.kql) | 217 of 220 |
-| Elastic | [elastic/stillopen.esql](elastic/stillopen.esql) | 162 of 220 |
+| Splunk | [splunk/savedsearches.conf](splunk/savedsearches.conf) | 222 of 223 |
+| Microsoft Sentinel | [sentinel/stillopen.kql](sentinel/stillopen.kql) | 220 of 223 |
+| Elastic | [elastic/stillopen.esql](elastic/stillopen.esql) | 165 of 223 |
 
 ## Getting the events in
 

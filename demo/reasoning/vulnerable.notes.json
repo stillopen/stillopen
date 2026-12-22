@@ -1,5 +1,5 @@
 {
-  "checked": ["PW-001"],
+  "checked": ["PW-001", "PW-012", "PRIV-006", "PRIV-007"],
   "notes": [
     {
       "check_id": "PW-001",
@@ -30,6 +30,86 @@
       ],
       "fix_explanation": "Decide on the server: send the forecast only when the plan is pro, and let the card show the upgrade prompt when it is missing.",
       "fix_diff": "--- a/app/api/dashboard/route.ts\n+++ b/app/api/dashboard/route.ts\n@@ -16,5 +16,5 @@\n   return NextResponse.json({\n     plan: user.plan,\n     headline: latest?.title ?? \"\",\n-    forecast: latest?.body ?? null,\n+    forecast: user.plan === \"pro\" ? latest?.body ?? null : null,\n   });"
+    },
+    {
+      "check_id": "PW-012",
+      "confidence": "high",
+      "files": [
+        {"path": "components/ProBadge.tsx", "line": 7, "expect": "profile.plan === \"pro\""},
+        {"path": "lib/accessLevel.ts", "line": 7, "expect": "subscription.status !== \"active\""}
+      ],
+      "headline": "A lapsed customer still sees the Pro reports link",
+      "risk": "The server stops Pro access when a subscription lapses, but the dashboard decides from the plan column alone, so lapsed customers see Pro links whose pages all refuse them.",
+      "should": "The dashboard shows Pro only when the server's access level, which also reads the subscription, says pro.",
+      "actually": "ProBadge decides Pro from profile.plan alone, while accessLevel on the server also needs an active subscription whose period has not ended.",
+      "exploit_path": [
+        "A customer's subscription is canceled or its period ends, and profiles.plan still says pro.",
+        "The dashboard reads profile.plan and shows the Pro reports link.",
+        "accessLevel on the server answers free, so every Pro request is refused.",
+        "The customer sees a broken product, or is told to buy what the screen says they have."
+      ],
+      "broken_step": 2,
+      "impact": "Customers whose subscription lapsed see paid screens that do not work, and support hears about it as a bug.",
+      "severity": "low",
+      "trace": [
+        {"kind": "entry", "text": "The server works out access from the plan, the subscription's status and its period end", "path": "lib/accessLevel.ts", "line": 7, "expect": "subscription.status !== \"active\""},
+        {"kind": "flaw", "text": "The dashboard decides Pro from the plan column alone", "path": "components/ProBadge.tsx", "line": 7, "expect": "profile.plan === \"pro\""},
+        {"kind": "impact", "text": "A lapsed customer is shown Pro links whose requests are all refused"}
+      ],
+      "fix_explanation": "Send the access level the server works out to the page, and let the badge read it, not the plan column.",
+      "fix_prompt": "Fix {check_id}: in {path}, decide Pro from the access level the server works out with accessLevel, passed to the component, instead of profile.plan."
+    },
+    {
+      "check_id": "PRIV-006",
+      "confidence": "high",
+      "files": [
+        {"path": "app/privacy/page.tsx", "line": 6, "expect": "Every identifier we send is hashed first"},
+        {"path": "services/billing/app/ads.py", "line": 21, "expect": "\"event_id\": f\"purchase-{user.id}\""}
+      ],
+      "headline": "The privacy page says identifiers are hashed, and one is not",
+      "risk": "Your privacy page promises that every identifier sent to the ad platform is hashed, but the purchase event carries the customer's id as it is.",
+      "should": "What the privacy page says about data sent to partners is what the code sends.",
+      "actually": "The privacy page says every identifier sent to the advertising partner is hashed, and report_purchase sends the user id raw inside the event id.",
+      "exploit_path": [
+        "A customer reads the privacy page and trusts that the ad platform cannot tell who they are.",
+        "report_purchase sends the event id purchase-<user id>, the id as it is, beside its hash.",
+        "The ad platform pairs the raw id with the hash and can follow the customer."
+      ],
+      "broken_step": 2,
+      "impact": "The privacy page makes a promise the code does not keep, which a customer or a regulator can check.",
+      "trace": [
+        {"kind": "entry", "text": "The privacy page promises every identifier is hashed", "path": "app/privacy/page.tsx", "line": 6, "expect": "Every identifier we send is hashed first"},
+        {"kind": "flaw", "text": "The purchase event carries the user id as it is", "path": "services/billing/app/ads.py", "line": 21, "expect": "\"event_id\": f\"purchase-{user.id}\""},
+        {"kind": "impact", "text": "The page says one thing and the code does another"}
+      ],
+      "fix_explanation": "Hash the event id too, as PRIV-003 says, so the page is true; or change the page.",
+      "fix_prompt": "Fix {check_id}: make the code keep the promise in app/privacy/page.tsx: build the event id in {path} from the hash of the user id."
+    },
+    {
+      "check_id": "PRIV-007",
+      "confidence": "high",
+      "files": [
+        {"path": "components/AgeNotice.tsx", "line": 7, "expect": "navigator.language.split(\"-\")[1]"},
+        {"path": "lib/signupRules.ts", "line": 9, "expect": "minimumAge(signupCountry(request))"}
+      ],
+      "headline": "The sign-up form shows an age limit for the wrong country",
+      "risk": "The sign-up form picks the minimum age from the browser's language, while the server checks it by the country the sign-up comes from, so people are shown one limit and held to another.",
+      "should": "Every caller of minimumAge passes the same country: the one the server works out for the sign-up.",
+      "actually": "AgeNotice passes the region of the browser's language (en-US gives US), while oldEnough passes the country the hosting platform reports.",
+      "exploit_path": [
+        "A 14-year-old in Germany uses a browser set to American English.",
+        "AgeNotice reads US from the language and says 13 is enough.",
+        "The server checks the German limit of 16 and refuses them, or the two disagree the other way and the form says less than the law asks."
+      ],
+      "broken_step": 2,
+      "impact": "People are told the wrong age limit for where they are, and the notice cannot be relied on.",
+      "trace": [
+        {"kind": "entry", "text": "The server picks the limit by the country the sign-up comes from", "path": "lib/signupRules.ts", "line": 9, "expect": "minimumAge(signupCountry(request))"},
+        {"kind": "flaw", "text": "The form picks it by the browser's language", "path": "components/AgeNotice.tsx", "line": 7, "expect": "navigator.language.split(\"-\")[1]"},
+        {"kind": "impact", "text": "The limit shown and the limit applied differ"}
+      ],
+      "fix_explanation": "Pass the country the server works out to the form, and add a test that fails when a caller passes a language or a display setting.",
+      "fix_prompt": "Fix {check_id}: in {path}, take the country from signupCountry on the server, passed to the component, instead of the browser's language."
     }
   ]
 }

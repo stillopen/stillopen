@@ -1,0 +1,29 @@
+{
+  "match": [
+    {
+      "event": "paid_feature_refused",
+      "reason": "subscription_inactive",
+      "shown_by_client": true,
+      "time": "2026-12-02T18:10:00Z",
+      "user_id": "user-1001"
+    }
+  ],
+  "no_match": [
+    {
+      "event": "paid_feature_refused",
+      "reason": "subscription_inactive",
+      "shown_by_client": false,
+      "time": "2026-12-02T18:11:00Z",
+      "user_id": "user-1002"
+    },
+    {
+      "event": "paid_feature_refused",
+      "reason": "rate_limited",
+      "shown_by_client": true,
+      "time": "2026-12-02T18:12:00Z",
+      "user_id": "user-1003"
+    }
+  ],
+  "placeholders": {},
+  "source": "app"
+}

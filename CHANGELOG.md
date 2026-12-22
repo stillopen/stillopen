@@ -66,8 +66,14 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   SharedPreferences and UserDefaults from Dart, Kotlin and Swift; and an iPhone app whose privacy manifest is missing
   (a Capacitor app that uses Preferences), does not declare UserDefaults, or is not built into the app because the
   Xcode project does not copy it, the repository does not hold it, or git ignores it. Each is planted in a small
-  Capacitor app inside the demo and fixed in its twin, with its Sigma rule. The catalogue is 72 checks in thirteen
-  areas and 220 Sigma rules.
+  Capacitor app inside the demo and fixed in its twin, with its Sigma rule.
+- **PW-012, PRIV-006 and PRIV-007: three reasoning checks.** Claude reads the code and cites both ends, as for
+  PW-001: screens that decide "paid" from the plan column while the server also reads the subscription's status and
+  end; a factual statement of the privacy page ("hashed", "never", "only") that code contradicts; and an age limit or
+  legal notice chosen by a language, currency or format setting in one place and by the jurisdiction in another. A
+  trial of a code check for the first found 11 projects in 95 with both halves, but could not tell a plan column the
+  server keeps up to date from a stale one, so it is a reasoning check. Each is planted in the demo's notes with its
+  fixed twin, and has its Sigma rule. The catalogue is 75 checks in thirteen areas and 223 Sigma rules.
 
 ### Fixed
 

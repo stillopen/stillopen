@@ -219,6 +219,14 @@ from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" 
 // level low; Sigma id 47e10ea5-fdab-5bfe-a702-3709c2cf6ffa
 from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="push_sent" and (body_source in ("user_text", "message", "ticket"))
 
+// PRIV-006: Partner event carries a field the privacy page rules out
+// level medium; Sigma id 766e6e96-3434-5ca7-ac0f-c53dc6787e69
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="partner_event_sent" and unhashed_identifier==true
+
+// PRIV-007: Age limit shown differs from the one applied
+// level low; Sigma id b77cb657-2ace-55a0-8f5f-18bcfb1c7d57
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="signup_age_checked" and ages_differ==true
+
 // PW-001: Premium field served to a free-plan account
 // level high; ATT&CK T1213; Sigma id 4f35c47d-f87f-58e9-b172-a4885e6bdb7e
 from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="premium_field_served" and user_plan=="free"
@@ -232,6 +240,10 @@ from stillopen-* metadata _id, _index, _version | where (stillopen_source in ("v
 from stillopen-* metadata _id, _index, _version | where (stillopen_source in ("vercel-requests", "webserver")) and cs_method=="GET" and cs_uri_stem rlike "(/api/([^/]+/)+[^/]*[0-9][^/]*)" and sc_status==200
 | eval timebucket=date_trunc(10minutes, @timestamp) | stats value_count=count_distinct(cs_uri_stem) by timebucket, c_ip
 | where value_count >= 50
+
+// PW-012: Paid feature shown, then refused
+// level low; Sigma id 19846766-d12f-5836-8a1a-d7b7ae6acdb1
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="paid_feature_refused" and (reason in ("subscription_inactive", "period_ended")) and shown_by_client==true
 
 // SEC-002: Service-role key used from many addresses
 // level medium; ATT&CK T1552.001; Sigma id 8502fbc1-1774-5194-9faa-5f0b8db9cb73

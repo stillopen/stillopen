@@ -65,6 +65,22 @@ class SidebarTest(unittest.TestCase):
 
 
 @unittest.skipUnless(BROWSER, "no headless Chrome or Edge found")
+def stacked(counts, size):
+    """The ticks each count gets, as the report's vx.stack hands them out: one first for each count above zero, the
+    rest in proportion, and what is left by the largest remainders."""
+    total, parts = sum(counts), sum(1 for count in counts if count)
+    first = 1 if total and parts <= size else 0
+    room = size - first * parts if total else 0
+    exact = [room * count / total if total else 0 for count in counts]
+    ticks = [(first if count else 0) + int(share) for count, share in zip(counts, exact)]
+    left = size - sum(ticks) if total else 0
+    for index in sorted(range(len(counts)), key=lambda i: (-(exact[i] - int(exact[i])), i)):
+        if left > 0 and exact[index] - int(exact[index]) > 0:
+            ticks[index] += 1
+            left -= 1
+    return ticks
+
+
 class OverviewTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -88,8 +104,9 @@ class OverviewTest(unittest.TestCase):
         self.assertEqual(re.findall(r'href="#security/findings\?conf=(\w+)"', panel), ["high", "medium", "low"])
         ticks = re.findall(r'<i class="sev-(\w+)"></i>', element(panel, r'\sclass="vx-ticks vx-stack"'))
         self.assertEqual(len(ticks), 60)
-        critical = sum(1 for one in self.report["findings"] if one["severity"] == "critical")
-        self.assertEqual(ticks.count("critical"), round(60 * critical / len(self.report["findings"])))
+        counts = [sum(1 for one in self.report["findings"] if one["severity"] == level)
+                  for level in ("critical", "high", "medium", "low", "info")]
+        self.assertEqual(ticks.count("critical"), stacked(counts, 60)[0])
 
     def test_signs_of_use(self):
         panel = by_id(self.page, "ov-signs")

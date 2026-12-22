@@ -30,6 +30,7 @@ real formats (see `plant.py`), so the repository never holds a real-format secre
 | AUTH-002 | supabase: auth.uri_allow_list | 2 | `https://*.vercel.app/**` in the recorded auth allowlist | `https://preview.acme-insights.example/**` |
 | PW-004 | app/api/reports/[id]/route.ts | 6 | The list route calls `requirePro()`, the per-id route does not | `requirePro()` in the per-id route |
 | PW-001 | app/api/dashboard/route.ts | 19 | The Pro forecast is sent to every user and blurred with CSS (also cites components/ForecastCard.tsx:10) | The forecast is sent only on the pro plan |
+| PW-012 | components/ProBadge.tsx | 7 | The dashboard decides Pro from the plan column, while the server's accessLevel also needs an active subscription (also cites lib/accessLevel.ts:7) | The badge reads the server's access level |
 | PAY-002 | app/api/stripe/webhook/route.ts | 21 | The plan is switched on at `checkout.session.completed` without checking `payment_status` | Only when `payment_status` is `paid` |
 | PAY-002 | services/billing/app/webhooks.py | 16 | The billing service does the same | `data["payment_status"] == "paid"` |
 | PAY-003 | lib/entitlements.ts | 12 | `canOpenProReports` lets in every plan that is not `free`, including no plan at all | `user?.plan === "pro"` |
@@ -105,6 +106,8 @@ real formats (see `plant.py`), so the repository never holds a real-format secre
 | PRIV-003 | services/billing/app/ads.py | 21 | The purchase event hashes the user id for the ad platform and sends the same id raw in the event id | The event id is hashed too |
 | PRIV-004 | services/billing/app/ads.py | 27 | The customer's email address goes into the log line | It logs the user id |
 | PRIV-005 | lib/replyPush.ts | 11 | The support team's reply is in the push, on the locked screen and at the push service | "Open the app to read it.", and the app loads the reply |
+| PRIV-006 | app/privacy/page.tsx | 6 | The privacy page says every identifier sent to the ad partner is hashed, and the purchase event carries the raw user id (also cites services/billing/app/ads.py:21) | The event id is hashed, so the page is true |
+| PRIV-007 | components/AgeNotice.tsx | 7 | The sign-up form picks the minimum age from the browser's language, while the server uses the country the sign-up comes from (also cites lib/signupRules.ts:9) | The form is given the server's country |
 | NAT-001 | mobile/src/supabase.ts | 12 | The phone app hands Supabase an adapter over Capacitor's Preferences, so the session is a plain file on the phone | An adapter over the Keychain and Keystore |
 | NAT-002 | mobile/ios/App/App/PrivacyInfo.xcprivacy | 1 | The iPhone app uses Preferences, which writes to UserDefaults, and its privacy manifest does not say why | The manifest declares UserDefaults with CA92.1 and is in the app's resources |
 | MAIL-001 | dns: acme-insights.example | 1 | DMARC is `p=none` and SPF ends in `+all`, so mail sent as the app's address is delivered | `p=reject` and `-all` |

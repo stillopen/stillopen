@@ -58,9 +58,14 @@ Offer the DNS reading whenever the code names a domain of the app's own, such as
 
 If the user declines, or a CLI is missing, skip that provider. Its checks will say they could not check.
 
-### 4. The reasoning check
+### 4. The reasoning checks
 
-PW-001 (premium data sent to free users and hidden only in the UI) needs judgement. Read `SKILL_DIR/checks/PW-001.md` and `references/reasoning.md`, trace the code, and write `.stillopen/notes.json`. When you find nothing, still record the check as checked.
+Four checks need judgement. Read `references/reasoning.md` and each check's document, trace the code, and write `.stillopen/notes.json`. When you find nothing for a check, still record it as checked.
+
+- `SKILL_DIR/checks/PW-001.md`: premium data sent to free users and hidden only in the UI.
+- `SKILL_DIR/checks/PW-012.md`: the client and the server deciding "paid" in two different ways.
+- `SKILL_DIR/checks/PRIV-006.md`: a privacy page that promises what the code does not do.
+- `SKILL_DIR/checks/PRIV-007.md`: an age limit or a legal notice chosen by a display setting.
 
 ### 5. Live probes and the live scan (optional)
 

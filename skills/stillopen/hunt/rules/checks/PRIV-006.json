@@ -1,0 +1,20 @@
+{
+  "match": [
+    {
+      "event": "partner_event_sent",
+      "partner": "meta",
+      "time": "2026-12-02T18:10:00Z",
+      "unhashed_identifier": true
+    }
+  ],
+  "no_match": [
+    {
+      "event": "partner_event_sent",
+      "partner": "meta",
+      "time": "2026-12-02T18:11:00Z",
+      "unhashed_identifier": false
+    }
+  ],
+  "placeholders": {},
+  "source": "app"
+}

@@ -325,6 +325,16 @@ StillopenEvents
 StillopenEvents
 | where stillopen_source =~ "app" and (event =~ "push_sent" and (body_source in~ ("user_text", "message", "ticket")))
 
+// PRIV-006: Partner event carries a field the privacy page rules out
+// level medium; Sigma id 766e6e96-3434-5ca7-ac0f-c53dc6787e69
+StillopenEvents
+| where stillopen_source =~ "app" and (event =~ "partner_event_sent" and unhashed_identifier == true)
+
+// PRIV-007: Age limit shown differs from the one applied
+// level low; Sigma id b77cb657-2ace-55a0-8f5f-18bcfb1c7d57
+StillopenEvents
+| where stillopen_source =~ "app" and (event =~ "signup_age_checked" and ages_differ == true)
+
 // PW-001: Premium field served to a free-plan account
 // level high; ATT&CK T1213; Sigma id 4f35c47d-f87f-58e9-b172-a4885e6bdb7e
 StillopenEvents
@@ -347,6 +357,11 @@ StillopenEvents
 | where isnotempty(c_ip)
 | summarize value_count = dcount(cs_uri_stem) by bin(TimeGenerated, 10m), c_ip
 | where value_count >= 50
+
+// PW-012: Paid feature shown, then refused
+// level low; Sigma id 19846766-d12f-5836-8a1a-d7b7ae6acdb1
+StillopenEvents
+| where stillopen_source =~ "app" and (event =~ "paid_feature_refused" and (reason in~ ("subscription_inactive", "period_ended")) and shown_by_client == true)
 
 // SEC-001: Supabase service-role key used from outside the servers
 // level high; ATT&CK T1552.001; Sigma id eb4f74e1-48c3-5194-bdda-7abadc52b7c8

@@ -45,7 +45,7 @@ class DemoAppsTest(unittest.TestCase):
             self.assertEqual(schema_check.validate(snapshot, schema), [])
             self.assertEqual((snapshot["provider"], snapshot["source"]), ("supabase", "fixture"))
             notes = jsonio.load(os.path.join(DEMO, "reasoning", variant + ".notes.json"))
-            self.assertEqual(notes["checked"], ["PW-001"])
+            self.assertEqual(notes["checked"], ["PW-001", "PW-012", "PRIV-006", "PRIV-007"])
 
 
 if __name__ == "__main__":

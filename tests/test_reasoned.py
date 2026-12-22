@@ -16,7 +16,7 @@ CARD = "components/ForecastCard.tsx"
 class DemoNotesTest(unittest.TestCase):
     def test_vulnerable_notes_become_a_finding_with_real_snippets(self):
         fragment = reasoned.build(demo_app("vulnerable"), NOTES, specs())
-        result = fragment["checks"][0]
+        result = next(check for check in fragment["checks"] if check["id"] == "PW-001")
         self.assertEqual((result["id"], result["outcome"]), ("PW-001", "failed"))
         made = result["findings"][0]
         self.assertEqual(made["kind"], "reasoning")
@@ -25,7 +25,8 @@ class DemoNotesTest(unittest.TestCase):
         self.assertIn("forecast: latest?.body", made["files"][0]["snippet"])
 
     def test_plain_fields_and_trace(self):
-        made = reasoned.build(demo_app("vulnerable"), NOTES, specs())["checks"][0]["findings"][0]
+        made = next(check for check in reasoned.build(demo_app("vulnerable"), NOTES, specs())["checks"]
+                    if check["id"] == "PW-001")["findings"][0]
         self.assertEqual(made["headline"], "Free users can read the Pro forecast")
         self.assertTrue(made["fix_prompt"].startswith("Fix PW-001: in app/api/dashboard/route.ts,"))
         self.assertEqual(steps(made), [("entry", ROUTE, 7), ("flaw", ROUTE, 19), ("missing", None, None),
@@ -36,8 +37,9 @@ class DemoNotesTest(unittest.TestCase):
         fragment = reasoned.build(demo_app("vulnerable"), NOTES, specs())
         events = fragment["meta"]["activity"]
         self.assertEqual([(e["action"], e["check_id"], e["status"]) for e in events],
-                         [("notes.verify", "PW-001", "failed")])
-        self.assertEqual(events[0]["text"], "PW-001 traced: 5 cited lines verified against the source")
+                         [("notes.verify", check, "failed") for check in ("PRIV-006", "PRIV-007", "PW-001", "PW-012")])
+        pw_001 = next(e for e in events if e["check_id"] == "PW-001")
+        self.assertEqual(pw_001["text"], "PW-001 traced: 5 cited lines verified against the source")
 
     def test_trace_lines_are_verified(self):
         notes = copy.deepcopy(NOTES)

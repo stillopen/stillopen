@@ -2,15 +2,41 @@
 
 Some flaws need judgement rather than a pattern. For those checks (`kinds` includes `reasoning` in `checks/<ID>.md`), you trace the code and write what you found to `.stillopen/notes.json`. `audit.py` validates every note against the source before it joins the report.
 
-Today one check works this way: **PW-001**, premium data sent to free users and hidden only in the UI. Read `checks/PW-001.md` for what to look for and the evidence it needs.
+Four checks work this way. Read each one's `checks/<ID>.md` for what to look for and the evidence it needs:
 
-## How to work through it
+- **PW-001**, premium data sent to free users and hidden only in the UI;
+- **PW-012**, the client and the server deciding "paid" in two different ways;
+- **PRIV-006**, a privacy page that promises what the code does not do;
+- **PRIV-007**, an age limit or a legal notice chosen by a display setting.
+
+Each finding cites two ends, and both must be lines you have read. When an app has nothing for a check to look at (no paid plan, no privacy page, no age or notice by country), record the check as checked with no notes: that is a pass.
+
+## How to work through PW-001
 
 1. List every place the client hides content by plan: blur filters, opacity, overlays, classes named locked or blurred, early returns on the plan, and upgrade prompts drawn over data.
 2. For each one, find the API route or server function that supplies that data.
 3. Read the route. Does it leave out the premium fields for users who have not paid? Look for a plan check before the field is added, a separate query, or a server-side filter.
 4. A finding needs both ends: the server line that sends the field to everyone, and the client line that hides it. If you cannot point at both, there is no finding.
 5. When the app has no paid content, or every gate is decided on the server, record the check as checked with no notes. That is a pass.
+
+## How to work through PW-012
+
+1. Find the server's answer to "what has this person paid for": a function, a policy or a query that reads the plan together with a subscription status, a period or trial end, or a grace period, and can lower it.
+2. Find where the screens decide: components, hooks and stores that set a paid flag, show a paid feature or hide an upgrade prompt.
+3. A finding is a screen that decides from the plan column alone while the server's answer can differ. If a webhook keeps the column in step with the subscription, there is one answer, and no finding.
+4. Also look, in apps with in-app purchases, for a buy button enabled again while a purchase is being confirmed, and a "restore purchases" helper that returns `false` both for none found and for a store that could not be reached.
+
+## How to work through PRIV-006
+
+1. Find the privacy page or policy in the repository, and list its factual statements: "only", "never", "hashed", "encrypted", "we do not", "deleted after", "you will be asked".
+2. For each one, find the code that implements it.
+3. A finding quotes the page's line and the line of code that contradicts it. Statements of intent and legal bases are not compared, and the finding never says whether the page meets a law.
+
+## How to work through PRIV-007
+
+1. Find the function, table or map that holds a minimum age, a helpline or a legal notice by country or region.
+2. List its callers and what each passes in.
+3. A finding is two callers that disagree: one passes a language, a locale, a currency or a format (`navigator.language`, `Accept-Language`, an i18n locale), another a country the app works out (an IP country header, a billing address, a country the person chose).
 
 ## The file
 
