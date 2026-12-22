@@ -167,6 +167,14 @@ from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" 
 // level medium; Sigma id afe07dfa-ca94-5266-9a42-93f018b6264b
 from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="certificate_renewal" and outcome=="failure"
 
+// NAT-001: Session refreshed from a second device
+// level medium; ATT&CK T1528; Sigma id 2150ce67-698e-5d0c-8eaf-80db18c22f3b
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="token_refreshed" and device_changed==true
+
+// NAT-002: App upload refused for a missing privacy declaration
+// level low; Sigma id b90cdf5f-13e9-5ae3-a447-b21154185150
+from stillopen-* metadata _id, _index, _version | where stillopen_source=="app" and event=="app_upload_result" and message like "*ITMS-91053*"
+
 // PAY-002: Checkout completed before the payment went through
 // level medium; ATT&CK T1657; Sigma id f135c490-003e-53ca-8483-cb093dbb4119
 from stillopen-* metadata _id, _index, _version | where stillopen_source=="stripe-events" and type=="checkout.session.completed" and payment_status=="unpaid"

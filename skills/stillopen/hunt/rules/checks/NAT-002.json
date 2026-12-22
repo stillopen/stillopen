@@ -1,0 +1,25 @@
+{
+  "match": [
+    {
+      "build": "1.4.0 (52)",
+      "event": "app_upload_result",
+      "message": "ITMS-91053: Missing API declaration - NSPrivacyAccessedAPICategoryUserDefaults",
+      "time": "2026-12-02T17:10:00Z"
+    }
+  ],
+  "no_match": [
+    {
+      "build": "1.4.0 (53)",
+      "event": "app_upload_result",
+      "message": "Upload succeeded",
+      "time": "2026-12-02T17:11:00Z"
+    },
+    {
+      "event": "build_finished",
+      "message": "ITMS-91053 seen in an old log",
+      "time": "2026-12-02T17:12:00Z"
+    }
+  ],
+  "placeholders": {},
+  "source": "app"
+}

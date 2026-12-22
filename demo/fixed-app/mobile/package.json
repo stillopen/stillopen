@@ -1,0 +1,12 @@
+{
+  "name": "acme-insights-mobile",
+  "private": true,
+  "version": "1.4.0",
+  "dependencies": {
+    "@capacitor/core": "^6.1.0",
+    "@capacitor/ios": "^6.1.0",
+    "@capacitor/preferences": "^6.0.0",
+    "@supabase/supabase-js": "^2.45.0",
+    "capacitor-secure-storage-plugin": "^0.10.0"
+  }
+}

@@ -33,6 +33,7 @@ A check pairs a flaw with the evidence it needs and with how to detect it being 
 | CI | build and deploy |
 | APP | how the app behaves |
 | PRIV | personal data and consent |
+| NAT | mobile apps |
 | MAIL | email and domain |
 
 ### The files

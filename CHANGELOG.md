@@ -60,7 +60,14 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   committed lockfile does not hold, and audit exceptions with no expiry or review date; and a sign-out with
   supabase-js's default global scope that the app makes on its own when a session fails, which ends the person's
   sessions on every device. A sign-out from a button is not a finding: the check's note names those places. Each is
-  planted in the demo app and fixed in its twin, with its Sigma rule. The catalogue is 70 checks and 218 Sigma rules.
+  planted in the demo app and fixed in its twin, with its Sigma rule.
+- **NAT-001 and NAT-002: mobile apps.** A new area. A session kept in a phone's plain storage: an auth client given
+  AsyncStorage, Capacitor's Preferences or an MMKV store with no key, a token written to them, and the same in
+  SharedPreferences and UserDefaults from Dart, Kotlin and Swift; and an iPhone app whose privacy manifest is missing
+  (a Capacitor app that uses Preferences), does not declare UserDefaults, or is not built into the app because the
+  Xcode project does not copy it, the repository does not hold it, or git ignores it. Each is planted in a small
+  Capacitor app inside the demo and fixed in its twin, with its Sigma rule. The catalogue is 72 checks in thirteen
+  areas and 220 Sigma rules.
 
 ### Fixed
 

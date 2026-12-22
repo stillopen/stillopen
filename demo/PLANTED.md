@@ -105,6 +105,8 @@ real formats (see `plant.py`), so the repository never holds a real-format secre
 | PRIV-003 | services/billing/app/ads.py | 21 | The purchase event hashes the user id for the ad platform and sends the same id raw in the event id | The event id is hashed too |
 | PRIV-004 | services/billing/app/ads.py | 27 | The customer's email address goes into the log line | It logs the user id |
 | PRIV-005 | lib/replyPush.ts | 11 | The support team's reply is in the push, on the locked screen and at the push service | "Open the app to read it.", and the app loads the reply |
+| NAT-001 | mobile/src/supabase.ts | 12 | The phone app hands Supabase an adapter over Capacitor's Preferences, so the session is a plain file on the phone | An adapter over the Keychain and Keystore |
+| NAT-002 | mobile/ios/App/App/PrivacyInfo.xcprivacy | 1 | The iPhone app uses Preferences, which writes to UserDefaults, and its privacy manifest does not say why | The manifest declares UserDefaults with CA92.1 and is in the app's resources |
 | MAIL-001 | dns: acme-insights.example | 1 | DMARC is `p=none` and SPF ends in `+all`, so mail sent as the app's address is delivered | `p=reject` and `-all` |
 | MAIL-002 | dns: status.acme-insights.example | 1 | `status` is a CNAME to an Azure app that was deleted, so anyone can create it and serve pages on the app's domain | The Azure app is still there |
 | MAIL-004 | dns: acme-insights.example | 1 | No CAA record on the domain or its hosts, so any certificate authority may issue for them | `0 issue "letsencrypt.org"` at the domain |

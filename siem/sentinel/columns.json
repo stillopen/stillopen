@@ -58,6 +58,7 @@
  "deployment_id": "string",
  "destination": "string",
  "details_type": "string",
+ "device_changed": "bool",
  "disposition": "string",
  "dkim": "string",
  "duration": "string",

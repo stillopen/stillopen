@@ -1,0 +1,26 @@
+{
+  "match": [
+    {
+      "device_changed": true,
+      "event": "token_refreshed",
+      "session_id": "s-1001",
+      "time": "2026-12-02T17:10:00Z"
+    }
+  ],
+  "no_match": [
+    {
+      "device_changed": false,
+      "event": "token_refreshed",
+      "session_id": "s-1002",
+      "time": "2026-12-02T17:11:00Z"
+    },
+    {
+      "device_changed": true,
+      "event": "signed_in",
+      "session_id": "s-1003",
+      "time": "2026-12-02T17:12:00Z"
+    }
+  ],
+  "placeholders": {},
+  "source": "app"
+}

@@ -25,7 +25,7 @@ PHRASES = {
     "secrets": "use your secret keys", "webhooks": "fake messages from your payment provider",
     "abuse": "run up your bills or flood your app", "ci": "change your code without review",
     "config": "use your site from other sites", "app": "repeat what should happen once",
-    "mail": "send email that looks like it came from you", "native": "change how your mobile app behaves",
+    "mail": "send email that looks like it came from you", "native": "read sessions off people's phones",
     "privacy": "see or misuse people's personal data",
 }
 # How sure a finding is, in words: what its evidence supports, never more.

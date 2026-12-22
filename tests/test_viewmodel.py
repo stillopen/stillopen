@@ -175,7 +175,7 @@ class HeadlineTest(unittest.TestCase):
 class DoorTest(unittest.TestCase):
     def test_door(self):
         demo = viewmodel.build(demo_report("vulnerable"))["door"]
-        self.assertEqual(demo, {"headline": "We found 89 problems in Acme Insights (demo).",
+        self.assertEqual(demo, {"headline": "We found 91 problems in Acme Insights (demo).",
                                 "sub": "How should we show them to you?", "app": ""})
         one = viewmodel.build(dict(report([finding("AUTH-001-a")]), run={"app_name": "Shop"}))["door"]
         self.assertEqual(one, {"headline": "We found 1 problem in Shop.", "sub": "How should we show it to you?",
@@ -639,8 +639,8 @@ class SecurityTest(unittest.TestCase):
 
     def test_headline_top_and_confidence(self):
         security = self.view["security"]
-        self.assertEqual(security["headline"], "89 findings across 70 checks.")
-        self.assertEqual(security["sub"], "13 critical, 28 high, 36 medium and 12 low. 23 have signs in the logs.")
+        self.assertEqual(security["headline"], "91 findings across 72 checks.")
+        self.assertEqual(security["sub"], "13 critical, 28 high, 37 medium and 13 low. 23 have signs in the logs.")
         self.assertEqual(security["top"], [f["id"] for f in self.report["findings"][:viewmodel.TOP]])
         self.assertEqual(security["signs"], 23)
         self.assertEqual([(row["confidence"], row["label"]) for row in security["confidence"]],
@@ -648,7 +648,7 @@ class SecurityTest(unittest.TestCase):
         self.assertEqual(sum(row["count"] for row in security["confidence"]), len(self.report["findings"]))
         clean = viewmodel.build(demo_report("fixed"))["security"]
         self.assertEqual((clean["headline"], clean["sub"], clean["top"], clean["signs"]),
-                         ("No findings across 70 checks.", "A clean result is not proof that the app is safe.", [], 0))
+                         ("No findings across 72 checks.", "A clean result is not proof that the app is safe.", [], 0))
         one = viewmodel.build(report([finding("AUTH-001-a", hunt={"status": "signs", "hits": 2, "rule": "R"})]))
         self.assertEqual(one["security"]["headline"], "1 finding across 1 check.")
         self.assertEqual(one["security"]["sub"], "1 critical. 1 has signs in the logs.")
@@ -657,7 +657,7 @@ class SecurityTest(unittest.TestCase):
         hunt, raw = self.view["hunt"], self.report["hunt"]
         self.assertTrue(hunt["hunted"])
         self.assertEqual((hunt["hits"], hunt["events"]), (raw["summary"]["hits"], raw["summary"]["events"]))
-        self.assertEqual((hunt["rules_ran"], hunt["rules_not_run"]), (129, 89))
+        self.assertEqual((hunt["rules_ran"], hunt["rules_not_run"]), (131, 89))
         matched = len([r for r in raw["rules"] if r["status"] == "ran" and r["hits"]])
         self.assertEqual(hunt["note"], "%d hits from %d rules. A hit is a sign to look into, not proof of an attack."
                          % (raw["summary"]["hits"], matched))

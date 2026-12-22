@@ -255,6 +255,16 @@ StillopenEvents
 StillopenEvents
 | where stillopen_source =~ "app" and (event =~ "certificate_issued" and (not(issuer in ((_GetWatchlist('stillopen_certificate_authorities') | project SearchKey)))))
 
+// NAT-001: Session refreshed from a second device
+// level medium; ATT&CK T1528; Sigma id 2150ce67-698e-5d0c-8eaf-80db18c22f3b
+StillopenEvents
+| where stillopen_source =~ "app" and (event =~ "token_refreshed" and device_changed == true)
+
+// NAT-002: App upload refused for a missing privacy declaration
+// level low; Sigma id b90cdf5f-13e9-5ae3-a447-b21154185150
+StillopenEvents
+| where stillopen_source =~ "app" and (event =~ "app_upload_result" and message contains "ITMS-91053")
+
 // PAY-001: Subscription on an unexpected Stripe price
 // level medium; ATT&CK T1657; Sigma id 3f29e020-9f16-5792-96e8-9ed20bf83185
 StillopenEvents

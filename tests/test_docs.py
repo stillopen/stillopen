@@ -428,7 +428,8 @@ class ReadmeTopTest(unittest.TestCase):
 
 
 def _number(count):
-    words = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve")
+    words = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
+             "thirteen", "fourteen", "fifteen")
     return words[count] if count < len(words) else str(count)
 
 
