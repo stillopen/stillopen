@@ -212,5 +212,112 @@ class RealWorldTest(unittest.TestCase):
                          [("a.py", 2)])
 
 
+
+class KnownPlanTest(unittest.TestCase):
+    """A plan that can only hold known values is neither missing nor unknown, so `plan !== "FREE"` lets none in."""
+
+    SCHEMA = ("enum Plan {\n  FREE\n  BASIC\n}\n\nmodel Team {\n  id   Int  @id\n  // the plan it pays for\n"
+              "  plan Plan @default(FREE)\n}\n")
+    FIELD = ('export function isPaid(team) {\n  const isPaidPlan = team.isActive && team.plan !== "FREE";\n'
+             '  return isPaidPlan;\n}\n')
+
+    def check(self, files):
+        with TempProject(files) as root:
+            return run_check(pay_003, root)
+
+    def test_known_values_pass(self):
+        cases = {
+            "field": self.FIELD,
+            "named_for_the_model": self.FIELD.replace("team.", "currentTeam.").replace("(team)", "(currentTeam)"),
+            "typed_function": ("function getActivePlan(team: { plan: Plan }): Plan {\n  return team.plan;\n}\n"
+                               "export function limits(team) {\n  const activePlan = getActivePlan(team);\n"
+                               '  const isPro = activePlan !== "FREE";\n  return isPro;\n}\n'),
+            "literal_returns": ('function planFor(ids: string[]) {\n  if (ids.length) {\n    return "BASIC";\n  }\n'
+                                '  return "FREE";\n}\nexport async function check(ids) {\n  const nextPlan = await '
+                                'planFor(ids);\n  const isPaid = nextPlan !== "FREE";\n  return isPaid;\n}\n'),
+            "typed_const": ('export function check(load) {\n  const plan: Plan = load();\n  const isPro = plan !== '
+                            '"FREE";\n  return isPro;\n}\n'),
+            "const_of_a_field": ('export function check(team) {\n  const plan = team.plan;\n  const isPro = plan !== '
+                                 '"FREE";\n  return isPro;\n}\n'),
+        }
+        for name, source in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.check({"prisma/schema.prisma": self.SCHEMA, "a.ts": source})["outcome"],
+                                 "passed")
+
+    def test_values_that_may_be_missing_or_unpaid_still_fire(self):
+        lapsed = self.SCHEMA.replace("  BASIC\n", "  BASIC\n  PAST_DUE\n")
+        optional = self.SCHEMA.replace("plan Plan @default(FREE)", "plan Plan?")
+        second = self.SCHEMA + "\nmodel Invite {\n  id   Int  @id\n  plan Plan?\n}\n"
+        cases = {
+            # a value that is not FREE may be one that pays nothing
+            "lapsed_value": (lapsed, self.FIELD),
+            "optional_field": (optional, self.FIELD),
+            "optional_in_another_model": (second, self.FIELD),
+            # "free" is no value of the enum, so every plan counts as paid
+            "another_spelling": (self.SCHEMA, self.FIELD.replace('"FREE"', '"free"')),
+            "optional_chaining": (self.SCHEMA, self.FIELD.replace("team.plan", "team?.plan")),
+            "another_object": (self.SCHEMA, self.FIELD.replace("team.plan", "user.plan")),
+            "from_a_session": (self.SCHEMA, self.FIELD.replace("team.plan", "session.team.plan")),
+            "no_schema": ("", self.FIELD),
+            "may_run_off_its_end": (self.SCHEMA, 'function planFor(ids) {\n  if (ids.length) {\n    return "BASIC";\n'
+                                                 '  }\n}\nexport function check(ids) {\n  const nextPlan = planFor(ids);'
+                                                 '\n  const isPaid = nextPlan !== "FREE";\n  return isPaid;\n}\n'),
+            "let": (self.SCHEMA, 'export function check(team) {\n  let plan = team.plan;\n  const isPro = plan !== '
+                                 '"FREE";\n  return isPro;\n}\n'),
+        }
+        for name, (schema, source) in cases.items():
+            with self.subTest(name):
+                files = {"a.ts": source}
+                if schema:
+                    files["prisma/schema.prisma"] = schema
+                self.assertEqual(self.check(files)["outcome"], "failed")
+
+
+class NoGrantTest(unittest.TestCase):
+    """Paid fallbacks that grant nothing: a tier something needs, a plan held before, a name shown."""
+
+    def check(self, files):
+        with TempProject(files) as root:
+            return run_check(pay_003, root)
+
+    def test_no_grant_passes(self):
+        cases = {
+            "required_tier.ts": ('export function canAccessModel(userPlan, modelId) {\n'
+                                 '  const minTier = MODEL_MIN_TIER[modelId] ?? "pro";\n'
+                                 '  return PLAN_ORDER.indexOf(userPlan) >= PLAN_ORDER.indexOf(minTier);\n}\n'),
+            "required_key.ts": ('export const list = (models, hasAccess) => models.map((m) => ({ id: m.id, '
+                                'minTier: MODEL_TIERS[m.id] ?? "pro", accessible: hasAccess }));\n'),
+            "previous.ts": ('export async function downgraded(ws) {\n  await sendPlanDowngraded({ to: ws.email, '
+                            'previousPlan: ws.plan ?? "paid" });\n}\n'),
+            "plan_name.tsx": ('export const Done = ({ planInfo }) => <p>Welcome to the app {planInfo?.name || '
+                              '"Premium"}!</p>;\n'),
+            "jsx_text.tsx": ('export const Limits = ({ subscription }) => <dd>{subscription.limits.tokens ?? '
+                             '"Unlimited"}</dd>;\n'),
+            "display_function.ts": ('export function getPremiumTierName(tier) {\n  return tierMap[tier] ?? '
+                                    '"Premium";\n}\n'),
+            "display_name.ts": ('export function getDisplayNameFromPlan(slug) {\n  const plan = PLANS.find((p) => '
+                                'p.slug === slug);\n  return plan?.name ?? "paid";\n}\n'),
+            "session.ts": ('export async function hasActiveSession(fetcher) {\n  try {\n    const res = await '
+                           'fetcher("/api/auth/session");\n    return res.ok;\n  } catch {\n    return true;\n  }\n}\n'),
+        }
+        for rel, source in cases.items():
+            with self.subTest(rel):
+                self.assertEqual(self.check({rel: source})["outcome"], "passed")
+
+    def test_grants_still_fire(self):
+        cases = {
+            # the plan itself, given a paid default, for a function not named for display
+            "plan.ts": ('export function getPlan(user) {\n  return user.plan ?? "pro";\n}\n', 2),
+            "next.ts": ('export function load(user) {\n  const nextPlan = user.plan ?? "pro";\n  return nextPlan;\n}\n',
+                        2),
+            "child.tsx": ('export const Gate = ({ user }) => <Pro plan={user.plan ?? "pro"}>{user.name}</Pro>;\n', 1),
+            "trial.ts": ('export async function hasTrial(u) {\n  try {\n    return await lookupPlan(u);\n  } catch {\n'
+                         '    return true;\n  }\n}\n', 4),
+        }
+        for rel, (source, line) in cases.items():
+            with self.subTest(rel):
+                self.assertEqual(where(self.check({rel: source})), [(rel, line)])
+
 if __name__ == "__main__":
     unittest.main()

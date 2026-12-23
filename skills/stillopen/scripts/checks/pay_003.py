@@ -11,6 +11,14 @@ string, a JSX attribute such as name, label or key, or an argument of a call tha
 label, toast, translation, URL query or JSON text), is not an entitlement. A catch that
 returns true in a function whose true answer denies access (hasReachedPlanLimit,
 isFeatureLocked, is_over_plan_quota, isNotPro: denies) fails closed and is not reported.
+
+A plan that can only hold known values is neither missing nor unknown (_known_plan): a field the Prisma schema makes a
+required enum, read from an object named for its model (team.plan when model Team has `plan Plan @default(FREE)`), a
+value TypeScript declares to be that enum, or one a function of the file returns only as string literals. It counts
+when the value compared with is one of them and none of the others names a lapsed or unpaid state (EXPIRED,
+PAST_DUE). A paid default for the tier something needs (MODEL_MIN_TIER[id] ?? "pro") fails closed, one for a plan held
+before (previousPlan) grants nothing, and a fallback for a plan's name, JSX text or a function named for display
+(getPremiumTierName) is only shown. "active" alone is no paid word in an access check's name (hasActiveSession).
 """
 import ast
 import re
@@ -21,8 +29,9 @@ CHECK_ID = "PAY-003"
 _PLAN = re.compile(r"plan|tier|subscription|entitlement|membership", re.I)
 _PAID = ("pro", "premium", "paid", "plus", "business", "enterprise", "team", "unlimited")
 _VERBS = frozenset(("is", "has", "can", "check", "should"))
+# "active" alone is no paid word (hasActiveSession); hasActiveSubscription and hasActivePlan name the plan.
 _PAID_WORDS = frozenset(("pro", "premium", "paid", "plus", "plan", "tier", "subscribed", "subscriber", "subscription",
-                         "active", "access", "member", "membership", "license", "licensed", "feature", "features",
+                         "trial", "access", "member", "membership", "license", "licensed", "feature", "features",
                          "unlocked", "vip", "upgraded", "business", "enterprise"))
 _ACCESS_WORDS = frozenset(("pro", "premium", "paid", "unlocked", "access", "vip", "subscribed", "member", "licensed",
                            "allowed"))
@@ -48,6 +57,20 @@ _COLLECTIONS = frozenset(("plans", "tiers", "prices", "products", "options", "it
 _DISPLAY_WORDS = frozenset(("name", "label", "title", "text", "message", "toast", "format", "stringify", "log", "query",
                             "params", "param", "href", "url", "display", "description", "caption", "heading",
                             "tooltip", "placeholder", "alt", "key", "t", "translate", "print", "aria"))
+# A plan's name, and the names of functions that build text: a fallback there is only shown.
+_NAME_FIELDS = frozenset(("name", "label", "title", "displayname", "display_name"))
+_DISPLAY_FUNCTION_WORDS = frozenset(("name", "label", "title", "text", "display", "format", "caption", "heading",
+                                     "description"))
+# Words of the tier something needs, where a paid default asks for more and fails closed, and of a plan held before.
+_REQUIREMENT_WORDS = frozenset(("min", "minimum", "required", "requires", "require", "requirement", "needed", "lowest"))
+_PAST_WORDS = frozenset(("previous", "old", "former", "prior"))
+# Words of an enum value that is no paid plan: a value that is not "free" may still be one of these.
+_LAPSED_WORDS = frozenset(("none", "unknown", "pending", "incomplete", "past", "due", "free", "cancel", "ended",
+                           "deleted", "disabled", "banned", "revoked"))
+# Words of an object that holds what a client sent or a token carried, not a row the schema types.
+_UNTYPED_WORDS = frozenset(("session", "token", "jwt", "claims", "payload", "metadata", "cookie", "cookies"))
+_PRISMA_ENUM = re.compile(r"^\s*enum\s+(\w+)\s*\{(.*?)^\s*\}", re.S | re.M)
+_PRISMA_MODEL = re.compile(r"^\s*model\s+(\w+)\s*\{(.*?)^\s*\}", re.S | re.M)
 _STOP_WORDS = frozenset(("return", "await", "typeof", "void", "new", "case", "in", "of", "yield", "throw", "else"))
 _LOOK_FOR = r"(?i)plan|tier|subscription|entitle"
 _SHAPES = {
@@ -90,10 +113,37 @@ def denies(name):
     return sum(word in _DENY_WORDS or word in _NEGATIONS for word in found) % 2 == 1
 
 
+def prisma_enums(ctx):
+    """({field: {model words: values}}, {enum: values}) from the project's Prisma schema: each field that is a
+    required enum in every model holding a field of that name (not `Plan?` nor `Plan[]`), by the words of each such
+    model's name, and the values of every enum."""
+    enums, models = {}, []
+    for rel in ctx.files:
+        if not rel.endswith(".prisma") or events.is_test(rel):
+            continue
+        text = re.sub(r"//[^\n]*", "", ctx.read(rel))
+        for match in _PRISMA_ENUM.finditer(text):
+            enums[match.group(1)] = {line.split()[0] for line in match.group(2).splitlines()
+                                     if line.strip() and not line.strip().startswith("@@")}
+        models += [(match.group(1), match.group(2)) for match in _PRISMA_MODEL.finditer(text)]
+    fields, open_fields = {}, set()
+    for model, body in models:
+        for line in body.splitlines():
+            parts = line.split()
+            if len(parts) < 2 or parts[0].startswith("@@"):
+                continue
+            if parts[1] in enums:
+                fields.setdefault(parts[0], {})[tuple(events.words(model))] = enums[parts[1]]
+            else:
+                open_fields.add(parts[0])     # optional (Plan?), a list (Plan[]) or not an enum
+    return {name: held for name, held in fields.items() if name not in open_fields}, enums
+
+
 def run(ctx, spec):
     findings = []
+    prisma = prisma_enums(ctx)
     for rel in events.js_files(ctx):
-        for line, shape in _js_shapes(ctx.tokens(rel)):
+        for line, shape in _js_shapes(ctx.tokens(rel), prisma):
             findings.append(_finding(ctx, spec, rel, line, shape))
     for rel in events.py_files(ctx):
         tree = ctx.py_ast(rel)
@@ -173,9 +223,11 @@ def _access_ranges(tokens, strict, closed=False):
             and not (closed and denies(name)) for body in bodies]
 
 
-def _js_shapes(tokens):
+def _js_shapes(tokens, prisma=({}, {})):
     match = events.pairs(tokens)
     ranges = _access_ranges(tokens, strict=False)
+    functions = events.js_functions(tokens)
+    display = [body for name, bodies in functions.items() if _display_function(name) for body in bodies]
 
     def deciding(i):
         return any(start <= i < end for start, end in ranges) or _assigned_to_access(tokens, i, match)
@@ -188,16 +240,128 @@ def _js_shapes(tokens):
             for free, other, start in ((tokens[i + 1], tokens[left_start:i], left_start),
                                        (tokens[i - 1], _operand(tokens, match, i, 1), i - 1)):
                 if free.kind == "str" and free.value.lower() == "free" and _plan_like(other) and deciding(i) \
-                        and not _guarded(tokens, match, start, other):
+                        and not _guarded(tokens, match, start, other) \
+                        and not _known_plan(tokens, match, functions, other, free.value, prisma, start):
                     found.append((token.line, "not_free"))
         elif token.value in ("??", "||"):
             right, left = tokens[i + 1], _operand(tokens, match, i, -1)
             if right.kind == "str" and right.value.lower() in _PAID and _plan_like(left) \
+                    and not _no_grant(tokens, match, i, left) \
+                    and not _only_shown(tokens, match, i, left, display) \
                     and (deciding(i) or not (_from_request(left) or _shown(tokens, match, i))):
                 found.append((token.line, "paid_default"))
     for start, end in _access_ranges(tokens, strict=True, closed=True):
         found += [(line, "catch_true") for line in _js_catch_true(tokens, match, start, end)]
     return sorted(set(found))
+
+
+def _display_function(name):
+    """True for a function named for the text it builds: getPremiumTierName, getDisplayNameFromPlan, formatPlan."""
+    found = events.words(name)
+    return bool(found) and (found[-1] in _DISPLAY_FUNCTION_WORDS or bool({"display", "format"} & set(found)))
+
+
+def _only_shown(tokens, match, i, left, display):
+    """True when the paid fallback at the operator i is only shown: for a plan's name (plan?.name ?? "paid"), as JSX
+    text between tags (<dd>{limits.tokens ?? "Unlimited"}</dd>), or inside a function named for display."""
+    if len(left) > 1 and left[0].kind == "name" and left[0].value.lower() in _NAME_FIELDS:
+        return True             # left is read from the operator back, so its first token is the property read
+    if any(start <= i < end for start, end in display):
+        return True
+    opener = events.enclosing(tokens, match, i)
+    if opener is not None and opener > 0 and tokens[opener].value == "{" and jslex.is_punct(tokens[opener - 1], ">"):
+        close = match.get(opener)
+        return close is not None and close + 1 < len(tokens) and jslex.is_punct(tokens[close + 1], "<", "</")
+    return False
+
+
+def _no_grant(tokens, match, i, left):
+    """True when the paid default at the operator i is not the plan someone holds now: the tier something needs,
+    named on the value it defaults (MODEL_MIN_TIER[id] ?? "pro") or on the name it is given (minTier: x ?? "pro"),
+    where asking for more fails closed; or a plan held before (previousPlan: ws.plan ?? "paid")."""
+    words = set()
+    for token in left:
+        if token.kind == "name":
+            words.update(events.words(token.value))
+    given = set()
+    k = _left_start(tokens, match, i) - 1
+    if k > 0 and jslex.is_punct(tokens[k], "=", ":") and tokens[k - 1].kind == "name":
+        given = set(events.words(tokens[k - 1].value))
+    return bool(_REQUIREMENT_WORDS & (words | given) or _PAST_WORDS & given)
+
+
+def _known_plan(tokens, match, functions, operand, literal, prisma, at):
+    """True when the operand compared with literal can only hold known values, literal among them, and none of the
+    others names a lapsed or unpaid state (_plan_values)."""
+    values = _plan_values(tokens, match, functions, operand, prisma, at)
+    return bool(values) and literal in values and not any(
+        _LAPSED_WORDS & set(events.words(value)) or _DENY_WORDS & set(events.words(value))
+        for value in values if value != literal)
+
+
+def _plan_values(tokens, match, functions, operand, prisma, at, depth=0):
+    """The values the operand can hold, or None when they are not known: a required Prisma enum field read from an
+    object named for its model (team.plan); or a const of the file set to one, to a call of a function whose
+    declared return type is a Prisma enum or that returns only string literals, or declared as such an enum."""
+    fields, enums = prisma
+    values = [token.value for token in operand]
+    if len(values) >= 3 and all(token.kind == "name" or token.value == "." for token in operand):
+        held = fields.get(values[-1])
+        words = [word for value in values[:-1] if value != "." for word in events.words(value)]
+        if held and not (_UNTYPED_WORDS | _REQUEST_WORDS) & set(words):
+            owner = events.words(values[-3])
+            for model, found in held.items():
+                if tuple(owner[-len(model):]) == model:
+                    return found
+        return None
+    if len(operand) != 1 or operand[0].kind != "name" or depth > 1:
+        return None
+    name = operand[0].value
+    k = next((k for k in range(at - 1, 0, -1) if tokens[k].kind == "name" and tokens[k].value == name
+              and tokens[k - 1].kind == "name" and tokens[k - 1].value == "const"), None)
+    if k is None or k + 1 >= len(tokens):
+        return None
+    k += 1
+    if jslex.is_punct(tokens[k], ":") and k + 2 < len(tokens) and tokens[k + 1].value in enums \
+            and jslex.is_punct(tokens[k + 2], "=", ";"):
+        return enums[tokens[k + 1].value]           # const plan: Plan = ...
+    if not jslex.is_punct(tokens[k], "="):
+        return None
+    k += 1
+    if k < len(tokens) and tokens[k].kind == "name" and tokens[k].value == "await":
+        k += 1
+    if k + 1 < len(tokens) and tokens[k].kind == "name" and jslex.is_punct(tokens[k + 1], "(") \
+            and (k + 1) in match and len(functions.get(tokens[k].value, ())) == 1:
+        return _returned(tokens, match, functions[tokens[k].value][0], enums)
+    end = k
+    while end < len(tokens) and (tokens[end].kind == "name" or jslex.is_punct(tokens[end], ".")):
+        end += 1
+    if end < len(tokens) and jslex.is_punct(tokens[end], ";"):
+        return _plan_values(tokens, match, functions, tokens[k:end], prisma, k, depth + 1)
+    return None
+
+
+def _returned(tokens, match, body, enums):
+    """The values a function can return: its declared return type's, when that is a Prisma enum (`): Plan {`); else
+    the string literals it returns, when it returns nothing else and ends in such a return. None otherwise."""
+    start, end = body
+    if start >= 3 and jslex.is_punct(tokens[start - 1], "{") and tokens[start - 2].value in enums \
+            and jslex.is_punct(tokens[start - 3], ":"):
+        return enums[tokens[start - 2].value]
+    inner = tokens[start:end]
+    if any(token.kind == "name" and token.value == "function" or jslex.is_punct(token, "=>") for token in inner):
+        return None
+    found = set()
+    for k, token in enumerate(inner):
+        if token.kind == "name" and token.value == "return":
+            if k + 1 >= len(inner) or inner[k + 1].kind != "str" \
+                    or not (k + 2 >= len(inner) or jslex.is_punct(inner[k + 2], ";", "}")):
+                return None
+            found.add(inner[k + 1].value)
+    tail = [token for token in inner if not jslex.is_punct(token, ";")][-2:]
+    if len(tail) != 2 or tail[0].value != "return" or tail[1].kind != "str":
+        return None             # it may run off its end and return undefined
+    return found
 
 
 def _left_start(tokens, match, i):

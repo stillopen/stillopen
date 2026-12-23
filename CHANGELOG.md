@@ -106,6 +106,12 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (`where user_id = auth.uid()`, in its own body or in a function of the project it calls) is no longer reported
   (68 of 73 findings on one project). Testing the id for null, or writing it into a row, is no such comparison, so a
   function that only checks that someone is signed in is still reported.
+- **PAY-003: plans that cannot be missing, and fallbacks that grant nothing.** `team.plan !== "FREE"`, where the
+  Prisma schema makes `plan` a required enum of FREE and BASIC, lets no missing or unknown plan in, and is no longer
+  reported; nor is a const typed as that enum, or set from a function that returns only string literals. It still is
+  when the enum has a value such as EXPIRED or PAST_DUE. A paid default for the tier a feature needs
+  (`MODEL_MIN_TIER[id] ?? "pro"`), for a plan held before, for a plan's name, JSX text or a function named for display
+  is not an entitlement, and `hasActiveSession` is no plan check. 18 of 23 findings across ten projects.
 - **Test files read as app code.** `*.clienttest.tsx` and the like, component stories and test-runner setup files
   (`vitest.setup.ts`) are now left out by every check, as other tests are.
 - **Workspace packages.** A helper in one of a monorepo's own packages, imported by its package name (`@acme/db`,
