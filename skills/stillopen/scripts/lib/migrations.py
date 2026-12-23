@@ -26,7 +26,8 @@ held by anon, authenticated and public, each overload apart (definitions holds e
 apart by signature(): their input types), through grants and revokes on one, a list or all
 functions in a schema (a DO block's loop that revokes from each function a query of pg_proc
 finds counts as one, _loop_revokes), drops, renames and moves to another schema; extensions and storage
-buckets. Default privileges are kept as PostgreSQL keeps them, a global layer and one per
+buckets. A DO block's loop over a literal array whose statements are all EXECUTE format() counts as the
+statements it runs for each name (_loop_statements). Default privileges are kept as PostgreSQL keeps them, a global layer and one per
 schema added together, for postgres, the role the migrations run as: PostgreSQL grants EXECUTE
 to public globally, and Supabase grants anon and authenticated per schema. A statement naming
 a function its arguments do not match is read so as never to close more than it can. A
@@ -942,6 +943,11 @@ def _statement(state, rel, raw, blank, lines, start, end):
                                 and (only is None or function.name in only):
                             for role in grantees(roles):
                                 function.executable[role] = False
+            at_block = _AtLine(line)
+            for sql in _loop_statements(original[body[0]:body[1]]):
+                sql_blank = blank_sql(sql)
+                for sql_start, sql_end in statements(sql_blank):
+                    _statement(state, rel, sql, sql_blank, at_block, sql_start, sql_end)
         return
     match = _ALL_TABLES.match(text)
     if match:
@@ -1279,6 +1285,145 @@ def _loop_revoke(inside, name):
         if not grant or grant.group(2).lower() != name or grantees(roles_of(grant.group(1))):
             return None
     return revoke
+
+
+# A DO block's loop over a literal array whose statements are all EXECUTE format(...), as a migration that sets up
+# several tables the same way does:
+#   FOREACH t IN ARRAY ARRAY['sales', 'commissions'] LOOP
+#     EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', t);
+#   END LOOP;
+# read as the statements it runs, for each name in turn (_loop_statements).
+_FOREACH = re.compile(r"\bforeach\s+(\w+)\s+in\s+array\s+array\s*\[([^\]]*)\]\s*loop\b(.*?)\bend\s+loop\b", re.I | re.S)
+_CONTROL = re.compile(r"\b(?:if|case|return|exception|while|exit|continue|raise|loop|for|foreach|goto)\b", re.I)
+_EXECUTE_FORMAT = re.compile(r"\s*execute\s+format\s*\(", re.I)
+_QUOTED = re.compile(r"^'((?:[^']|'')*)'(?:\s*::\s*(?:text|name|varchar|regclass))?$", re.S)
+_DOLLAR_QUOTED = re.compile(r"^\$(\w*)\$(.*)\$\1\$$", re.S)
+_PLAIN_IDENT = re.compile(r"^[a-z_][a-z0-9_$]*$")
+
+
+class _AtLine:
+    """Every offset at one line: the statements a DO block's loop runs are placed at the block."""
+
+    def __init__(self, line):
+        self.line = line
+
+    def at(self, _offset):
+        return self.line
+
+
+def _top_parts(blank, raw, separator):
+    """The parts of raw split where its blanked twin holds separator (',', '||') outside parentheses."""
+    parts, depth, start, k = [], 0, 0, 0
+    while k < len(blank):
+        ch = blank[k]
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        elif depth == 0 and blank.startswith(separator, k):
+            parts.append(raw[start:k])
+            start = k = k + len(separator)
+            continue
+        k += 1
+    parts.append(raw[start:])
+    return parts
+
+
+def _literal(raw):
+    """The text of a string literal ('a''b' or $f$...$f$), or None."""
+    raw = raw.strip()
+    quoted = _QUOTED.match(raw)
+    if quoted:
+        return quoted.group(1).replace("''", "'")
+    dollar = _DOLLAR_QUOTED.match(raw)
+    return dollar.group(2) if dollar else None
+
+
+def _formatted(template, values):
+    """PostgreSQL's format() of template with %I, %s, %L and %% filled from values in turn, or None for anything
+    else (a position such as %1$s, a width, too few values)."""
+    out, i, used = [], 0, 0
+    while i < len(template):
+        ch = template[i]
+        if ch != "%":
+            out.append(ch)
+            i += 1
+            continue
+        kind = template[i + 1:i + 2]
+        if kind == "%":
+            out.append("%")
+        elif kind in ("I", "s", "L") and used < len(values):
+            value = values[used]
+            used += 1
+            if kind == "I":
+                out.append(value if _PLAIN_IDENT.match(value) else '"%s"' % value.replace('"', '""'))
+            elif kind == "s":
+                out.append(value)
+            else:
+                out.append("'%s'" % value.replace("'", "''"))
+        else:
+            return None
+        i += 2
+    return "".join(out)
+
+
+def _loop_statements(body):
+    """The statements a DO block's body runs through its loops over literal arrays (_FOREACH), in order: each
+    statement of the loop for each name in turn. A loop is read only when nothing in the block decides whether it
+    runs (no IF, CASE, RETURN, EXCEPTION, other loop or RAISE) and every statement in it is EXECUTE format() of a
+    literal whose other arguments are the loop's variable or literals joined to it with ||; else it is not read,
+    since it may do more or less than it seems to."""
+    blank = blank_sql(body)
+    loops = list(_FOREACH.finditer(blank))
+    outside = blank
+    for loop in reversed(loops):
+        outside = outside[:loop.start()] + outside[loop.end():]
+    if not loops or _CONTROL.search(outside):
+        return []
+    found = []
+    for loop in loops:
+        name = loop.group(1).lower()
+        names = [_literal(part) for part in _top_parts(loop.group(2), body[loop.start(2):loop.end(2)], ",")]
+        if not names or any(value is None for value in names):
+            continue
+        inner_blank, inner_raw = loop.group(3), body[loop.start(3):loop.end(3)]
+        if _CONTROL.search(inner_blank):
+            continue
+        statements_found, readable, start = [], True, 0
+        for k in [m.start() for m in re.finditer(";", inner_blank)] + [len(inner_blank)]:
+            part_blank, part_raw = inner_blank[start:k], inner_raw[start:k]
+            start = k + 1
+            if not part_blank.strip():
+                continue
+            head = _EXECUTE_FORMAT.match(part_blank)
+            close = _paren_end(part_blank, head.end() - 1) if head else -1
+            if not head or close >= len(part_blank) or part_blank[close + 1:].strip():
+                readable = False
+                break
+            args_blank, args_raw = part_blank[head.end():close], part_raw[head.end():close]
+            blanks, raws = _top_parts(args_blank, args_blank, ","), _top_parts(args_blank, args_raw, ",")
+            template, pieces = _literal(raws[0]), []
+            for arg_blank, arg_raw in zip(blanks[1:], raws[1:]):
+                joined = [piece.strip() for piece in _top_parts(arg_blank, arg_raw, "||")]
+                if not all(piece.lower() == name or _literal(piece) is not None for piece in joined):
+                    pieces = None
+                    break
+                pieces.append(joined)
+            if template is None or pieces is None:
+                readable = False
+                break
+            statements_found.append((template, pieces))
+        if not readable or not statements_found:
+            continue
+        expanded = []
+        for value in names:
+            for template, pieces in statements_found:
+                values = ["".join(value if piece.lower() == name else _literal(piece) for piece in joined)
+                          for joined in pieces]
+                expanded.append(_formatted(template, values))
+        if None not in expanded:
+            found.extend(expanded)
+    return found
 
 
 def _split_word(text, word):

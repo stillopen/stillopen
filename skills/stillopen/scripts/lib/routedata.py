@@ -985,13 +985,13 @@ class Write:
 
 
 # A database function counts as only reading (rpc_writes) on positive evidence: every statement of its body (SQL or
-# PL/pgSQL, read whole) is a SELECT, WITH, VALUES, RETURN (QUERY), RAISE, NULL or a variable's assignment, inside
-# BEGIN, IF, CASE and EXCEPTION blocks; it calls only read-only built-ins, or functions the migrations define whose
-# bodies are shown to only read the same way (_RPC_DEPTH deep at most, the one called counted); and no word that
-# changes data is in it.
-# Anything else may write: another function, CALL, PERFORM, EXECUTE, a sequence, REFRESH, COPY, LOCK, SELECT INTO a
-# table in SQL, a language other than SQL and PL/pgSQL, and any statement it does not read.
-_RPC_DEPTH = 4
+# PL/pgSQL, read whole) is a SELECT, WITH, VALUES, RETURN (QUERY), RAISE, NULL, a variable's assignment or a PL/pgSQL
+# PERFORM (a SELECT whose rows are dropped, read as one), inside BEGIN, IF, CASE and EXCEPTION blocks; it calls only
+# read-only built-ins, or functions the migrations define whose bodies are shown to only read the same way
+# (_RPC_DEPTH deep at most, the one called counted); and no word that changes data is in it.
+# Anything else may write: another function, CALL, EXECUTE, a sequence, REFRESH, COPY, LOCK, SELECT INTO a table in
+# SQL, a language other than SQL and PL/pgSQL, and any statement it does not read.
+_RPC_DEPTH = 6
 _READ_HEADS = frozenset(("select", "with", "values", "return", "raise", "null"))
 _WRITE_HEADS = {"insert": "an INSERT", "update": "an UPDATE", "delete": "a DELETE", "merge": "a MERGE",
                 "truncate": "a TRUNCATE", "alter": "an ALTER", "create": "a CREATE", "drop": "a DROP", "copy": "a COPY",
@@ -1039,6 +1039,9 @@ _READ_ONLY_CALLS = frozenset((
     # pgcrypto's and uuid-ossp's functions, which only compute a value (a hash, a cipher text, random bytes, an id)
     "digest", "hmac", "crypt", "gen_salt", "gen_random_bytes", "gen_random_uuid", "uuid_generate_v4", "armor",
     "dearmor", "pgp_sym_encrypt", "pgp_sym_decrypt", "pgp_pub_encrypt", "pgp_pub_decrypt", "encrypt", "decrypt",
+    # binary strings, and the catalog lookups that only say whether a table, type or function exists
+    "get_byte", "get_bit", "to_regclass", "to_regtype", "to_regproc", "to_regprocedure", "to_regnamespace",
+    "to_regrole", "pg_typeof",
     # who is asking
     "auth.uid", "auth.jwt", "auth.role", "auth.email", "current_setting",
     # Supabase Storage's path helpers, which only split the object's name at its slashes (the storage schema's
@@ -1203,6 +1206,10 @@ def _expression_writes(tokens, plpgsql, follow=None):
             continue            # a type with a size, or an alias's columns
         if k == j - 1 and tokens[k][0] == "word" and name in _NOT_CALLS:
             continue
+        if name == "group" and k > 0 and tokens[k - 1] == ("word", "within"):
+            continue            # percentile_cont(0.5) WITHIN GROUP (ORDER BY ...), an ordered-set aggregate
+        if _cte_header(tokens, k, j):
+            continue            # WITH levels(role, lvl) AS (...) names a query's columns
         bare = name[len("pg_catalog."):] if name.startswith("pg_catalog.") else name
         if bare in _READ_ONLY_CALLS:
             continue
@@ -1215,6 +1222,26 @@ def _expression_writes(tokens, plpgsql, follow=None):
             return "calls %s, whose body %s" % (name, what)
         return "calls %s, which is not a read-only built-in, so it may write" % name
     return None
+
+
+def _cte_header(tokens, k, j):
+    """True when the name at tokens[k:j] with its parenthesis at tokens[j] heads a common table expression: after
+    WITH, RECURSIVE or a comma, with AS and then a parenthesis, MATERIALIZED or NOT after its columns (`with
+    levels(role, lvl) as (values ...)`), which a call aliased in a select list (`f(x) as total`) never has."""
+    if k == 0 or tokens[k - 1] not in (("word", "with"), ("word", "recursive"), ("mark", ",")):
+        return False
+    depth, close = 0, None
+    for m in range(j, len(tokens)):
+        if tokens[m] == ("mark", "("):
+            depth += 1
+        elif tokens[m] == ("mark", ")"):
+            depth -= 1
+            if depth == 0:
+                close = m
+                break
+    if close is None or close + 2 >= len(tokens) or tokens[close + 1] != ("word", "as"):
+        return False
+    return tokens[close + 2] in (("mark", "("), ("word", "materialized"), ("word", "not"))
 
 
 def _declarations(tokens, follow=None):
@@ -1275,6 +1302,13 @@ def body_writes(body, language, skip=None, follow=None):
         if not rest:
             continue
         kind, head = rest[0]
+        if plpgsql and (kind, head) == ("word", "perform"):
+            if skip and skip(rest):
+                continue
+            found = _expression_writes(statement[:start] + rest[1:], plpgsql, follow)    # a SELECT, rows dropped
+            if found:
+                return found
+            continue
         if kind == "word" and head in _WRITE_HEADS:
             if skip and skip(rest):
                 continue
@@ -1310,29 +1344,53 @@ def rpc_writes(ctx, called, skip=None, reading=()):
     already being read is read where it began, so it does not count twice."""
     if not reading:
         return _cached(ctx, ("rpc_writes", _function_key(called), called.rpartition(".")[2], skip),
-                       lambda: _rpc_writes(ctx, called, skip, ()))
-    return _rpc_writes(ctx, called, skip, reading)
+                       lambda: _rpc_writes(ctx, called, skip, ())[:2])
+    return _rpc_writes_kept(ctx, called, skip, reading)[:2]
+
+
+def _rpc_writes_kept(ctx, called, skip, reading):
+    """_rpc_writes for a function read on the way from another, kept per context when its answer did not depend on
+    the way there (settled) and used again wherever the functions read beneath it still fit in _RPC_DEPTH, so a
+    helper many functions call is read once."""
+    kept = _cached(ctx, "rpc_writes_settled", dict)
+    key = (_function_key(called), called.rpartition(".")[2], skip)
+    found = kept.get(key)
+    if found is not None and len(reading) + found[3] <= _RPC_DEPTH:
+        return found
+    found = _rpc_writes(ctx, called, skip, reading)
+    if found[2]:
+        kept[key] = found
+    return found
 
 
 def _rpc_writes(ctx, called, skip, reading):
+    """(what, found, settled, height): rpc_writes' answer; whether it holds wherever the function is called from (no
+    function on the way there was met again, and the depth was never reached); and how many functions deep its
+    reading went, this one counted."""
     key = _function_key(called)
     name = called.rpartition(".")[2]
     definitions = migrations.read(ctx).definitions.get(key, {})
     reading = tuple(reading) + (key,)
+    settled, height = [True], [1]
 
     def follow(other):
         if _function_key(other) in reading:
+            settled[0] = False
             return None, True
         if len(reading) >= _RPC_DEPTH:
+            settled[0] = False
             return None, False
-        return rpc_writes(ctx, other, skip, reading)
+        what, found, inner, below = _rpc_writes_kept(ctx, other, skip, reading)
+        settled[0] = settled[0] and inner
+        height[0] = max(height[0], below + 1)
+        return what, found
     for arguments, function in definitions.items():
         what = definition_writes(function, skip, follow)
         if what:
             if len(definitions) > 1:
                 what += " (as %s(%s), one of %d definitions)" % (name, arguments, len(definitions))
-            return what, True
-    return (None, True) if definitions else (None, False)
+            return what, True, settled[0], height[0]
+    return (None, True, settled[0], height[0]) if definitions else (None, False, True, 1)
 
 
 def _rpc_write(ctx, function):

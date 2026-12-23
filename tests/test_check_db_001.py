@@ -247,6 +247,16 @@ class FinalStateTest(unittest.TestCase):
         kept = "create table if not exists public.reports (id uuid);\n"
         self.assertEqual(self.check(OPEN_TABLE, kept)["outcome"], "passed", "if not exists changes nothing")
 
+    def test_rls_turned_on_in_a_loop(self):
+        bare = "create table public.reports (id uuid, user_id uuid);\n"
+        loop = ("do $$ declare t text; begin\n"
+                "  foreach t in array array['reports'] loop\n"
+                "    execute format('alter table public.%I enable row level security', t);\n"
+                "  end loop;\nend $$;\n")
+        self.assertEqual(self.check(bare, loop)["outcome"], "passed")
+        guarded = loop.replace("  foreach", "  if false then foreach").replace("end loop;", "end loop; end if;")
+        self.assertEqual(self.check(bare, guarded)["outcome"], "failed", "a loop that may not run is not read")
+
     def test_a_renamed_table_keeps_its_policies(self):
         state = self.state(OPEN_TABLE + OPEN_POLICY + "alter table public.reports rename to archive;\n")
         self.assertEqual([(policy.table, policy.name) for policy in state.policies], [("archive", "open_access")])

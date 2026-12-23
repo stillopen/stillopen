@@ -210,6 +210,12 @@ def _js_handlers(tokens, route):
                 found.append((method, item["line"], bodies[method][0]))
                 continue
             span = _export_value(tokens, method)
+            if span is not None and span[1] - span[0] == 1 and tokens[span[0]].kind == "name":
+                named = tokens[span[0]].value       # export const GET = handle: the function it names
+                if named in bodies:
+                    span = bodies[named][0]
+                elif named != method:
+                    span = _const_value(tokens, named) or span
             local = routes.exported_aliases(tokens).get(method) if span is None else None
             if local is not None:       # export { handler as GET }: the function, or what the name holds
                 span = bodies[local][0] if local in bodies else _const_value(tokens, local)
@@ -428,18 +434,38 @@ def _js_refusal_only(ctx, rel, tokens, body):
         return False
     bodies = events.resolve(ctx, rel, tokens[k].value, (), k, guess=False)
     return bool(bodies) and all(
-        language == "js" and _js_refuses(ctx.tokens(other), *other_body)
-        and not _js_data_calls(ctx, other, ctx.tokens(other), *other_body)
+        language == "js" and _js_refuses(ctx.tokens(other), *other_body, ctx=ctx, rel=other)
+        and not _writes(_js_data_calls(ctx, other, ctx.tokens(other), *other_body))
         and not _js_ai_calls(ctx, other, ctx.tokens(other), *other_body)
         for other, language, other_body in bodies)
 
 
-def _js_refuses(tokens, start, end):
-    """True when tokens[start:end] build a response with a 4xx refusal status and call nothing but response builders."""
+_NETWORK_CALLS = frozenset(("fetch", "axios", "request", "post", "put", "patch", "send"))
+
+
+def _js_refuses(tokens, start, end, ctx=None, rel=None):
+    """True when tokens[start:end] build a response with a 4xx refusal status and call nothing but response builders
+    and JSON.stringify. With ctx, a call of a function of the project counts too when its code writes no data and
+    calls no AI or network service (one that only stamps a header on the response, comIdDaRequisicao(res, req))."""
     status = any(token.kind == "num" and token.value in _REFUSALS for token in tokens[start:end])
-    calls = [tokens[i - 1].value for i in range(max(start, 1), end)
-             if jslex.is_punct(tokens[i], "(") and tokens[i - 1].kind == "name"]
-    return status and all(name in _RESPONSE_BUILDERS for name in calls)
+    if not status:
+        return False
+    for i in range(max(start, 1), end):
+        if not (jslex.is_punct(tokens[i], "(") and tokens[i - 1].kind == "name"):
+            continue
+        name = tokens[i - 1].value
+        if name in _RESPONSE_BUILDERS or name == "stringify":
+            continue
+        bodies = events.resolve(ctx, rel, name, (), i - 1, guess=False) if ctx is not None else []
+        if not bodies or not all(
+                language == "js" and not _writes(_js_data_calls(ctx, other, ctx.tokens(other), *other_body))
+                and not _js_ai_calls(ctx, other, ctx.tokens(other), *other_body)
+                and not any(t.kind == "name" and t.value in _NETWORK_CALLS and j + 1 < other_body[1]
+                            and jslex.is_punct(ctx.tokens(other)[j + 1], "(")
+                            for j, t in enumerate(ctx.tokens(other)[other_body[0]:other_body[1]], other_body[0]))
+                for other, language, other_body in bodies):
+            return False
+    return True
 
 
 _CALL_DEPTH = 3            # steps from a handler's own calls to the function that checks the caller

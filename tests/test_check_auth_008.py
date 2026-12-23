@@ -623,6 +623,40 @@ class FurtherInTest(unittest.TestCase):
         self.assertEqual(self.check({"app/api/cron/old/route.ts": refusing, "lib/http.ts": writing}), "failed",
                          "a refusal that also writes")
 
+    def test_a_refusal_through_a_helper_that_stamps_a_header(self):
+        stamp = ("export function withRequestId(res: Response, req: Request) {\n"
+                 '  res.headers.set("X-Request-Id", req.headers.get("x-request-id") ?? crypto.randomUUID());\n'
+                 "  return res;\n}\n")
+        route = ('import { withRequestId } from "../../../../lib/ids";\n'
+                 "function methodNotAllowed(req: Request) {\n"
+                 "  return withRequestId(new Response(JSON.stringify({ error: \"read only\" }),\n"
+                 '    { status: 405, headers: { Allow: "GET" } }), req);\n}\n'
+                 "export function POST(req: Request) {\n  return methodNotAllowed(req);\n}\n")
+        self.assertEqual(self.check({"app/api/admin/admins/route.ts": route, "lib/ids.ts": stamp}), "passed")
+        calling = stamp.replace("  return res;", '  await fetch("https://log.example/", { method: "POST" });\n  return res;')
+        self.assertEqual(self.check({"app/api/admin/admins/route.ts": route, "lib/ids.ts": calling}), "failed",
+                         "a helper that also calls another service")
+
+    def test_a_handler_exported_by_its_name(self):
+        """export const GET = handle: the function is read, so a check two calls into it counts."""
+        auth = ('import { timingSafeEqual } from "node:crypto";\n'
+                "function same(a: string, b: string) {\n"
+                "  return a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));\n}\n"
+                "export function cronAllowed(req: Request) {\n"
+                '  const given = req.headers.get("x-cron-secret") ?? "";\n'
+                "  const accepted = [process.env.CRON_SECRET].filter((s): s is string => !!s);\n"
+                "  return accepted.some((secret) => same(given, secret));\n}\n")
+        route = ('import { cronAllowed } from "../../../../lib/cron-auth";\n'
+                 "async function handle(req: Request) {\n"
+                 '%s  await db.from("jobs").update({ done: true }).eq("done", false);\n'
+                 "  return Response.json({ ok: true });\n}\n"
+                 "export const GET = handle;\nexport const POST = handle;\n")
+        guard = '  if (!cronAllowed(req)) return Response.json({ error: "forbidden" }, { status: 403 });\n'
+        files = {"app/api/cron/jobs/route.ts": route % guard, "lib/cron-auth.ts": auth}
+        self.assertEqual(self.check(files), "passed")
+        files["app/api/cron/jobs/route.ts"] = route % ""
+        self.assertEqual(self.check(files), "failed", "the same route with no check")
+
 
 if __name__ == "__main__":
     unittest.main()

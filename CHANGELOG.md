@@ -83,9 +83,24 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   guards found before a call and a file's matching brackets: APP-003 takes 9 and 8 seconds on the two, and finds the
   same changes it did.
 - **APP-003: a database function that calls another.** When the SQL body of a function called through `rpc` calls
-  another function the migrations define, that function's body is now read by the same rules, four functions deep
-  at most, instead of the call counting as one that may write. A role lookup that called the project's own context
-  function, both only selecting, was reported on every route that checked a role.
+  another function the migrations define, that function's body is now read by the same rules, six functions deep
+  at most, instead of the call counting as one that may write; a helper many functions call is read once. A role
+  lookup that called the project's own context function, both only selecting, was reported on every route that
+  checked a role.
+- **APP-003: SQL that only reads.** `percentile_cont(...) within group (...)`, a WITH query's column list (`with
+  levels(role, lvl) as (...)`), `get_byte`, `to_regclass` and the like, and PL/pgSQL's `PERFORM` of a function that
+  only reads were taken for calls that may write. They are read as reads now; a `PERFORM` of a function that writes
+  says which write it reaches.
+- **Row-level security turned on in a loop.** A migration that sets up several tables the same way in a DO block,
+  `foreach t in array array['sales', 'commissions'] loop execute format('alter table public.%I enable row level
+  security', t); ... end loop`, was not read, so DB-001 reported each of those tables as having row-level security
+  off (54 tables on one project). Such a loop is now read as the statements it runs for each name, when nothing in
+  the block decides whether it runs and every statement in it is `execute format(...)` of a literal; the policies,
+  grants and revokes it makes count too.
+- **AUTH-008: a handler exported by its name.** `export const GET = handle` was read as the name alone, so a check of
+  the caller further into `handle` was not followed: a cron secret compared in constant time by a helper of the
+  project, two calls in (46 routes on one project). The function's own code is read now. A 405 answer built through
+  a helper that only stamps a request id on the response now counts as a refusal.
 - **Test files read as app code.** `*.clienttest.tsx` and the like, component stories and test-runner setup files
   (`vitest.setup.ts`) are now left out by every check, as other tests are.
 - **Workspace packages.** A helper in one of a monorepo's own packages, imported by its package name (`@acme/db`,

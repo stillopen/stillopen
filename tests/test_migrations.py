@@ -89,6 +89,97 @@ def replay(sql, name="supabase/migrations/20260101000000_a.sql", extra=None):
         return migrations.read(context.Context(root))
 
 
+LOOP_TABLES = "create table public.sales (id uuid, organization_id uuid);\n" \
+              "create table public.commissions (id uuid, organization_id uuid);\n"
+
+
+class LoopTest(unittest.TestCase):
+    """A DO block's loop over a literal array runs its EXECUTE format() statements for each name."""
+
+    def test_each_name_gets_each_statement(self):
+        state = replay(LOOP_TABLES + """\
+do $$
+declare t text;
+begin
+  foreach t in array array['sales', 'commissions'] loop
+    execute format('alter table public.%I enable row level security', t);
+    execute format('drop policy if exists %I on public.%I', 'tenant_' || t || '_all', t);
+    execute format($f$
+      create policy tenant_%s_all on public.%I for all
+        using (organization_id in (select public.my_orgs()))
+    $f$, t, t);
+    execute format('revoke all on public.%I from anon', t);
+  end loop;
+end $$;
+""")
+        for name in ("sales", "commissions"):
+            table = state.tables[("public", name)]
+            self.assertTrue(table.rls, name)
+            self.assertEqual(table.privileges["anon"], set(), name)
+            self.assertEqual(table.privileges["authenticated"], set(migrations.COMMANDS), name)
+        self.assertEqual(sorted((policy.table, policy.name) for policy in state.policies),
+                         [("commissions", "tenant_commissions_all"), ("sales", "tenant_sales_all")])
+        self.assertEqual(state.tables[("public", "sales")].rls_place.line, 3, "placed at the DO block")
+
+    def test_literals_quoted_names_and_percent(self):
+        state = replay('create table public."Mixed" (id int);\n' + """\
+do $$ declare t text; begin
+  foreach t in array array['Mixed'] loop
+    execute format('alter table public.%I enable row level security', t);
+    execute format('comment on table public.%I is %L', t, '100%% sure');
+  end loop;
+end $$;
+""")
+        self.assertTrue(state.tables[("public", "Mixed")].rls)
+
+    def test_a_loop_that_may_not_run_is_not_read(self):
+        guarded = LOOP_TABLES + """\
+do $$ declare t text; begin
+  if to_regrole('anon') is not null then
+    foreach t in array array['sales'] loop
+      execute format('alter table public.%I enable row level security', t);
+    end loop;
+  end if;
+end $$;
+"""
+        self.assertFalse(replay(guarded).tables[("public", "sales")].rls, "inside an if")
+        mixed = LOOP_TABLES + """\
+do $$ declare t text; begin
+  foreach t in array array['sales'] loop
+    perform 1;
+    execute format('alter table public.%I enable row level security', t);
+  end loop;
+end $$;
+"""
+        self.assertFalse(replay(mixed).tables[("public", "sales")].rls, "something else in the loop")
+        unknown = LOOP_TABLES + """\
+do $$ declare t text; begin
+  foreach t in array array['sales'] loop
+    execute format('alter table public.%1$I enable row level security', t);
+  end loop;
+end $$;
+"""
+        self.assertFalse(replay(unknown).tables[("public", "sales")].rls, "a position it does not read")
+        other = LOOP_TABLES + """\
+do $$ declare t text; begin
+  foreach t in array array['sales'] loop
+    execute format('alter table public.%I enable row level security', upper(t));
+  end loop;
+end $$;
+"""
+        self.assertFalse(replay(other).tables[("public", "sales")].rls, "an argument it cannot work out")
+
+    def test_a_disable_in_the_loop_counts_too(self):
+        state = replay(LOOP_TABLES + "alter table public.sales enable row level security;\n" + """\
+do $$ declare t text; begin
+  foreach t in array array['sales'] loop
+    execute format('alter table public.%I disable row level security', t);
+  end loop;
+end $$;
+""")
+        self.assertFalse(state.tables[("public", "sales")].rls)
+
+
 class HardeningTest(unittest.TestCase):
     def test_odd_names_do_not_raise(self):
         state = replay('create table public."weird,name" (id int);\ngrant select on table "weird,name" to anon;\n'
