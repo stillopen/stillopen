@@ -101,6 +101,11 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the caller further into `handle` was not followed: a cron secret compared in constant time by a helper of the
   project, two calls in (46 routes on one project). The function's own code is read now. A 405 answer built through
   a helper that only stamps a request id on the response now counts as a refusal.
+- **DB-005: functions meant for signed-in users.** A SECURITY DEFINER function that `anon` cannot run, that a
+  migration grants to `authenticated` by name, and whose code compares the caller's id with something
+  (`where user_id = auth.uid()`, in its own body or in a function of the project it calls) is no longer reported
+  (68 of 73 findings on one project). Testing the id for null, or writing it into a row, is no such comparison, so a
+  function that only checks that someone is signed in is still reported.
 - **Test files read as app code.** `*.clienttest.tsx` and the like, component stories and test-runner setup files
   (`vitest.setup.ts`) are now left out by every check, as other tests are.
 - **Workspace packages.** A helper in one of a monorepo's own packages, imported by its package name (`@acme/db`,

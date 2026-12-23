@@ -460,6 +460,9 @@ class Function(Place):
         # {grantee: holds EXECUTE}: PostgreSQL grants it to public on every new function, and Supabase to anon and
         # authenticated; public's grant reaches every role.
         self.executable = {role: True for role in GRANTEES}
+        # The grantees a statement naming this function granted EXECUTE to and none has taken back since; a grant on
+        # all functions in a schema names none of them.
+        self.granted = set()
 
     def callers(self):
         """anon and authenticated, each while it may run the function: by its own grant or by public's."""
@@ -922,6 +925,10 @@ def _statement(state, rel, raw, blank, lines, start, end):
                 for function in state.overloads(key, args, opening=granting):
                     for role in grantees(roles_of(to.group(1))):
                         function.executable[role] = granting
+                        if granting:
+                            function.granted.add(role)
+                        else:
+                            function.granted.discard(role)
         return
     match = _ALL_FUNCTIONS.match(text)
     if match:
@@ -932,6 +939,8 @@ def _statement(state, rel, raw, blank, lines, start, end):
                     if function.schema in schemas:
                         for role in grantees(roles_of(match.group(4))):
                             function.executable[role] = match.group(1).lower() == "grant"
+                            if match.group(1).lower() == "revoke":
+                                function.granted.discard(role)
         return
     if _DO.match(text):
         body = dollar_body(original)
@@ -943,6 +952,7 @@ def _statement(state, rel, raw, blank, lines, start, end):
                                 and (only is None or function.name in only):
                             for role in grantees(roles):
                                 function.executable[role] = False
+                                function.granted.discard(role)
             at_block = _AtLine(line)
             for sql in _loop_statements(original[body[0]:body[1]]):
                 sql_blank = blank_sql(sql)
@@ -999,6 +1009,7 @@ def _statement(state, rel, raw, blank, lines, start, end):
             signature=args)
         if previous and match.group(1):
             function.executable = dict(previous[0].executable)     # create or replace keeps its privileges
+            function.granted = set(previous[0].granted)
         else:
             function.executable = state.new_function_executable(key[0])
         state.add_function(function)

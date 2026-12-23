@@ -380,6 +380,162 @@ class PolicyHelperTest(unittest.TestCase):
                           ("public.non_private_file_exists", "low")])
 
 
+class SignedInTest(unittest.TestCase):
+    """A definer function signed-in users are meant to call: anon cannot run it, it is granted to authenticated by
+    name, and its body compares who calls with something."""
+
+    def check(self, files):
+        with TempProject(files) as root:
+            return run_check(db_005, root)
+
+    @staticmethod
+    def function(body, name="rename_team", language="plpgsql", grant=True, revoke="public, anon"):
+        sql = ("create or replace function public.%s(p_team uuid, p_name text) returns void language %s "
+               "security definer set search_path = ''\nas $$\n%s\n$$;\n" % (name, language, body))
+        if revoke:
+            sql += "revoke execute on function public.%s(uuid, text) from %s;\n" % (name, revoke)
+        if grant:
+            sql += "grant execute on function public.%s(uuid, text) to authenticated;\n" % name
+        return sql
+
+    MEMBER = ("begin\n  if not exists (select 1 from public.members m where m.team_id = p_team and m.user_id = "
+              "auth.uid()) then\n    raise exception 'forbidden';\n  end if;\n  update public.teams set name = p_name "
+              "where id = p_team;\nend")
+    UPDATE = "  update public.teams set name = p_name where id = p_team;\n"
+    IS_MEMBER = ("create function public.is_member(t uuid) returns boolean language sql stable\nas $$ select exists ("
+                 "select 1 from public.members where team_id = t and user_id = auth.uid()) $$;\n")
+    LOG = ("create function public.log_action(p_user uuid, p_team uuid) returns void language sql\nas $$ insert into "
+           "public.audit (user_id, team_id) values (p_user, p_team) $$;\n")
+
+    def test_a_function_that_compares_its_caller_is_not_reported(self):
+        cases = {
+            "member": self.MEMBER,
+            "through_a_helper": "begin\n  if not public.is_member(p_team) then raise exception 'forbidden'; end if;\n"
+                                + self.UPDATE + "end",
+            "two_helpers_in": "begin\n  if not public.can_edit(p_team) then raise exception 'forbidden'; end if;\n"
+                              + self.UPDATE + "end",
+            "null_or_a_role": "begin\n  if auth.uid() is null or not public.is_member(p_team) then raise exception "
+                              "'forbidden'; end if;\n" + self.UPDATE + "end",
+            "variable": "declare v_user uuid := auth.uid();\nbegin\n  update public.teams set name = p_name where id = "
+                        "p_team and owner_id = v_user;\nend",
+            "assigned": "declare v_user uuid;\nbegin\n  v_user = auth.uid();\n  update public.teams set name = p_name "
+                        "where id = p_team and owner_id = v_user;\nend",
+            "select_into": "declare v_user uuid;\nbegin\n  select auth.uid() into v_user;\n  if v_user is distinct from "
+                           "(select owner_id from public.teams where id = p_team) then raise exception 'no'; end if;\n"
+                           + self.UPDATE + "end",
+            "selected": "begin\n  update public.teams set name = p_name where id = p_team and owner_id = "
+                        "(select auth.uid());\nend",
+            "claim": "begin\n  update public.teams set name = p_name where id = p_team and owner_id::text = "
+                     "auth.jwt() ->> 'sub';\nend",
+            "cast_on_the_left": "begin\n  if auth.uid()::text <> (select owner_id::text from public.teams where id = "
+                                "p_team) then raise exception 'no'; end if;\n" + self.UPDATE + "end",
+            "not_equal": "begin\n  if (select owner_id from public.teams where id = p_team) != auth.uid() then "
+                         "raise exception 'no'; end if;\n" + self.UPDATE + "end",
+            "in_a_list": "begin\n  update public.teams set name = p_name where id = p_team and owner_id in "
+                         "(auth.uid(), p_team);\nend",
+            "in_a_query": "begin\n  if auth.uid() not in (select user_id from public.members where team_id = p_team) "
+                          "then raise exception 'no'; end if;\n" + self.UPDATE + "end",
+            "in_parentheses": "declare v_user uuid := auth.uid();\nbegin\n  if (v_user = (select owner_id from "
+                              "public.teams where id = p_team)) then\n" + self.UPDATE + "  end if;\nend",
+        }
+        helpers = self.IS_MEMBER + ("create function public.can_edit(t uuid) returns boolean language sql stable\n"
+                                    "as $$ select public.is_member(t) $$;\n")
+        for name, body in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.check({INIT: helpers + self.function(body)})["outcome"], "passed")
+        sql_body = ("update public.teams set name = p_name where id = p_team and owner_id = auth.uid()")
+        self.assertEqual(self.check({INIT: self.function(sql_body, language="sql")})["outcome"], "passed")
+
+    def test_what_is_no_check_of_the_caller(self):
+        cases = {
+            # signed in or not says nothing of whose team it is
+            "null_test": "begin\n  if auth.uid() is null then raise exception 'sign in'; end if;\n" + self.UPDATE + "end",
+            "not_null": "begin\n  if auth.uid() is not null then\n" + self.UPDATE + "  end if;\nend",
+            "written_into_a_row": "begin\n  update public.teams set name = p_name, updated_by = auth.uid() where id = "
+                                  "p_team;\nend",
+            "set_list": "begin\n  update public.teams set updated_at = now(), updated_by = auth.uid() where id = "
+                        "p_team;\nend",
+            "inserted": "begin\n  insert into public.members (team_id, user_id) values (p_team, auth.uid());\nend",
+            "handed_on": "begin\n  perform public.log_action(auth.uid(), p_team);\n" + self.UPDATE + "end",
+            "named_argument": "begin\n  perform public.log_action(p_user => auth.uid(), p_team => p_team);\n"
+                              + self.UPDATE + "end",
+            # p_user here names the argument of log_action, not a variable of this body
+            "old_named_argument": "begin\n  perform public.log_action(p_user := auth.uid(), p_team := p_team);\n"
+                                  "  update public.teams set name = p_name where id = p_team and p_user = p_team;\nend",
+            "variable_only_tested": "declare v_user uuid := auth.uid();\nbegin\n  if v_user is null then raise "
+                                    "exception 'sign in'; end if;\n" + self.UPDATE + "end",
+            "in_a_comment_or_string": "begin\n  -- where user_id = auth.uid()\n  raise notice 'user_id = auth.uid()';"
+                                      "\n" + self.UPDATE + "end",
+            "another_auth_function": "begin\n  if auth.role() <> 'authenticated' then raise exception 'no'; end if;\n"
+                                     + self.UPDATE + "end",
+        }
+        for name, body in cases.items():
+            with self.subTest(name):
+                result = self.check({INIT: self.LOG + self.function(body)})
+                self.assertEqual(where(result), [(INIT, 3)])
+                self.assertEqual(result["findings"][0]["severity"], "medium")
+
+    def test_what_is_no_grant_to_signed_in_users(self):
+        cases = {
+            # Supabase's default grant on the schema, not one naming the function
+            "no_grant": dict(grant=False),
+            "all_in_schema": dict(grant=False, extra="grant execute on all functions in schema public to "
+                                                     "authenticated;\n"),
+            "taken_back": dict(extra="revoke execute on function public.rename_team(uuid, text) from authenticated;\n"
+                                     "grant execute on function public.rename_team(uuid, text) to public;\n"
+                                     "revoke execute on function public.rename_team(uuid, text) from anon;\n"),
+        }
+        for name, case in cases.items():
+            with self.subTest(name):
+                sql = self.function(self.MEMBER, grant=case.get("grant", True)) + case.get("extra", "")
+                self.assertEqual(where(self.check({INIT: sql})), [(INIT, 1)])
+        # anon can still run it: public keeps EXECUTE
+        result = self.check({INIT: self.function(self.MEMBER, revoke="anon")})
+        self.assertEqual(where(result), [(INIT, 1)])
+        self.assertEqual(result["findings"][0]["severity"], "high")
+        # create or replace keeps the grant, as it keeps the privileges
+        replaced = {INIT: self.function(self.MEMBER), LATER: self.function(self.MEMBER, grant=False, revoke=None)}
+        self.assertEqual(self.check(replaced)["outcome"], "passed")
+
+    def test_helpers_that_do_not_count(self):
+        helpers = {
+            # a helper that compares nothing, one that calls itself, and one in a language not read
+            "plain": "create function public.helper(t uuid) returns boolean language sql stable\nas $$ select t is "
+                     "not null $$;\n",
+            "loop": "create function public.helper(t uuid) returns boolean language sql stable\nas $$ select "
+                    "public.other(t) $$;\ncreate function public.other(t uuid) returns boolean language sql stable\n"
+                    "as $$ select public.helper(t) $$;\n",
+            "plv8": "create function public.helper(t uuid) returns boolean language plv8 stable\nas $$ return "
+                    "plv8.execute('select 1 where user_id = auth.uid()').length > 0 $$;\n",
+            # one of two overloads compares; which one is called cannot be told
+            "overloads": "create function public.helper(t uuid) returns boolean language sql stable\nas $$ select "
+                         "exists (select 1 from public.members where team_id = t and user_id = auth.uid()) $$;\n"
+                         "create function public.helper(t text) returns boolean language sql stable\nas $$ select "
+                         "t <> '' $$;\n",
+        }
+        body = "begin\n  if not public.helper(p_team) then raise exception 'no'; end if;\n" + self.UPDATE + "end"
+        for name, sql in helpers.items():
+            with self.subTest(name):
+                found = self.check({INIT: sql + self.function(body)})["findings"]
+                self.assertEqual([f["actually"].split("(")[0] for f in found], ["public.rename_team"])
+
+    def test_live_function_left_out_with_the_code(self):
+        folder = tempfile.mkdtemp(prefix="stillopen-supabase-")
+        row = {"schema": "public", "name": "rename_team", "arguments": "p_team uuid, p_name text", "returns": "void",
+               "security_definer": True, "executable_by": ["authenticated", "postgres"], "search_path": ""}
+        try:
+            for executable, outcome in ((["authenticated", "postgres"], "passed"), (["anon", "authenticated"], "failed")):
+                jsonio.dump({"provider": "supabase", "source": "fixture", "collected_at": "2026-12-05T00:00:00Z",
+                             "operations": ["database"],
+                             "items": {"auth": {}, "database": {"functions": [dict(row, executable_by=executable)]}}},
+                            os.path.join(folder, "supabase.json"))
+                with self.subTest(executable):
+                    with TempProject({INIT: self.function(self.MEMBER)}) as root:
+                        self.assertEqual(run_check(db_005, root, folder)["outcome"], outcome)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+
 class LiveTest(unittest.TestCase):
     def check(self, functions, files=None):
         folder = tempfile.mkdtemp(prefix="stillopen-supabase-")
