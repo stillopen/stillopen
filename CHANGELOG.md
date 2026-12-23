@@ -77,6 +77,15 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **Large projects.** To find a helper's callers, and a guard off the route's path, APP-003 read every file of the
+  project again for each change it asked about. On a project of about 8,000 files that took 490 seconds of a
+  573-second run, and on one of about 11,000 the checks never finished. Each is now read once per project, as are the
+  guards found before a call and a file's matching brackets: APP-003 takes 9 and 8 seconds on the two, and finds the
+  same changes it did.
+- **APP-003: a database function that calls another.** When the SQL body of a function called through `rpc` calls
+  another function the migrations define, that function's body is now read by the same rules, four functions deep
+  at most, instead of the call counting as one that may write. A role lookup that called the project's own context
+  function, both only selecting, was reported on every route that checked a role.
 - **Test files read as app code.** `*.clienttest.tsx` and the like, component stories and test-runner setup files
   (`vitest.setup.ts`) are now left out by every check, as other tests are.
 - **Workspace packages.** A helper in one of a monorepo's own packages, imported by its package name (`@acme/db`,

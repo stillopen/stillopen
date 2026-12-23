@@ -26,7 +26,8 @@
   its paths or baseUrl, as TypeScript resolves them, _ts_resolve), each with the calls that lead to
   it (Write.trail): Supabase insert, update, upsert and delete on a table (a string, a variable or a
   query kept in a name), and rpc (a database function: one whose definitions the migrations hold, each overload,
-  is left out only when every one is shown to only read, rpc_writes; one whose definition is not found may write);
+  is left out only when every one is shown to only read, with the project's functions it calls, rpc_writes; one
+  whose definition is not found may write);
   Prisma, Drizzle, Kysely, Knex,
   Mongoose and MongoDB, Firestore and Django ORM writes; SQLAlchemy add, delete and commit on a
   session and its insert, update and delete statements; raw INSERT, UPDATE, DELETE and MERGE in
@@ -985,9 +986,12 @@ class Write:
 
 # A database function counts as only reading (rpc_writes) on positive evidence: every statement of its body (SQL or
 # PL/pgSQL, read whole) is a SELECT, WITH, VALUES, RETURN (QUERY), RAISE, NULL or a variable's assignment, inside
-# BEGIN, IF, CASE and EXCEPTION blocks; it calls only read-only built-ins; and no word that changes data is in it.
+# BEGIN, IF, CASE and EXCEPTION blocks; it calls only read-only built-ins, or functions the migrations define whose
+# bodies are shown to only read the same way (_RPC_DEPTH deep at most, the one called counted); and no word that
+# changes data is in it.
 # Anything else may write: another function, CALL, PERFORM, EXECUTE, a sequence, REFRESH, COPY, LOCK, SELECT INTO a
 # table in SQL, a language other than SQL and PL/pgSQL, and any statement it does not read.
+_RPC_DEPTH = 4
 _READ_HEADS = frozenset(("select", "with", "values", "return", "raise", "null"))
 _WRITE_HEADS = {"insert": "an INSERT", "update": "an UPDATE", "delete": "a DELETE", "merge": "a MERGE",
                 "truncate": "a TRUNCATE", "alter": "an ALTER", "create": "a CREATE", "drop": "a DROP", "copy": "a COPY",
@@ -1175,8 +1179,9 @@ def _assignment(tokens):
     return False
 
 
-def _expression_writes(tokens, plpgsql):
-    """What the words and calls of a statement may change, or None when they only read."""
+def _expression_writes(tokens, plpgsql, follow=None):
+    """What the words and calls of a statement may change, or None when they only read. follow(name), given, says
+    what a function of the project's own a call names may change, as rpc_writes does: (what, found)."""
     for j, (kind, word) in enumerate(tokens):
         if kind != "word":
             continue
@@ -1203,11 +1208,16 @@ def _expression_writes(tokens, plpgsql):
             continue
         if bare in ("nextval", "setval"):
             return "runs %s (a sequence moves on)" % bare
+        what, found = follow(name) if follow is not None else (None, False)
+        if found and what is None:
+            continue            # a function of the project whose body only reads
+        if found:
+            return "calls %s, whose body %s" % (name, what)
         return "calls %s, which is not a read-only built-in, so it may write" % name
     return None
 
 
-def _declarations(tokens):
+def _declarations(tokens, follow=None):
     """(the tokens outside PL/pgSQL DECLARE sections, what a declared variable's starting value may change or
     None)."""
     out, i, n = [], 0, len(tokens)
@@ -1224,7 +1234,7 @@ def _declarations(tokens):
             declared = tokens[i:j]
             at = next((k for k, token in enumerate(declared)
                        if token in (("mark", ":="), ("mark", "="), ("word", "default"))), None)
-            found = _expression_writes(declared[at + 1:], True) if at is not None else None
+            found = _expression_writes(declared[at + 1:], True, follow) if at is not None else None
             if found:
                 return out, found
             i = j + 1
@@ -1242,18 +1252,19 @@ def _past_compiler_options(tokens):
     return tokens[i:]
 
 
-def body_writes(body, language, skip=None):
+def body_writes(body, language, skip=None, follow=None):
     """What a database function's body may change, as text ("runs an UPDATE"), or None when it only reads (the rules
     above). A PL/pgSQL body's compiler options at its start (#variable_conflict use_variable) are no statements.
     skip, given a statement's tokens from its first word, says when a writing statement does not count for the
-    caller (APP-003 passes over an UPDATE that only records a use), and such a statement is passed over whole."""
+    caller (APP-003 passes over an UPDATE that only records a use), and such a statement is passed over whole.
+    follow, given, reads the functions of the project the body calls (_expression_writes)."""
     if language not in ("sql", "plpgsql"):
         return "is written in %s, which is not read here, so it may write" % language
     plpgsql = language == "plpgsql"
     tokens = _sql_tokens(migrations.blank_sql(body))
     if plpgsql:
         tokens = _past_compiler_options(tokens)
-        tokens, found = _declarations(tokens)
+        tokens, found = _declarations(tokens, follow)
         if found:
             return found
     for statement in _sql_statements(tokens):
@@ -1271,30 +1282,52 @@ def body_writes(body, language, skip=None):
         if not ((kind == "word" and head in _READ_HEADS) or (plpgsql and _assignment(rest))):
             return "holds a statement it does not read as a read (one beginning %s), so it may write" % (
                 head.upper() if kind == "word" else head)
-        found = _expression_writes(statement, plpgsql)      # the conditions before it too (IF f(x) THEN)
+        found = _expression_writes(statement, plpgsql, follow)      # the conditions before it too (IF f(x) THEN)
         if found:
             return found
     return None
 
 
-def definition_writes(function, skip=None):
+def definition_writes(function, skip=None, follow=None):
     """What one definition of a database function (a migrations.Function) may change, as body_writes says, or None
     when its body only reads; a body that cannot be read may write."""
     body = _function_source(function.body)
     if body is None:
         return "has a body that cannot be read, so it may write"
-    return body_writes(body, _language(function.body), skip)
+    return body_writes(body, _language(function.body), skip, follow)
 
 
-def rpc_writes(ctx, called, skip=None):
+def _function_key(called):
+    schema, _dot, name = called.rpartition(".")
+    return migrations.qualified(schema or None, name)
+
+
+def rpc_writes(ctx, called, skip=None, reading=()):
     """(what the body of a database function may change, found): ("runs an UPDATE", True) when a definition of it in
     the migrations may write, (None, True) when every definition (each overload) only reads, (None, False) when none
-    is found (a function of another schema is not this one)."""
-    schema, _dot, name = called.rpartition(".")
-    key = migrations.qualified(schema or None, name)
+    is found (a function of another schema is not this one). A function of the project its body calls is read the
+    same way, _RPC_DEPTH deep at most, this one counted (reading: the functions being read on the way there); one
+    already being read is read where it began, so it does not count twice."""
+    if not reading:
+        return _cached(ctx, ("rpc_writes", _function_key(called), called.rpartition(".")[2], skip),
+                       lambda: _rpc_writes(ctx, called, skip, ()))
+    return _rpc_writes(ctx, called, skip, reading)
+
+
+def _rpc_writes(ctx, called, skip, reading):
+    key = _function_key(called)
+    name = called.rpartition(".")[2]
     definitions = migrations.read(ctx).definitions.get(key, {})
+    reading = tuple(reading) + (key,)
+
+    def follow(other):
+        if _function_key(other) in reading:
+            return None, True
+        if len(reading) >= _RPC_DEPTH:
+            return None, False
+        return rpc_writes(ctx, other, skip, reading)
     for arguments, function in definitions.items():
-        what = definition_writes(function, skip)
+        what = definition_writes(function, skip, follow)
         if what:
             if len(definitions) > 1:
                 what += " (as %s(%s), one of %d definitions)" % (name, arguments, len(definitions))
@@ -7435,15 +7468,24 @@ def guarded(ctx, rel, site, js_guard, py_guard, js_throws=None, py_throws=None):
     passed. In a function called first, only a throw out of it stops the caller, or a result it returns that the
     caller stops on. Logging the result is no use. A guard that does not count says why (Guard.why). js_guard(tokens,
     index) (the name token of a call) and py_guard(call) say what a guard is."""
-    js_throws = js_throws or (lambda _tokens, _k: False)
-    py_throws = py_throws or (lambda _call: False)
+    js_throws = js_throws or _js_never_throws
+    py_throws = py_throws or _py_never_throws
     if rel.endswith(".py"):
         found = _py_guarded(ctx, rel, site, py_guard, py_throws, 0)
     else:
         found = _js_guarded(ctx, rel, site, js_guard, js_throws, 0)
-    if found.verdict != ON_PATH:
-        found.elsewhere = _guard_elsewhere(ctx, rel, js_guard, py_guard)
+    if found.verdict != ON_PATH:    # a Guard of its own: the one found is kept for the next question
+        found = Guard(found.verdict, found.place, _guard_elsewhere(ctx, rel, js_guard, py_guard), found.why,
+                      found.failing)
     return found
+
+
+def _js_never_throws(_tokens, _k):
+    return False
+
+
+def _py_never_throws(_call):
+    return False
 
 
 def _better(first, second):
@@ -7461,7 +7503,13 @@ def _js_innermost(ctx, rel, site):
 
 def _js_guarded(ctx, rel, site, is_guard, throws, depth):
     """The Guard before tokens[site]: in its function, and through an inline function (a callback) in the one that
-    holds it; for a named function that is no handler, in each of its callers too."""
+    holds it; for a named function that is no handler, in each of its callers too. Worked out once for each
+    question: the changes a route makes share their steps, and a helper's callers are asked about for each."""
+    return _cached(ctx, ("js_guarded", rel, site, is_guard, throws, depth),
+                   lambda: _js_guarded_build(ctx, rel, site, is_guard, throws, depth))
+
+
+def _js_guarded_build(ctx, rel, site, is_guard, throws, depth):
     found = Guard()
     for name, span, kind in _js_enclosing(ctx, rel, site):
         inner = _js_guard_in(ctx, rel, span, site, is_guard, throws, 0, {(rel, span)}, True)
@@ -7483,16 +7531,30 @@ def _js_guarded(ctx, rel, site, is_guard, throws, depth):
 
 def _js_callers(ctx, rel, name, span):
     """[(file, index)] of each call of the function `name` defined at span in rel, from code that reaches it."""
-    found = []
-    for other in events.js_files(ctx):
-        tokens = ctx.tokens(other)
-        for k in range(1, len(tokens) - 1):
-            if tokens[k].kind == "name" and tokens[k].value == name and jslex.is_punct(tokens[k + 1], "(") \
-                    and not jslex.is_punct(tokens[k - 1], ".", "?.") and tokens[k - 1].value != "function" \
-                    and (rel, span) in [(path, tuple(body)) for path, body in _own_definitions(ctx, "js", other, name)]:
-                if not (other == rel and span[0] <= k < span[1]):
-                    found.append((other, k))
-    return found
+    def build():
+        found = []
+        for other, k in _js_call_sites(ctx).get(name, ()):
+            if (rel, span) in [(path, tuple(body)) for path, body in _own_definitions(ctx, "js", other, name)] \
+                    and not (other == rel and span[0] <= k < span[1]):
+                found.append((other, k))
+        return found
+    return list(_cached(ctx, ("js_callers", rel, name, tuple(span)), build))
+
+
+def _js_call_sites(ctx):
+    """{name: [(file, index)]} of every call by a bare name in the app's JavaScript (not a method's, not the name of a
+    function being declared), in file and token order: read once, for _js_callers to look each name up in."""
+    def build():
+        sites = {}
+        for other in events.js_files(ctx):
+            tokens = ctx.tokens(other)
+            for k in range(1, len(tokens) - 1):
+                token = tokens[k]
+                if token.kind == "name" and jslex.is_punct(tokens[k + 1], "(") \
+                        and not jslex.is_punct(tokens[k - 1], ".", "?.") and tokens[k - 1].value != "function":
+                    sites.setdefault(token.value, []).append((other, k))
+        return sites
+    return _cached(ctx, "js_call_sites", build)
 
 
 def _js_try_block(tokens, opener):
@@ -8033,6 +8095,13 @@ def _at(node):
 
 
 def _py_guarded(ctx, rel, site, is_guard, throws, depth):
+    """The Guard before the node site, in its function and, unless it is on the path there, in each of its callers
+    (as _js_guarded), worked out once for each question."""
+    return _cached(ctx, ("py_guarded", rel, site, is_guard, throws, depth),
+                   lambda: _py_guarded_build(ctx, rel, site, is_guard, throws, depth))
+
+
+def _py_guarded_build(ctx, rel, site, is_guard, throws, depth):
     function = _py_innermost(ctx, rel, site)
     if function is None:
         return Guard()
@@ -8054,9 +8123,15 @@ def _py_guarded(ctx, rel, site, is_guard, throws, depth):
 
 
 def _py_calls_of(ctx, rel, name):
-    tree = ctx.py_ast(rel)
-    return [node for node in ast.walk(tree) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-            and node.func.id == name] if tree is not None else []
+    """The calls of `name` by a bare name in a file, in the order ast.walk meets them."""
+    def build():
+        tree = ctx.py_ast(rel)
+        found = {}
+        for node in ast.walk(tree) if tree is not None else ():
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+                found.setdefault(node.func.id, []).append(node)
+        return found
+    return _cached(ctx, ("py_calls", rel), build).get(name, [])
 
 
 def _py_contains(node, target):
@@ -8384,29 +8459,36 @@ def _guard_elsewhere(ctx, rel, js_guard, py_guard):
     middleware, in a function used as Express middleware or as a FastAPI dependency (code that may run before the
     route, which the analysis does not follow); else "unrelated" for one in the same file as the operation; None when
     there is neither."""
-    from . import routes
-    used = _middleware_names(ctx)
-    found = None
-    for other in events.js_files(ctx):
-        tokens = ctx.tokens(other)
-        for k in range(1, len(tokens) - 1):
-            if tokens[k].kind == "name" and jslex.is_punct(tokens[k + 1], "(") and js_guard(tokens, k):
-                name, _span = _js_innermost(ctx, other, k)
-                if routes.middleware_app(ctx, other) is not None or name in used:
-                    return other, tokens[k].line, "middleware"
-                if other == rel:
-                    found = found or (other, tokens[k].line, "unrelated")
-    for other in events.py_files(ctx):
-        tree = ctx.py_ast(other)
-        for call in sorted((node for node in ast.walk(tree) if isinstance(node, ast.Call)), key=_at) \
-                if tree is not None else ():
-            if py_guard(call):
-                function = _py_innermost(ctx, other, call)
-                if function is not None and function.name in used:
-                    return other, call.lineno, "middleware"
-                if other == rel:
-                    found = found or (other, call.lineno, "unrelated")
-    return found
+    found = _guards_anywhere(ctx, js_guard, py_guard)
+    middleware = next((place for place in found if place[2]), None)
+    if middleware is not None:
+        return middleware[0], middleware[1], "middleware"
+    return next(((other, line, "unrelated") for other, line, _middleware in found if other == rel), None)
+
+
+def _guards_anywhere(ctx, js_guard, py_guard):
+    """[(file, line, in middleware)] of every call js_guard or py_guard says is a guard, JavaScript first, each in
+    file and code order: read once for each pair of guards, as each change a check asks about would read it again."""
+    def build():
+        from . import routes
+        used = _middleware_names(ctx)
+        found = []
+        for other in events.js_files(ctx):
+            tokens = ctx.tokens(other)
+            for k in range(1, len(tokens) - 1):
+                if tokens[k].kind == "name" and jslex.is_punct(tokens[k + 1], "(") and js_guard(tokens, k):
+                    name, _span = _js_innermost(ctx, other, k)
+                    found.append((other, tokens[k].line,
+                                  routes.middleware_app(ctx, other) is not None or name in used))
+        for other in events.py_files(ctx):
+            tree = ctx.py_ast(other)
+            for call in sorted((node for node in ast.walk(tree) if isinstance(node, ast.Call)), key=_at) \
+                    if tree is not None else ():
+                if py_guard(call):
+                    function = _py_innermost(ctx, other, call)
+                    found.append((other, call.lineno, function is not None and function.name in used))
+        return found
+    return _cached(ctx, ("guards_anywhere", js_guard, py_guard), build)
 
 
 def _middleware_names(ctx):

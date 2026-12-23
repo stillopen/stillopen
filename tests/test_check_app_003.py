@@ -168,7 +168,7 @@ class RpcWritesTest(unittest.TestCase):
             return routedata.rpc_writes(context.Context(root), called)
 
     def test_what_may_write(self):
-        calls_touch = "calls public.touch_report, which is not a read-only built-in, so it may write"
+        calls_touch = "calls public.touch_report, whose body runs an UPDATE"
         cases = {
             "select other_fn()": (TOUCH + sql("select public.touch_report(x)", returns="void"), calls_touch),
             "assign := other_fn()": (TOUCH + plpgsql("declare v void;\nbegin\n  v := public.touch_report(x);\nend;"),
@@ -280,6 +280,34 @@ class RpcWritesTest(unittest.TestCase):
                 self.assertEqual(self.writes(text), (None, True))
         self.assertEqual(self.writes("create function private.f() returns void language sql as $$ "
                                      "delete from t $$;\n"), (None, False), "another schema's: not found, may write")
+
+    def test_the_functions_a_body_calls_are_read(self):
+        """Found on a real project: a role lookup whose SQL body calls the project's own context function, which only
+        reads, counted as may write on every route that checks a role. A function the migrations define is read like
+        the one called, four deep at most (the one called counted); one being read already is read where it began."""
+        reader = sql("select 1", name="context")
+        cases = {
+            "a reader": (reader + sql("select public.context()"), (None, True)),
+            "unqualified": (reader + sql("select context()"), (None, True)),
+            "two in": (sql("select 1", name="inner") + sql("select public.inner()", name="context")
+                       + sql("select public.context()"), (None, True)),
+            "a writer two in": (TOUCH + sql("select public.touch_report(null)", name="context", returns="void")
+                                + sql("select public.context()", returns="void"),
+                                ("calls public.context, whose body calls public.touch_report, whose body runs an "
+                                 "UPDATE", True)),
+            "a cycle": (sql("select public.f()", name="g") + sql("select public.g()"), (None, True)),
+            "a cycle with a write": (sql("select public.f()", name="g") + plpgsql(
+                "begin\n  if public.g() is null then delete from public.t; end if;\nend;"), ("runs a DELETE", True)),
+            "not defined": (sql("select public.elsewhere()"),
+                            ("calls public.elsewhere, which is not a read-only built-in, so it may write", True)),
+            "five in": (sql("select 1", name="e") + sql("select public.e()", name="d") + sql("select public.d()", name="c")
+                        + sql("select public.c()", name="b") + sql("select public.b()"),
+                        ("calls public.b, whose body calls public.c, whose body calls public.d, whose body calls "
+                         "public.e, which is not a read-only built-in, so it may write", True)),
+        }
+        for name, (text, expected) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.writes(text), expected)
 
     def test_a_begin_atomic_function_is_one_statement(self):
         """Its statements end in semicolons; the END that closes it ends it, CASE ... END counted."""

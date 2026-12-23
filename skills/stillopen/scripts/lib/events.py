@@ -13,6 +13,7 @@ finding does not parse (`unparsed`).
 """
 import ast
 import builtins
+import collections
 import re
 import sys
 import weakref
@@ -91,8 +92,28 @@ def words(name):
     return [word.lower() for word in re.split(r"[^A-Za-z0-9]+", spaced) if word]
 
 
+# The bracket maps of the last token lists pairs() was given: the analysis asks for one file's again at each step of a
+# walk, and on a project of large files matching them anew each time took most of a run. Each is kept with its list,
+# which stays alive while it is kept, so no other list can take its id; only the last few are kept. A map is shared:
+# its callers only read it.
+_PAIRS = collections.OrderedDict()
+_PAIRS_KEPT = 64
+
+
 def pairs(tokens):
     """{index of an opening bracket: index of its closer} and the reverse, in one pass."""
+    kept = _PAIRS.get(id(tokens))
+    if kept is not None and kept[0] is tokens:
+        _PAIRS.move_to_end(id(tokens))
+        return kept[1]
+    found = _pairs(tokens)
+    _PAIRS[id(tokens)] = (tokens, found)
+    if len(_PAIRS) > _PAIRS_KEPT:
+        _PAIRS.popitem(last=False)
+    return found
+
+
+def _pairs(tokens):
     found, stack = {}, []
     for i, token in enumerate(tokens):
         if token.kind != "punct":
