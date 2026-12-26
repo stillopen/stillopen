@@ -75,6 +75,15 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   server keeps up to date from a stale one, so it is a reasoning check. Each is planted in the demo's notes with its
   fixed twin, and has its Sigma rule. The catalogue is 75 checks in thirteen areas and 223 Sigma rules.
 
+### Security
+
+- **The GitHub Action could run a file of the project it audits.** The action counted the findings with an inline
+  `python -c` started in the workspace, where Python looks for modules first, so a `json.py` at the project's root was
+  run in its place. With an ordinary `pull_request` from a fork that code had a read-only token and no secrets; in a
+  workflow that checks out a pull request under `pull_request_target` it had what the job had. Both inline calls now
+  run isolated (`-I`). Version 0.2.0 is affected, and any commit after it up to this fix: move the action's pinned
+  commit to this release.
+
 ### Fixed
 
 - **Large projects.** To find a helper's callers, and a guard off the route's path, APP-003 read every file of the

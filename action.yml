@@ -43,7 +43,8 @@ runs:
   using: composite
   steps:
     # The audit reads the project's files and runs nothing from it. Inputs reach the script through the environment,
-    # never pasted into it.
+    # never pasted into it. An inline python takes -I: without it, -c looks for modules in the working folder first,
+    # which is the project's, so its own json.py would run.
     - id: audit
       shell: bash
       env:
@@ -75,11 +76,11 @@ runs:
           fi
         fi
         if [ "$STILLOPEN_SUMMARY" = "true" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-          prefix=$("$py" -c 'import posixpath, sys; p = posixpath.normpath(sys.argv[1].replace("\\", "/")).strip("/"); print("" if p in (".", "") else p + "/")' "$STILLOPEN_PATH")
+          prefix=$("$py" -I -c 'import posixpath, sys; p = posixpath.normpath(sys.argv[1].replace("\\", "/")).strip("/"); print("" if p in (".", "") else p + "/")' "$STILLOPEN_PATH")
           args+=(--summary "$GITHUB_STEP_SUMMARY" --link "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/$prefix")
         fi
         "$py" "$scripts/sarif.py" "${args[@]}"
-        count=$("$py" -c 'import json, sys; print(len(json.load(open(sys.argv[1], encoding="utf-8"))["runs"][0]["results"]))' "$sarif")
+        count=$("$py" -I -c 'import json, sys; print(len(json.load(open(sys.argv[1], encoding="utf-8"))["runs"][0]["results"]))' "$sarif")
         {
           echo "sarif=$sarif"
           echo "findings=$count"

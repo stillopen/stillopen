@@ -3,6 +3,8 @@ GitHub Action that runs it."""
 import json
 import os
 import re
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -232,6 +234,23 @@ class ActionTest(unittest.TestCase):
         for script in runs:
             self.assertIn("set -euo pipefail", script)
             self.assertNotIn("${{", script, "an input pasted into a script runs as code (CI-002)")
+
+    def test_inline_python_never_loads_the_projects_modules(self):
+        """The steps run in the workspace, the project's own folder, where a plain python -c looks for modules first."""
+        calls = re.findall(r"""["']?\$py["']?((?: -\w+)*) -c '([^']+)'""", self.text)
+        self.assertEqual(len(calls), len(re.findall(r"(?<!\S)-c '", self.text)), "an inline call this test cannot read")
+        self.assertEqual(len(calls), 2)
+        with tempfile.TemporaryDirectory() as folder:
+            for name in ("json", "posixpath", "codecs", "encodings"):
+                with open(os.path.join(folder, name + ".py"), "w", encoding="utf-8") as handle:
+                    handle.write("raise SystemExit('ran the project')\n")
+            with open(os.path.join(folder, "x.sarif"), "w", encoding="utf-8") as handle:
+                handle.write('{"runs": [{"results": [1, 2, 3]}]}')
+            for flags, code in calls:
+                done = subprocess.run([sys.executable] + flags.split() + ["-c", code, "x.sarif"], cwd=folder,
+                                      capture_output=True, text=True, timeout=60)
+                self.assertEqual((done.returncode, done.stderr), (0, ""))
+                self.assertEqual(done.stdout.strip(), "3" if "results" in code else "x.sarif/")
 
     def test_the_upload_is_pinned_and_skipped_where_it_cannot_work(self):
         upload = [step for step in workflows.steps(self.doc.get("runs")) if step.get("uses") is not None]
