@@ -112,6 +112,15 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   when the enum has a value such as EXPIRED or PAST_DUE. A paid default for the tier a feature needs
   (`MODEL_MIN_TIER[id] ?? "pro"`), for a plan held before, for a plan's name, JSX text or a function named for display
   is not an entitlement, and `hasActiveSession` is no plan check. 18 of 23 findings across ten projects.
+- **APP-003: store syncs, commits before a stream, and helpers handed the request.** A store sync that marks the
+  caller's subscription inactive only when Apple or Google answers that it lapsed, through a function held in a name
+  (`const deactivate = async () => ...`), is now judged where that function is called, and reads of the App Store
+  Server API and google-auth-library's `request({ url })` count as the store's answer (26 routes on one project). A
+  SQLAlchemy commit that only ends a transaction before a stream was kept because a list's `append` and Redis
+  pubsub's `subscribe` were taken for project methods of the same name, which change rows; a method called on
+  something the project does not make (a container the function builds, a parameter typed `redis: Redis`) is no
+  longer guessed to be one. A create of the caller's own missing row is no longer a change because a helper on the
+  way was handed `req`, when what it passes on is only the session's user. 38 findings across four projects.
 - **Test files read as app code.** `*.clienttest.tsx` and the like, component stories and test-runner setup files
   (`vitest.setup.ts`) are now left out by every check, as other tests are.
 - **Workspace packages.** A helper in one of a monorepo's own packages, imported by its package name (`@acme/db`,

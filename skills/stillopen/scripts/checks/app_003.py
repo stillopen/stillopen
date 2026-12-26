@@ -92,6 +92,11 @@ _JS_MIRRORS = ("a Prisma update on ", "a Prisma updateMany on ", "a Prisma upser
 # Reads from another service whose answer a mirror copies: fetch() with no method or GET, axios.get(), and a Stripe
 # retrieve, list or search.
 _STRIPE_READS = frozenset(("retrieve", "list", "search"))
+# The App Store Server API client's reads (@apple/app-store-server-library): what Apple holds for a purchase.
+_APPLE_READS = frozenset(("getAllSubscriptionStatuses", "getTransactionInfo", "getTransactionHistory",
+                          "getRefundHistory", "getAppTransactionInfo", "getNotificationHistory", "lookUpOrderId"))
+_APPLE_LIBRARY = "@apple/app-store-server-library"
+_GOOGLE_AUTH_LIBRARIES = frozenset(("google-auth-library", "googleapis"))
 # Names a value copied from an answer may hold besides the answer's own: literals and what builds a value from them.
 _JS_VALUE_WORDS = frozenset(("null", "undefined", "true", "false", "NaN", "new", "typeof", "instanceof", "in", "await",
                              "void", "as", "string", "number", "boolean", "any", "unknown", "Date", "String",
@@ -570,11 +575,13 @@ def _py_route_changes(ctx, rel, function):
         if depth >= _COMMIT_DEPTH:
             continue
         reached = []
+        values = routedata._py_local_values([body])
         for name, chain, call in events.py_call_sites([body]):
             bound = events.resolve(ctx, rel, name, chain, guess=False)
             if bound:
                 reached += bound
-            elif chain:         # inbox.mark_read(item): a method on an object the analysis cannot place
+            elif chain and not _py_library_receiver(ctx, rel, body, chain[0], values):
+                # inbox.mark_read(item): a method on an object the analysis cannot place
                 guessed = events.resolve(ctx, rel, name, chain, guess=True)
                 if len(guessed) <= _COMMIT_NAMESAKES:
                     reached += guessed
@@ -587,6 +594,55 @@ def _py_route_changes(ctx, rel, function):
             reached += _py_function_named(ctx, rel, target)
         queue += [(path, node, depth + 1) for path, language, node in reached if language == "py"]
     return changes
+
+
+# Names of typing an annotation may hold beside a class: Optional[Redis], Redis | None.
+_PY_TYPING = frozenset(("None", "Optional", "Union", "Annotated", "Any", "typing"))
+
+
+def _py_project_classes(ctx):
+    """The names of the classes the project's Python files define."""
+    def build():
+        found = set()
+        for rel in events.py_files(ctx):
+            tree = ctx.py_ast(rel)
+            found.update(node.name for node in (ast.walk(tree) if tree is not None else ())
+                         if isinstance(node, ast.ClassDef))
+        return frozenset(found)
+    return routedata._cached(ctx, "app003-py-classes", build)
+
+
+def _py_library_receiver(ctx, rel, body, root, values, depth=0):
+    """True when the receiver root of a method call, in the function body, holds nothing of the project's, so the
+    method is not one of the project's of the same name: a container the function builds (channels = [] before
+    channels.append(...)); a parameter annotated only with classes the project does not define (redis: Redis, which
+    polar.redis makes an alias of redis.asyncio.Redis); or a name given only what a call on such an object gives
+    (async with redis.pubsub() as pubsub, before pubsub.subscribe(...))."""
+    if root is None or depth > 2 or not isinstance(body, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return False
+    if routedata._py_container_name(ctx, rel, root, values):
+        return True
+    for arg in routedata._py_all_args(body):
+        if arg.arg == root:
+            if arg.annotation is None:
+                return False
+            names = {node.id if isinstance(node, ast.Name) else node.attr for node in ast.walk(arg.annotation)
+                     if isinstance(node, (ast.Name, ast.Attribute))} - _PY_TYPING
+            return bool(names) and not names & _py_project_classes(ctx)
+    given = values.get(root)
+    if not given or any(value is None for value in given):
+        return False
+    for value in given:
+        if isinstance(value, ast.Await):
+            value = value.value
+        if not isinstance(value, ast.Call) or not isinstance(value.func, ast.Attribute):
+            return False
+        base = value.func.value
+        while isinstance(base, ast.Attribute):
+            base = base.value
+        if not isinstance(base, ast.Name) or not _py_library_receiver(ctx, rel, body, base.id, values, depth + 1):
+            return False
+    return True
 
 
 def _py_function_named(ctx, rel, node):
@@ -645,7 +701,11 @@ def _mirrors_answer(ctx, item):
     `answer.error || "failed"`, too). The answer is what a read from another service gives (fetch() with no method
     or GET, axios.get(), a Stripe retrieve, list or search), and every name declared from it before the update, in
     the function that holds it. An upsert's create may also repeat what its where looks the row up by. The values are
-    read through shorthands, objects held in names and spreads of fixed values (_js_written_members)."""
+    read through shorthands, objects held in names and spreads of fixed values (_js_written_members).
+
+    An update in a function held in a name of the same function (`const deactivate = async () => {...}`) is judged
+    where that name is called instead: every call of it there must be under such an if (or past such an exit), as a
+    sync that marks the caller's row inactive only when the store answers that the subscription lapsed."""
     if item.file.endswith(".py") or not isinstance(item.at, int) or not item.what.startswith(_JS_MIRRORS):
         return False
     tokens = ctx.tokens(item.file)
@@ -662,13 +722,45 @@ def _mirrors_answer(ctx, item):
         return False
 
     def reads(a, b):
-        return _js_reads_another_service(tokens, match, a, b) or _js_calls_a_reader(ctx, item.file, tokens, a, b)
-    answer = _js_answer_names(tokens, match, top + 1, item.at, reads)
-    if not answer or not (_js_under_answer(tokens, match, top, item.at, answer)
-                          or _js_after_answer_exit(ctx, item.file, tokens, match, top, item.at, answer)):
-        return False
+        return _js_reads_another_service(tokens, match, a, b, ctx, item.file) \
+            or _js_calls_a_reader(ctx, item.file, tokens, a, b)
     values = _js_written_values(ctx, tokens, match, item)
-    return bool(values) and all(_js_from_answer(tokens, match, a, b, answer) for a, b in values)
+    if not values:
+        return False
+    sites = _js_closure_calls(ctx, item.file, tokens, match, top, item.at) or [item.at]
+    for site in sites:
+        answer = _js_answer_names(tokens, match, top + 1, site, reads)
+        if not answer or not (_js_under_answer(tokens, match, top, site, answer)
+                              or _js_after_answer_exit(ctx, item.file, tokens, match, top, site, answer)):
+            return False
+        if not all(_js_from_answer(tokens, match, a, b, answer) for a, b in values):
+            return False
+    return True
+
+
+def _js_closure_calls(ctx, rel, tokens, match, top, at):
+    """The calls, in the function whose body opens at tokens[top], of the function that holds tokens[at] when that
+    one is held in a name declared there (`const deactivate = async () => {...}`), or [] when it is no such function
+    or is never called there."""
+    holding = routedata._js_enclosing(ctx, rel, at)
+    if len(holding) < 2:
+        return []
+    name, (start, end), _kind = holding[0]
+    if not name or not (top < start and end <= match[top]):
+        return []
+    declared = [k for k in range(top + 1, start) if tokens[k].kind == "name" and tokens[k].value == name
+                and k >= 1 and tokens[k - 1].value in ("const", "let") and jslex.is_punct(tokens[k + 1], "=")]
+    if len(declared) != 1:
+        return []
+    calls = []
+    for k in range(top + 1, match[top]):
+        token = tokens[k]
+        if token.kind != "name" or token.value != name or start <= k < end or k == declared[0]:
+            continue
+        if not jslex.is_punct(tokens[k + 1], "(") or jslex.is_punct(tokens[k - 1], ".", "?."):
+            return []           # handed on or read some other way: where it runs is not known
+        calls.append(k)
+    return calls
 
 
 # How many functions of the project deep a read from another service may sit under the call that gives its answer
@@ -702,7 +794,7 @@ def _js_reader_body(ctx, rel, name, chain, at, depth):
             continue
         other_tokens = ctx.tokens(other)
         other_match = events.pairs(other_tokens)
-        if _js_reads_another_service(other_tokens, other_match, start, end):
+        if _js_reads_another_service(other_tokens, other_match, start, end, ctx, other):
             return True
         if depth < _READER_DEPTH and _js_calls_a_reader(ctx, other, other_tokens, start, end, depth + 1):
             return True
@@ -771,12 +863,36 @@ def _js_answer_names(tokens, match, start, end, reads=None):
     return answer
 
 
-def _js_reads_another_service(tokens, match, a, b):
-    """True when tokens[a:b] call fetch() with no method or GET, axios.get(), or a Stripe retrieve, list or search."""
+def _js_reads_another_service(tokens, match, a, b, ctx=None, rel=None):
+    """True when tokens[a:b] call fetch() with no method or GET, axios.get(), or a Stripe retrieve, list or search;
+    and, in a file of the project (rel) that imports the library, a read of the App Store Server API client
+    (getAllSubscriptionStatuses, getTransactionInfo) or google-auth-library's client.request({ url }) with no method
+    or GET, its TypeScript type arguments aside (getClient().request<Purchase>({ url }))."""
+    modules = {module for module, _name in routedata._js_imports(ctx, rel).values()} if ctx is not None else set()
     for k in range(a, b - 1):
         token = tokens[k]
-        if token.kind != "name" or not jslex.is_punct(tokens[k + 1], "("):
+        if token.kind != "name":
             continue
+        if token.value == "request" and modules & _GOOGLE_AUTH_LIBRARIES and k > a \
+                and jslex.is_punct(tokens[k - 1], ".", "?."):
+            opener = k + 1
+            if jslex.is_punct(tokens[opener], "<"):
+                opener = jslex.type_arguments_end(tokens, opener, b) or opener
+            if opener < b and jslex.is_punct(tokens[opener], "(") and opener in match:
+                args = jslex.split_args(tokens, opener)
+                members = _js_members(tokens, match, *args[0]) if len(args) == 1 else None
+                methods = [span for key, span in members or () if key == "method"]
+                if members is not None and None not in dict(members) and any(key == "url" for key, _s in members) \
+                        and (not methods or (methods[0] is not None and methods[0][1] - methods[0][0] == 1
+                                             and tokens[methods[0][0]].kind == "str"
+                                             and tokens[methods[0][0]].value.upper() == "GET")):
+                    return True
+            continue
+        if not jslex.is_punct(tokens[k + 1], "("):
+            continue
+        if token.value in _APPLE_READS and _APPLE_LIBRARY in modules and k > a \
+                and jslex.is_punct(tokens[k - 1], ".", "?."):
+            return True
         before = tokens[k - 1] if k > a else None
         dotted = before is not None and jslex.is_punct(before, ".", "?.")
         if token.value == "fetch" and (not dotted or tokens[k - 2].value in ("window", "globalThis")):
@@ -820,7 +936,10 @@ def _js_free_names(tokens, a, b):
 
 
 def _js_under_answer(tokens, match, top, at, answer):
-    """True when tokens[at] runs only in the block of an if (or its else) whose condition reads the answer."""
+    """True when tokens[at] runs only in the block of an if (or its else) whose condition reads the answer, or in
+    the one statement of such an if written without braces (`if (!state) return deactivate();`)."""
+    if _js_braceless_if(tokens, match, top, at, answer):
+        return True
     k = at
     while True:
         opener = events.enclosing(tokens, match, k)
@@ -835,6 +954,27 @@ def _js_under_answer(tokens, match, top, at, answer):
                 if any(name in answer for name in _js_free_names(tokens, match[j] + 1, j)):
                     return True
         k = opener
+
+
+def _js_braceless_if(tokens, match, top, at, answer):
+    """True when tokens[at] is in the one statement an if without braces holds, and the if's condition reads the
+    answer: `if (!state) return hint ? null : deactivate();`."""
+    opener = events.enclosing(tokens, match, at)
+    while opener is not None and opener > top and not jslex.is_punct(tokens[opener], "{"):
+        opener = events.enclosing(tokens, match, opener)
+    if opener is None or opener < top or opener not in match:
+        return False
+    k, hi = opener + 1, match[opener]
+    while k < hi:
+        end = routedata.js_statement_end(tokens, match, k, hi)
+        if k <= at < end:
+            if tokens[k].value == "if" and k + 1 < hi and jslex.is_punct(tokens[k + 1], "(") and k + 1 in match:
+                close = match[k + 1]
+                return close < at and not jslex.is_punct(tokens[close + 1], "{") \
+                    and any(name in answer for name in _js_free_names(tokens, k + 2, close))
+            return False
+        k = end
+    return False
 
 
 def _js_written_values(ctx, tokens, match, item):
@@ -1033,8 +1173,9 @@ def _creates_if_missing(ctx, item):
       a row that exists alone.
 
     No value it writes, and no key the lookup uses, may come from the request (req, body, query, params,
-    searchParams and the like), in the function or through a name declared from one before it; and each call on the
-    way from the route must pass nothing from the request either. The signed-in user a session call gives is the
+    searchParams and the like), in the function or through a name declared from one before it, nor from a parameter
+    the calls on the way from the route hand what the request sent (_js_request_params): a helper given `req` that
+    passes on only the session's user may still make the row. The signed-in user a session call gives is the
     caller's own (_js_signed_in_user), though the call is handed the request's headers. A follow or a like made only
     when missing, from an id the request names, stays a change."""
     if item.file.endswith(".py") or not isinstance(item.at, int) or not (
@@ -1095,22 +1236,55 @@ def _creates_if_missing(ctx, item):
         return False
     if not idempotent and not _js_found_then_left(tokens, match, span, item.at, model, keyed, lookup):
         return False
+    carried = _js_request_params(ctx, item)
+    if carried is None:
+        return False
     lookups = _js_lookup_values(tokens, match, span, item.at, model, lookup)
     spans = written + lookups
-    if any(not _js_not_from_request(tokens, match, span, item.at, a, b) for a, b in spans):
-        return False
-    for rel, site in item.trail:          # each call on the way passes nothing from the request
+    return all(_js_not_from_request(tokens, match, span, item.at, a, b, carried=carried) for a, b in spans)
+
+
+def _js_request_params(ctx, item):
+    """The parameters of the function holding a change that carry what the request sent, down the calls on the way
+    from the route (item.trail, the route's own call first): a parameter carries it when the call reaching it hands it
+    a value read from the request (_js_not_from_request) or from such a parameter of its own, by position, a rest
+    parameter taking what is left. None when a call on the way cannot be read, or hands the request to a function
+    whose parameters cannot be told (`import verify from` a function of another name, `x => ...`), or when what comes
+    next runs in a function inside the one called (NextAuth's signIn callback in getAuthOptions(req, res))."""
+    carried = frozenset()
+    steps = list(item.trail)
+    for index, (rel, site) in enumerate(steps):
         if rel.endswith(".py") or not isinstance(site, int):
-            return False
-        caller = ctx.tokens(rel)
-        caller_match = events.pairs(caller)
+            return None
+        tokens = ctx.tokens(rel)
+        match = events.pairs(tokens)
         outer = routedata._js_enclosing(ctx, rel, site)
-        if not outer or site + 1 >= len(caller) or not jslex.is_punct(caller[site + 1], "("):
-            return False
-        for a, b in jslex.split_args(caller, site + 1):
-            if not _js_not_from_request(caller, caller_match, outer[0][1], site, a, b):
-                return False
-    return True
+        if not outer or site + 1 >= len(tokens) or not jslex.is_punct(tokens[site + 1], "("):
+            return None
+        sent = [n for n, (a, b) in enumerate(jslex.split_args(tokens, site + 1))
+                if not _js_not_from_request(tokens, match, outer[0][1], site, a, b, carried=carried)]
+        if not sent:
+            carried = frozenset()
+            continue
+        next_rel, next_site = steps[index + 1] if index + 1 < len(steps) else (item.file, item.at)
+        if not isinstance(next_site, int):
+            return None
+        holding = routedata._js_enclosing(ctx, next_rel, next_site)
+        if not holding or holding[0][0] != tokens[site].value:
+            return None         # it runs in a function inside the one called (a callback another caller hands values)
+        inner = ctx.tokens(next_rel)
+        inner_match = events.pairs(inner)
+        params = routedata._js_params(inner, inner_match, holding[0][1])
+        if params is None or not jslex.is_punct(inner[params[0] - 1], "("):
+            return None
+        segments = jslex.split_args(inner, params[0] - 1, types=True)
+        rest = bool(segments) and jslex.is_punct(inner[segments[-1][0]], "...")
+        names = set()
+        for n in sent:
+            if n < len(segments) or rest:
+                names |= routedata._js_names_in(inner, *segments[min(n, len(segments) - 1)])
+        carried = frozenset(names)
+    return carried
 
 
 def _js_path_statements(tokens, match, span, site, lo=None, hi=None):
@@ -1291,19 +1465,21 @@ def _js_lookup_values(tokens, match, span, site, model, lookup=None):
     return values
 
 
-def _js_not_from_request(tokens, match, span, before, a, b, depth=0):
+def _js_not_from_request(tokens, match, span, before, a, b, depth=0, carried=frozenset()):
     """True when the value at tokens[a:b] reads nothing the request carries: no name such as req, body or
-    searchParams, and no name declared from one earlier in the function (followed two levels). The signed-in user a
-    session call gives (`await auth.api.getSession({ headers: req.headers })`, `await getUser(req)`) is the caller's
-    own, not a value the request chose."""
+    searchParams, none of the names carried (parameters handed what the request sent, _js_request_params), and no
+    name declared from one earlier in the function (followed two levels). The signed-in user a session call gives
+    (`await auth.api.getSession({ headers: req.headers })`, `await getUser(req)`) is the caller's own, not a value
+    the request chose."""
     if _js_signed_in_user(tokens, a, b):
         return True
     for name in _js_free_names(tokens, a, b):
-        if name in _REQUEST_NAMES:
+        if name in _REQUEST_NAMES or name in carried:
             return False
         if depth < 2:
             declared = _js_declared_before(tokens, match, span, name, before)
-            if declared and not _js_not_from_request(tokens, match, span, before, *declared, depth=depth + 1):
+            if declared and not _js_not_from_request(tokens, match, span, before, *declared, depth=depth + 1,
+                                                     carried=carried):
                 return False
     return True
 

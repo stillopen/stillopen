@@ -1319,6 +1319,26 @@ class CommitWithNothingToSaveTest(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(self.outcome(route), "passed")
 
+    def test_methods_of_objects_the_project_does_not_make(self):
+        """A list's append and a Redis client's pubsub are not the project's append and subscribe, which change rows."""
+        classes = ("from redis import Redis\n\n\nclass Queue:\n    def append(self, item):\n"
+                   "        self.items.append(item)\n\n\nclass Broker:\n    def subscribe(self, name):\n"
+                   "        self.row.subscribed = True\n\n\n")
+        route = ('@app.get("/stream")\ndef stream(redis: %s, session: Session = Depends(get_session)):\n'
+                 "    channels = %s\n    channels.append(\"user\")\n    pubsub = redis.pubsub()\n"
+                 "    pubsub.subscribe(*channels)\n    session.commit()\n    return {}\n")
+        self.assertEqual(self.outcome(classes + route % ("Redis", "[]")), "passed")
+        self.assertEqual(self.outcome(classes + route % ("Optional[Redis]", "list()")), "passed")
+        for name, (annotation, channels) in {
+                "an object of the project's": ("Broker", "[]"),
+                "an object of no known class": ("", "[]"),
+                "a list the function does not make": ("Redis", "get_channels()")}.items():
+            with self.subTest(name):
+                source = classes + route % (annotation, channels)
+                if not annotation:
+                    source = source.replace("redis: , ", "redis, ")
+                self.assertEqual(self.outcome(source), "failed")
+
     def test_a_change_to_save(self):
         cases = {
             "a column set in the work handed over": (
@@ -1522,6 +1542,59 @@ class MirroredAnswerTest(unittest.TestCase):
                 self.assertEqual(self.outcome(retrieve + test + update), "failed")
 
 
+    def test_a_closure_called_where_the_answer_allows(self):
+        """A function held in a name that writes only literals is judged where it is called: a store sync that marks
+        the caller's row inactive only when the store answers that the subscription lapsed."""
+        retrieve = "  const state = await stripe.subscriptions.retrieve(subId);\n"
+        closure = ("  const deactivate = async () => {\n    await prisma.subscription.updateMany({ where: { userId: 1 }, "
+                   "data: { active: %s } });\n  };\n")
+        self.assertEqual(self.outcome(closure % "false" + retrieve + "  if (!state) return deactivate();\n"
+                                      "  if (state.status !== \"active\") { return deactivate(); }\n"), "passed")
+        cases = {
+            "called without a test": closure % "false" + retrieve + "  await deactivate();\n",
+            "one call before the answer": closure % "false" + "  await deactivate();\n" + retrieve
+                                          + "  if (!state) return deactivate();\n",
+            "a test of something else": closure % "false" + retrieve + "  if (!subId) return deactivate();\n",
+            "handed on": closure % "false" + retrieve + "  if (!state) return deactivate();\n"
+                                                        "  setTimeout(deactivate, 10);\n",
+            "a value of the request's": "  const body = await req.json();\n" + closure % "body.active" + retrieve
+                                        + "  if (!state) return deactivate();\n",
+        }
+        for name, body in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.outcome(body), "failed")
+
+    def test_answers_from_the_app_and_play_stores(self):
+        """The App Store Server API client's reads, and google-auth-library's client.request({ url }) with no method,
+        are reads from another service, in a file that imports the library."""
+        apple = ('import { AppStoreServerAPIClient } from "@apple/app-store-server-library";\n'
+                 "const client = new AppStoreServerAPIClient(key, id, issuer, bundle, env);\n"
+                 "export async function storeState(id: string) {\n"
+                 "  const statuses = await client.%s(id);\n  return statuses.data;\n}\n")
+        google = ('import { JWT } from "google-auth-library";\nconst getClient = () => new JWT({ keyFile: "k" });\n'
+                  "export async function storeState(token: string) {\n"
+                  "  const res = await getClient().request<{ active: boolean }>({ url: `https://play.example/${token}`%s });\n"
+                  "  return res.data;\n}\n")
+        body = ('  const state = await storeState("t");\n'
+                "  if (!state) {\n    await prisma.subscription.update({ where: { userId: 1 }, data: { active: false } });\n"
+                "  }\n")
+        head = 'import { storeState } from "../../../lib/store";\n'
+        files = {"package.json": '{"dependencies": {"next": "15.0.0"}}\n',
+                 "app/api/thing/route.ts": head + "export async function GET(req: Request) {\n" + body
+                 + "  return Response.json({});\n}\n"}
+        for name, helper, outcome in (
+                ("apple", apple % "getAllSubscriptionStatuses", "passed"),
+                ("google", google % "", "passed"),
+                ("google with GET", google % ', method: "GET"', "passed"),
+                ("an apple write", apple % "extendSubscriptionRenewalDate", "failed"),
+                ("a google POST", google % ', method: "POST"', "failed"),
+                ("not the library", apple.replace("@apple/app-store-server-library", "./apple") % "getTransactionInfo",
+                 "failed")):
+            with self.subTest(name):
+                with TempProject(dict(files, **{"lib/store.ts": helper})) as root:
+                    self.assertEqual(run_check(app_003, root)["outcome"], outcome)
+
+
 class SecretGateTest(unittest.TestCase):
     """A change a request reaches only after showing a secret in a header (a scheduler's Bearer CRON_SECRET) is left
     out: a link, a preview, a crawler or another site's page cannot send it."""
@@ -1636,6 +1709,40 @@ class CreateIfMissingTest(unittest.TestCase):
         for name, (body, helper) in cases.items():
             with self.subTest(name):
                 self.assertEqual(self.outcome(body, helper), "failed")
+
+    def test_a_helper_given_the_request(self):
+        """A helper the route hands `req` may make the row, as long as what it passes on is not the request's."""
+        def outcome(route, helper):
+            files = next_route(route, extra={"lib/user.ts": self.HELPER % (self.EXIT, "githubId"),
+                                             "lib/context.ts": 'import { resolveUser } from "./user";\n' + helper})
+            files["app/api/thing/route.ts"] = 'import { contextFor } from "../../../lib/context";\n' + \
+                files["app/api/thing/route.ts"]
+            with TempProject(files) as root:
+                return run_check(app_003, root)["outcome"]
+        session = ("export async function contextFor(r: Request) {\n  const session = await getServerSession();\n"
+                   "  return resolveUser(session.githubId, session.login);\n}\n")
+        self.assertEqual(outcome("  await contextFor(req);\n", session), "passed")
+        cases = {
+            # the parameter is the request, under another name
+            "read_from_it": ("  await contextFor(req);\n",
+                             'export async function contextFor(r: Request) {\n  const id = new URL(r.url).'
+                             'searchParams.get("id");\n  return resolveUser(id, "x");\n}\n'),
+            "passed_on": ("  const body = await req.json();\n  await contextFor(body.id);\n",
+                          'export async function contextFor(id: string) {\n  return resolveUser(id, "x");\n}\n'),
+            "second_argument": ("  const body = await req.json();\n  await contextFor(1, body.id);\n",
+                                'export async function contextFor(n: number, id: string) {\n'
+                                '  return resolveUser(id, "x");\n}\n'),
+            "rest_parameter": ("  const body = await req.json();\n  await contextFor(1, body.id);\n",
+                               'export async function contextFor(...ids: string[]) {\n'
+                               '  return resolveUser(ids[1], "x");\n}\n'),
+            # its parameters cannot be read, so it may pass the request on
+            "one_bare_parameter": ("  await contextFor(req);\n",
+                                   'export const contextFor = r => resolveUser(new URL(r.url).searchParams.get("id"), '
+                                   '"x");\n'),
+        }
+        for name, (route, helper) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(outcome(route, helper), "failed")
 
     def test_upserts_that_only_fill_a_gap(self):
         cases = {
