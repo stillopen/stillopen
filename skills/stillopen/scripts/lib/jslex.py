@@ -34,6 +34,11 @@ _REGEX_AFTER_WORDS = frozenset((
 _STRING_AFTER_WORDS = _REGEX_AFTER_WORDS | frozenset(("from", "import", "export"))
 
 
+# After this many slashes on one line that open no regular expression, the rest of its slashes are divisions: each such
+# try reads to the line's end, so without a limit one long line of them takes minutes.
+_UNCLOSED = 50
+
+
 def _id_start(ch):
     return ch.isalpha() or ch in "_$" or ord(ch) > 127
 
@@ -50,6 +55,7 @@ def tokenize(src):
     line = 1
     depth = 0
     templates = []
+    failed = [0, 0]     # [line, how many regular expressions begun on it never closed]
     if src.startswith("#!"):
         end = src.find("\n")
         i = n if end < 0 else end
@@ -127,7 +133,7 @@ def tokenize(src):
             tokens.append(Token("str", "".join(buf), start))
             i = j
             continue
-        if ch == "/" and regex_allowed():
+        if ch == "/" and (failed[0] != line or failed[1] < _UNCLOSED) and regex_allowed():
             j, buf, in_class, closed = i + 1, [], False, False
             while j < n and src[j] != "\n":
                 c = src[j]
@@ -151,6 +157,7 @@ def tokenize(src):
                 tokens.append(Token("regex", "".join(buf), line))
                 i = j
                 continue
+            failed = [line, failed[1] + 1 if failed[0] == line else 1]
         if ch.isdigit() or (ch == "." and i + 1 < n and src[i + 1].isdigit()):
             j = i + 1
             while j < n and (_id_char(src[j]) or src[j] == "."):
@@ -184,10 +191,41 @@ def is_punct(token, *values):
     return token is not None and token.kind == "punct" and token.value in values
 
 
+# How far a bracket's end is looked for step by step before the file's whole bracket map is used (pairs).
+_NEAR = 200
+_PAIRS = collections.OrderedDict()
+_PAIRS_KEPT = 64
+
+
+def pairs(tokens):
+    """{index of an opening bracket: index of its closer} and the reverse, in one pass. The maps of the last token
+    lists are kept, each with its list, which stays alive while it is kept, so no other list can take its id. A map is
+    shared: its callers only read it."""
+    kept = _PAIRS.get(id(tokens))
+    if kept is not None and kept[0] is tokens:
+        _PAIRS.move_to_end(id(tokens))
+        return kept[1]
+    found, stack = {}, []
+    for i, token in enumerate(tokens):
+        if token.kind != "punct":
+            continue
+        if token.value in OPEN:
+            stack.append(i)
+        elif token.value in CLOSE and stack:
+            j = stack.pop()
+            found[j], found[i] = i, j
+    _PAIRS[id(tokens)] = (tokens, found)
+    if len(_PAIRS) > _PAIRS_KEPT:
+        _PAIRS.popitem(last=False)
+    return found
+
+
 def matching(tokens, index):
     """Index of the bracket that closes tokens[index], or the last index if unbalanced."""
     level = 0
     for j in range(index, len(tokens)):
+        if j - index == _NEAR and is_punct(tokens[index], *OPEN):
+            return pairs(tokens).get(index, len(tokens) - 1)
         token = tokens[j]
         if token.kind != "punct":
             continue
@@ -203,6 +241,7 @@ def matching(tokens, index):
 _TYPE_PUNCTS = frozenset((",", ".", "|", "&", "=>", "<", ">", ">>", ">>>", "(", ")", "[", "]", "{", "}", ":", ";",
                           "?"))
 _TYPE_INSIDE = frozenset((":", ";", "?"))       # only inside a (...), [...] or {...}, or ? : after extends
+_TYPE_DEPTH = 20        # no type nests deeper; a line of a < b < c ... is no type
 _TYPE_BEFORE = frozenset(("(", ",", "=", ":", "?", "=>", "[", "{", "|", "&", "<"))
 _TYPE_AFTER = frozenset(("(", ",", ")", "]", "}", ";", ".", "?.", "=", "=>", "|", "&", "||", "&&", "??", ":", "?",
                          ">", ">>", ">>>", "==", "===", "!=", "!=="))
@@ -251,6 +290,8 @@ def type_arguments_end(tokens, index, end=None, annotation=False, parameters=Fal
             return None
         elif value == "<":
             depth += 1
+            if depth > _TYPE_DEPTH:
+                return None
         elif value in (">", ">>", ">>>"):
             depth -= len(value)
             if depth < 0 or (depth == 0 and brackets):
@@ -279,6 +320,11 @@ def scan_to_comma(tokens, start, end, types=False):
                 k = skipped - 1
                 continue
         if token.value in OPEN:
+            if k - start >= _NEAR:
+                close = pairs(tokens).get(k)
+                if close is not None and close < end:
+                    k = close       # the bracket's inside holds no comma of this level
+                    continue
             level += 1
         elif token.value in CLOSE:
             if level == 0:

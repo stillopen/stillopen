@@ -4,6 +4,7 @@ Usage: recon.py --root PATH --out recon.json
 """
 import argparse
 import json
+import os
 import re
 import sys
 
@@ -17,6 +18,42 @@ _PROVIDERS = (("supabase", "Supabase"), ("stripe", "Stripe"), ("firebase", "Fire
 _REQUIREMENT = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9_.\-]*)")
 
 
+def pyproject_dependencies(text):
+    """The strings of [project] dependencies in a pyproject.toml, [] when it holds none or does not parse. Python 3.11
+    reads TOML itself; before it, _plain_dependencies reads that one list."""
+    if sys.version_info < (3, 11):
+        return _plain_dependencies(text)
+    import tomllib
+    try:
+        project = tomllib.loads(text).get("project")
+    except (ValueError, RecursionError):
+        return []
+    items = project.get("dependencies") if isinstance(project, dict) else None
+    return [item for item in items if isinstance(item, str)] if isinstance(items, list) else []
+
+
+_TOML_PIECE = re.compile(r"""#[^\n]*|"((?:[^"\\\n]|\\.)*)"|'([^'\n]*)'|(\])""")
+
+
+def _plain_dependencies(text):
+    """[project] dependencies read without a TOML parser: the strings of its list, comments aside."""
+    table = re.search(r"^[ \t]*\[[ \t]*project[ \t]*\][ \t]*(?:#.*)?$", text, re.M)
+    if table is None:
+        return []
+    rest = text[table.end():]
+    after = re.search(r"^[ \t]*\[", rest, re.M)
+    key = re.search(r"^[ \t]*dependencies[ \t]*=[ \t]*\[", rest, re.M)
+    if key is None or (after is not None and after.start() < key.start()):
+        return []
+    found = []
+    for piece in _TOML_PIECE.finditer(rest, key.end()):
+        if piece.group(3):
+            break
+        if not piece.group(0).startswith("#"):
+            found.append(piece.group(1) if piece.group(1) is not None else piece.group(2))
+    return found
+
+
 def _dependencies(ctx):
     js, py = set(), set()
     for rel in ctx.files:
@@ -24,7 +61,9 @@ def _dependencies(ctx):
         if base == "package.json":
             try:
                 data = json.loads(ctx.read(rel))
-            except ValueError:
+            except (ValueError, RecursionError):
+                continue
+            if not isinstance(data, dict):
                 continue
             for key in ("dependencies", "devDependencies", "peerDependencies"):
                 if isinstance(data.get(key), dict):
@@ -34,13 +73,8 @@ def _dependencies(ctx):
                 match = _REQUIREMENT.match(line)
                 if match:
                     py.add(match.group(1).lower().replace("_", "-"))
-        elif base == "pyproject.toml" and sys.version_info >= (3, 11):
-            import tomllib
-            try:
-                data = tomllib.loads(ctx.read(rel))
-            except ValueError:
-                continue
-            for item in data.get("project", {}).get("dependencies", []):
+        elif base == "pyproject.toml":
+            for item in pyproject_dependencies(ctx.read(rel)):
                 match = _REQUIREMENT.match(item)
                 if match:
                     py.add(match.group(1).lower().replace("_", "-"))
@@ -87,6 +121,9 @@ def main(argv=None):
     parser.add_argument("--root", required=True)
     parser.add_argument("--out", required=True)
     args = parser.parse_args(argv)
+    if not os.path.isdir(args.root):
+        print("No such folder: %s" % args.root, file=sys.stderr)
+        return 2
     try:
         outfile.check_file(args.out)
         jsonio.dump(recon(context.Context(args.root)), args.out)

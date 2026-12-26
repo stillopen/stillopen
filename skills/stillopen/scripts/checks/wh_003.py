@@ -58,7 +58,6 @@ _LOOK_FOR = events.STRIPE_EVENT_TEXT
 _RESPONSES = frozenset(("res", "response", "reply", "resp"))
 _FOLLOW = 3         # functions of the project followed from the handler's own code, steps in
 _VISITS = 400       # function bodies walked for one handler at most
-_PRISMA_MODEL = re.compile(r"^\s*model\s+(\w+)\s*\{(.*?)^\s*\}", re.S | re.M)
 _UNIQUE_CACHE = weakref.WeakKeyDictionary()
 
 
@@ -749,15 +748,14 @@ def _prisma_unique(ctx):
         return cached
     found = {}
     for rel in routedata.prisma_files(ctx):
-        for model in _PRISMA_MODEL.finditer(ctx.read(rel)):
+        for name, body in events.prisma_blocks(ctx.read(rel), "model"):
             fields = set()
-            for row in model.group(2).splitlines():
+            for row in body.splitlines():
                 parts = row.split("//")[0].split()
                 if len(parts) > 2 and not parts[0].startswith("@") and any(
                         part == "@id" or part == "@unique" or part.startswith(("@id(", "@unique("))
                         for part in parts[2:]):
                     fields.add(parts[0])
-            name = model.group(1)
             found.setdefault(name[0].lower() + name[1:], set()).update(fields)
     _UNIQUE_CACHE[ctx] = found
     return found

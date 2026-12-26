@@ -11,6 +11,7 @@ paths are compared.
 """
 import ast
 import os
+import stat
 
 from . import finding, jslex, jsonio
 
@@ -23,6 +24,7 @@ JS_EXTS = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs")
 LABELS = {"dns": "DNS"}
 OUTSIDE = "its real path is outside the project"
 TOO_LARGE = "it is over 1 MB"
+UNREADABLE = "it could not be read"
 
 
 def real_path(path):
@@ -79,6 +81,7 @@ class Context:
         self.recorder = recorder
         self.skipped = []
         self.outside = []
+        self.unreadable = []
         self.providers_read = {}
         self._text = {}
         self._tokens = {}
@@ -93,9 +96,12 @@ class Context:
     def _rel(self, path):
         return os.path.relpath(path, self.root).replace(os.sep, "/")
 
+    def _unlisted(self, error):
+        self.unreadable.append(self._rel(error.filename or self.root) + "/")
+
     def _walk(self):
         found = []
-        for folder, dirs, names in os.walk(self.root):
+        for folder, dirs, names in os.walk(self.root, onerror=self._unlisted):
             kept = []
             for name in sorted(d for d in dirs if d not in SKIP_DIRS):
                 if self._inside(os.path.join(folder, name)):
@@ -109,17 +115,27 @@ class Context:
                 if not self._inside(full):
                     self.outside.append(rel)
                     continue
-                if os.path.getsize(full) > MAX_BYTES:
+                try:            # a link that leads nowhere, a file gone since it was listed, one that may not be opened
+                    held = os.stat(full)
+                    readable = stat.S_ISREG(held.st_mode) and os.access(full, os.R_OK)
+                except OSError:
+                    readable = False
+                if not readable:
+                    self.unreadable.append(rel)
+                    continue
+                if held.st_size > MAX_BYTES:
                     self.skipped.append(rel)
                     continue
                 found.append(rel)
         self.skipped.sort()
         self.outside.sort()
+        self.unreadable.sort()
         return sorted(found)
 
     def not_read(self):
         """[(path, reason)] for every file or folder the audit did not read, in path order."""
-        return sorted([(rel, OUTSIDE) for rel in self.outside] + [(rel, TOO_LARGE) for rel in self.skipped])
+        return sorted([(rel, OUTSIDE) for rel in self.outside] + [(rel, TOO_LARGE) for rel in self.skipped]
+                      + [(rel, UNREADABLE) for rel in self.unreadable])
 
     def _refuse(self, rel):
         if rel not in self.outside:
@@ -154,11 +170,11 @@ class Context:
         return self._tokens[rel]
 
     def py_ast(self, rel):
-        """The parsed module, or None when it does not parse."""
+        """The parsed module, or None when it does not parse (nested deeper than Python's parser goes, too)."""
         if rel not in self._ast:
             try:
                 self._ast[rel] = ast.parse(self.read(rel), filename=rel)
-            except (SyntaxError, ValueError):
+            except (SyntaxError, ValueError, RecursionError, MemoryError):
                 self._ast[rel] = None
         return self._ast[rel]
 

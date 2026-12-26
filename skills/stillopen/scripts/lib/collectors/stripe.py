@@ -122,7 +122,7 @@ def collect(runner, args, start, end, out_root, sleep, recorder=None):
 
 
 def _events(runner, args, start, end, out_root, sleep, recorder, cli):
-    output = Output(out_root, SOURCE)
+    output = Output(out_root, SOURCE, getattr(args, "stamp", ""))
     commands, rows, first, last = [], 0, None, None
     partial, reason, cursor = False, "", None
     for page in range(1, MAX_PAGES + 1):
@@ -148,9 +148,8 @@ def _events(runner, args, start, end, out_root, sleep, recorder, cli):
         if problem:
             partial, reason = True, "stopped at page %d: %s" % (page, problem)
             break
-        output.write("page-%04d.json" % page, text[found[1]:found[2]])
         events = data["data"]
-        older = False
+        older, before = False, rows
         for event in events:
             created = event.get("created") if isinstance(event, dict) else None
             if not isinstance(created, int):
@@ -161,6 +160,7 @@ def _events(runner, args, start, end, out_root, sleep, recorder, cli):
                 rows += 1
                 first = created if first is None else min(first, created)
                 last = created if last is None else max(last, created)
+        output.write("page-%04d.json" % page, text[found[1]:found[2]], rows - before)
         if older or not data.get("has_more") or not events:
             break
         cursor = events[-1].get("id")
@@ -188,7 +188,7 @@ def next_page(data):
 
 
 def _activity(runner, args, start, end, out_root, sleep, recorder, cli):
-    output = Output(out_root, ACTIVITY_SOURCE)
+    output = Output(out_root, ACTIVITY_SOURCE, getattr(args, "stamp", ""))
     commands, rows, first, last = [], 0, None, None
     partial, reason, page_value, previous, newest_first, fell = False, "", None, None, True, False
     for page in range(1, MAX_PAGES + 1):
@@ -218,8 +218,7 @@ def _activity(runner, args, start, end, out_root, sleep, recorder, cli):
         if problem:
             partial, reason = True, "stopped at page %d: %s" % (page, problem)
             break
-        output.write("page-%04d.json" % page, text[found[1]:found[2]])
-        older = 0
+        older, before = 0, rows
         for entry in data["data"]:
             created = parse_time(entry.get("created")) if isinstance(entry, dict) else None
             if created is None:
@@ -233,6 +232,7 @@ def _activity(runner, args, start, end, out_root, sleep, recorder, cli):
                 rows += 1
                 first = created if first is None else min(first, created)
                 last = created if last is None else max(last, created)
+        output.write("page-%04d.json" % page, text[found[1]:found[2]], rows - before)
         page_value = next_page(data)
         if not data["data"] or page_value == "":
             break

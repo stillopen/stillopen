@@ -69,8 +69,6 @@ _LAPSED_WORDS = frozenset(("none", "unknown", "pending", "incomplete", "past", "
                            "deleted", "disabled", "banned", "revoked"))
 # Words of an object that holds what a client sent or a token carried, not a row the schema types.
 _UNTYPED_WORDS = frozenset(("session", "token", "jwt", "claims", "payload", "metadata", "cookie", "cookies"))
-_PRISMA_ENUM = re.compile(r"^\s*enum\s+(\w+)\s*\{(.*?)^\s*\}", re.S | re.M)
-_PRISMA_MODEL = re.compile(r"^\s*model\s+(\w+)\s*\{(.*?)^\s*\}", re.S | re.M)
 _STOP_WORDS = frozenset(("return", "await", "typeof", "void", "new", "case", "in", "of", "yield", "throw", "else"))
 _LOOK_FOR = r"(?i)plan|tier|subscription|entitle"
 _SHAPES = {
@@ -122,10 +120,10 @@ def prisma_enums(ctx):
         if not rel.endswith(".prisma") or events.is_test(rel):
             continue
         text = re.sub(r"//[^\n]*", "", ctx.read(rel))
-        for match in _PRISMA_ENUM.finditer(text):
-            enums[match.group(1)] = {line.split()[0] for line in match.group(2).splitlines()
-                                     if line.strip() and not line.strip().startswith("@@")}
-        models += [(match.group(1), match.group(2)) for match in _PRISMA_MODEL.finditer(text)]
+        for name, body in events.prisma_blocks(text, "enum"):
+            enums[name] = {line.split()[0] for line in body.splitlines()
+                           if line.strip() and not line.strip().startswith("@@")}
+        models += events.prisma_blocks(text, "model")
     fields, open_fields = {}, set()
     for model, body in models:
         for line in body.splitlines():
@@ -317,8 +315,7 @@ def _plan_values(tokens, match, functions, operand, prisma, at, depth=0):
     if len(operand) != 1 or operand[0].kind != "name" or depth > 1:
         return None
     name = operand[0].value
-    k = next((k for k in range(at - 1, 0, -1) if tokens[k].kind == "name" and tokens[k].value == name
-              and tokens[k - 1].kind == "name" and tokens[k - 1].value == "const"), None)
+    k = _const_in_scope(tokens, match, name, at)
     if k is None or k + 1 >= len(tokens):
         return None
     k += 1
@@ -339,6 +336,50 @@ def _plan_values(tokens, match, functions, operand, prisma, at, depth=0):
     if end < len(tokens) and jslex.is_punct(tokens[end], ";"):
         return _plan_values(tokens, match, functions, tokens[k:end], prisma, k, depth + 1)
     return None
+
+
+def _const_in_scope(tokens, match, name, at):
+    """The index of name in the `const name` it means at tokens[at], or None: the nearest one declared in a block that
+    holds tokens[at], with nothing between them that gives the name another meaning there (a let or var, or a
+    function around tokens[at] with a parameter of that name)."""
+    for k in range(at - 1, 0, -1):
+        if tokens[k].kind != "name" or tokens[k].value != name:
+            continue
+        before = tokens[k - 1]
+        if before.kind == "name" and before.value in ("const", "let", "var"):
+            opener = events.enclosing(tokens, match, k)
+            if opener is not None and not opener < at < match.get(opener, -1):
+                continue        # another block's
+            return k if before.value == "const" else None
+        if _parameter_around(tokens, match, k, at):
+            return None
+    return None
+
+
+def _parameter_around(tokens, match, k, at):
+    """True when tokens[k] stands in the parameters of a function whose body holds tokens[at]."""
+    opener, close = events.enclosing(tokens, match, k), k
+    while opener is not None:
+        if tokens[opener].value == "(":
+            close = match[opener]
+        opener = events.enclosing(tokens, match, opener) if tokens[opener].value != "(" else None
+    if close == k and not (k + 1 < len(tokens) and jslex.is_punct(tokens[k + 1], "=>")):
+        return False            # no parentheses around it, and not `plan => ...`
+    word = tokens[match[close] - 1].value if close != k and match[close] else ""
+    if word in ("if", "while", "for", "switch", "catch"):
+        return False
+    j = close + 1
+    while j < at and not jslex.is_punct(tokens[j], "{", "=>", ";"):
+        j += 1                  # a return type
+    if j >= at:
+        return False
+    if jslex.is_punct(tokens[j], "=>"):
+        if not jslex.is_punct(tokens[j + 1], "{"):
+            holder = events.enclosing(tokens, match, j)
+            inside = holder is None or at < match.get(holder, len(tokens))
+            return inside and not any(jslex.is_punct(token, ";") for token in tokens[j:at])
+        j += 1
+    return jslex.is_punct(tokens[j], "{") and at < match.get(j, -1)
 
 
 def _returned(tokens, match, body, enums):

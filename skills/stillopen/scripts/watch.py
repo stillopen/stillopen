@@ -19,6 +19,7 @@ Usage: watch.py --dir DIR [--every MIN] [--first-hours H] [--keep-days D] [--ale
 """
 import argparse
 import calendar
+import copy
 import hashlib
 import html
 import json
@@ -38,8 +39,13 @@ from lib.collectors.base import CollectError, Runner, iso_z
 from lib import spec as speclib
 from lib import paths
 
+# The provider flags that each read a log of their own: read apart, so one that fails asks again from where it stopped
+# while the other moves on. {provider: ((flag, the log's source), ...)}
+LOGS = {"stripe": (("stripe", "stripe-events"), ("stripe_activity", "stripe-activity")),
+        "vercel": (("vercel_project", "vercel-requests"), ("vercel_activity", "vercel-activity"))}
 OVERLAP = 300                       # each read reaches 5 minutes back over the last one
 DAY = 86400
+HOLD = 3600                         # how long a read that stops early keeps asking from the same place
 # How long each provider keeps what it reads, in hours, by plan (the vendors' docs, December 2026).
 RETENTION = {
     "supabase": {"free": 24, "pro": 168, "team": 672, "enterprise": 2160},
@@ -145,25 +151,44 @@ def approve(args, state, stdin, stdout, now):
     return True
 
 
+def log_jobs(args, providers):
+    """[(provider, the key its reads are remembered by, the source a failed read is shown as, args for it alone)]."""
+    jobs = []
+    for provider in providers:
+        flags = [(flag, source) for flag, source in LOGS.get(provider.NAME, ()) if getattr(args, flag, None)]
+        for flag, source in flags or [(None, provider.NAME)]:
+            alone = copy.copy(args)
+            for other, _source in flags:
+                if other != flag:
+                    setattr(alone, other, None)
+            jobs.append((provider, source, source, alone))
+    return jobs
+
+
 def read_logs(args, state, logs, runner, now, sleep, providers=None):
-    """One read of each provider, from where its last read stopped. Returns the reads, as stored."""
+    """One read of each log, from where its last read stopped. A read that fails asks again from the same place next
+    time, and so does one that stopped early (partial), for up to HOLD. Returns the reads, as stored."""
     reads = []
-    for provider in providers if providers is not None else chosen_providers(args):
+    for provider, key, shown, args in log_jobs(args, providers if providers is not None else chosen_providers(args)):
         with state.lock:
-            cursor = state.data["cursor"].get(provider.NAME)
+            cursor = state.data["cursor"].get(key, state.data["cursor"].get(provider.NAME))
         start = int(cursor - OVERLAP if cursor else now - args.first_hours * 3600)
         end = int(now)
+        args.stamp = "%s_%s" % (iso_z(start).replace(":", "-"), iso_z(end).replace(":", "-"))
         base = {"provider": provider.NAME, "asked": [iso_z(start), iso_z(end)], "at": iso_z(now)}
         try:
             results = provider.collect(runner, args, start, end, logs, sleep, None)
         except Exception as exc:     # one provider's failure is shown, and the others still read
-            reads.append(dict(base, source=provider.NAME, ok=False, reason=redact.redact_text(str(exc))[:300]))
+            reads.append(dict(base, source=shown, ok=False, reason=redact.redact_text(str(exc))[:300]))
             continue
         for item in results:
             reads.append(dict(base, source=item["source"], ok=True, rows=item["rows"], covered=item["covered"],
                               partial=item["partial"], reason=redact.redact_text(item.get("reason") or "")[:300]))
         with state.lock:
-            state.data["cursor"][provider.NAME] = end
+            if not any(item["partial"] for item in results) or (cursor and now - cursor > HOLD):
+                state.data["cursor"][key] = end
+            elif not cursor:
+                state.data["cursor"][key] = start + OVERLAP
     return reads
 
 
@@ -231,9 +256,12 @@ def cycle(args, state, folder, runner, config, ruleset, now, sleep=time.sleep, n
         state.data["reads"] = [read for read in state.data["reads"] + reads if _epoch(read["at"]) >= keep_from]
         summary = {"at": iso_z(now), "reads": len(reads), "failed": sum(1 for read in reads if not read["ok"]),
                    "events": result["summary"].get("events", 0), "hits": len(result["hits"]), "new": len(new),
+                   "problems": ["%s: %s" % (read["source"], read["reason"]) for read in reads
+                                if not read["ok"] or read["partial"]],
                    "first": first, "removed": removed, "seconds": round(time.monotonic() - began, 1)}
         state.data["cycles"] = (state.data["cycles"] + [summary])[-200:]
-        state.data["baseline"] = True
+        # what was there before the watcher is told apart by the first read that got something to read
+        state.data["baseline"] = state.data["baseline"] or any(read["ok"] for read in reads)
         state.save()
     if new and notify:
         notify(*alert_text(new))
@@ -518,8 +546,8 @@ def main(argv=None, stdin=None, stdout=None, runner=None, now=time.time, sleep=t
     runner = runner or Runner()
     if args.once:
         summary = cycle(args, state, folder, runner, config, ruleset, now(), sleep, notify)
-        stdout.write(_said(summary) + "\n")
-        return 0
+        stdout.write(_said(summary, "") + "\n" + "".join("  %s\n" % text for text in summary["problems"]))
+        return 1 if summary["failed"] else 0
     server, url = serve(args, state)
     stdout.write("Dashboard: %s\nReading every %d minutes. Stop with Ctrl+C.\n" % (url, args.every))
     if not args.no_browser:
@@ -545,7 +573,7 @@ def main(argv=None, stdin=None, stdout=None, runner=None, now=time.time, sleep=t
     return 0
 
 
-def _said(summary):
+def _said(summary, where=" (see the dashboard)"):
     text = "%s read %s: %d events, %d hits" % (summary["at"][11:16], "first" if summary["first"] else "again",
                                               summary["events"], summary["hits"])
     if summary["first"]:
@@ -553,7 +581,7 @@ def _said(summary):
     elif summary["new"]:
         text += ", %d new" % summary["new"]
     if summary["failed"]:
-        text += "; %d read%s failed (see the dashboard)" % (summary["failed"], "" if summary["failed"] == 1 else "s")
+        text += "; %d read%s failed%s" % (summary["failed"], "" if summary["failed"] == 1 else "s", where)
     return text
 
 

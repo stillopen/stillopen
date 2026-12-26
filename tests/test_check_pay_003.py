@@ -319,5 +319,43 @@ class NoGrantTest(unittest.TestCase):
             with self.subTest(rel):
                 self.assertEqual(where(self.check({rel: source})), [(rel, line)])
 
+
+class ScopeTest(unittest.TestCase):
+    """A const vouches only for the uses that mean it, not for another function's plan of the same name."""
+
+    SHOW = "export function show(team) {\n  const plan = team.plan;\n  return plan;\n}\n"
+    TOP = "const plan = team.plan;\n"
+
+    def outcome(self, source):
+        with TempProject({"a.ts": source, "prisma/schema.prisma": KnownPlanTest.SCHEMA}) as root:
+            return run_check(pay_003, root)["outcome"]
+
+    def test_another_plan_of_the_same_name(self):
+        cases = {
+            "a parameter": self.SHOW + 'export function isPro(plan) {\n  return plan !== "FREE";\n}\n',
+            "a typed parameter over a file's const": self.TOP + "export function isPro(plan?: string): boolean {\n"
+                                                    '  return plan !== "FREE";\n}\n',
+            "an arrow": self.TOP + 'export const isPro = (plan) => plan !== "FREE";\n',
+            "a bare arrow": self.TOP + 'export const isPro = plan => plan !== "FREE";\n',
+            "a destructured parameter": self.TOP + 'export function isPro({ plan }) {\n  return plan !== "FREE";\n}\n',
+            "a let": self.TOP + 'export function isPro(u) {\n  let plan = u.plan;\n  return plan !== "FREE";\n}\n',
+        }
+        for name, source in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.outcome(source), "failed")
+
+    def test_the_const_it_means(self):
+        cases = {
+            "the file's": self.TOP + 'export function isPro() {\n  return plan !== "FREE";\n}\n',
+            "after a test of it": 'export function isPro(team) {\n  const plan = team.plan;\n  if (plan) {\n'
+                                  '    return plan !== "FREE";\n  }\n  return false;\n}\n',
+            "beside another function's parameter": "export function f(plan) {\n  return plan;\n}\nexport function isPro("
+                                                   'team) {\n  const plan = team.plan;\n  return plan !== "FREE";\n}\n',
+        }
+        for name, source in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.outcome(source), "passed")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,5 +1,6 @@
 import os
 import unittest
+from unittest import mock
 
 import _path  # noqa: F401
 from fixtures import TempProject
@@ -73,6 +74,28 @@ class RoutesTest(unittest.TestCase):
             self.assertEqual(found["/webhooks/stripe"]["methods"], [{"method": "POST", "line": 2}])
             tokens = ctx.tokens("pages/api/items/index.ts")
             self.assertEqual(routes.handler_params(tokens), ["req"])
+
+
+class UnreadableTest(unittest.TestCase):
+    def test_what_cannot_be_opened_is_listed_and_the_rest_read(self):
+        """A link that leads nowhere, a file gone since it was listed: each stopped the audit."""
+        with TempProject({"a.ts": "x", "b.ts": "y"}) as root:
+            real = os.stat
+
+            def gone(path, *args, **kwargs):
+                if os.path.basename(str(path)) == "b.ts":
+                    raise FileNotFoundError(2, "gone", str(path))
+                return real(path, *args, **kwargs)
+            with mock.patch.object(context.os, "stat", gone):
+                ctx = context.Context(root)
+        self.assertEqual(ctx.files, ["a.ts"])
+        self.assertEqual(ctx.not_read(), [("b.ts", context.UNREADABLE)])
+
+    def test_a_folder_that_cannot_be_listed(self):
+        with TempProject({"a.ts": "x"}) as root:
+            ctx = context.Context(root)
+            ctx._unlisted(PermissionError(13, "no", os.path.join(ctx.root, "private")))
+        self.assertEqual(ctx.not_read(), [("private/", context.UNREADABLE)])
 
 
 if __name__ == "__main__":

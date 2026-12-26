@@ -46,7 +46,6 @@ _SEARCHED = ["stripe.subscriptions.cancel", "stripe.subscriptions.update", "stri
              "stripe.Subscription.delete"]
 _LOOK_FOR = r"delete_user|deleteUser|\.delete\("
 _ACCOUNTS = ("account", "accounts")
-_PRISMA_MODEL = re.compile(r"^\s*model\s+(\w+)\s*\{(.*?)^\s*\}", re.S | re.M)
 _PRISMA_MAP = re.compile(r"@@map\(\s*(?:name\s*:\s*)?\"([^\"]+)\"")
 _PRISMA_FIELDS = re.compile(r"fields\s*:\s*\[")
 _PRISMA_CASCADE = re.compile(r"onDelete\s*:\s*Cascade\b")
@@ -99,8 +98,8 @@ class _Schema:
         self.models = {}
         for rel in ctx.files:
             if rel.endswith(".prisma") and not events.is_test(rel) and not _is_seed(rel):
-                for model in _PRISMA_MODEL.finditer(_prisma_code(ctx.read(rel))):
-                    self.models.setdefault(model.group(1), _prisma_fields(model.group(2)))
+                for model, body in events.prisma_blocks(_prisma_code(ctx.read(rel)), "model"):
+                    self.models.setdefault(model, _prisma_fields(body))
         self.billing = {name for name, (fields, _table) in self.models.items()
                         if any(_billing_field(field) for field, _type, _rest in fields)}
 

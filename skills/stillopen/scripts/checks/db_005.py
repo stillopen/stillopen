@@ -83,6 +83,8 @@ def run(ctx, spec):
         findings.extend(_live(spec, database["functions"], reported, meant))
     elif snapshot is not None:
         unknown = "The Supabase snapshot does not record the live database functions."
+    elif not migrations.files(ctx):
+        unknown = "No usable SQL migrations and no Supabase snapshot were found, so the database functions were not read."
     if not findings and unknown:
         return finding.result(CHECK_ID, "could_not_check", unknown)
     return finding.from_findings(CHECK_ID, findings, spec["passed_note"])
@@ -290,13 +292,28 @@ def _plpgsql_target(tokens, at):
     return None
 
 
+# The words that open a clause of a query or statement: before a comma, the nearest one says what list it is in.
+_LIST_WORDS = frozenset(("set", "where", "select", "returning", "values", "using", "join", "having", "on", "by", "into"))
+
+
 def _set_assignment(tokens, eq, plpgsql):
-    """True when the `=` at tokens[eq] assigns: in an UPDATE's SET list (the nearest clause word before it at its depth
-    is SET), or as a PL/pgSQL assignment or declaration (_plpgsql_target)."""
+    """True when the `=` at tokens[eq] assigns: to a column in an UPDATE's SET list (its name follows SET, or a comma of
+    that list, whatever the values before it hold: a CASE, an AND), or as a PL/pgSQL assignment or declaration
+    (_plpgsql_target)."""
     if plpgsql and _plpgsql_target(tokens, eq):
         return True
-    depth = 0
-    for m in range(eq - 1, -1, -1):
+    m = eq - 1
+    if m < 0 or tokens[m][0] not in ("word", "name"):
+        return False
+    while m >= 2 and tokens[m - 1] == ("mark", ".") and tokens[m - 2][0] in ("word", "name"):
+        m -= 2
+    before = tokens[m - 1] if m else None
+    if before == ("word", "set"):
+        return True
+    if before != ("mark", ","):
+        return False
+    depth, cases = 0, 0
+    for m in range(m - 1, -1, -1):
         token = tokens[m]
         if token == ("mark", ")"):
             depth += 1
@@ -306,7 +323,11 @@ def _set_assignment(tokens, eq, plpgsql):
             depth -= 1
         elif depth == 0 and token == ("mark", ";"):
             return False
-        elif depth == 0 and token[0] == "word" and token[1] in _CLAUSE_WORDS:
+        elif depth == 0 and token == ("word", "end"):
+            cases += 1
+        elif depth == 0 and token == ("word", "case"):
+            cases = max(0, cases - 1)
+        elif depth == 0 and not cases and token[0] == "word" and token[1] in _LIST_WORDS:
             return token[1] == "set"
     return False
 

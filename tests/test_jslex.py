@@ -155,5 +155,17 @@ class TypeArgumentsTest(unittest.TestCase):
         self.assertIsNone(jslex.type_arguments_end(toks, 3))
 
 
+class BracketTest(unittest.TestCase):
+    def test_long_lists_are_split_as_short_ones(self):
+        """Past a few hundred tokens the file's bracket map is used: the answer is the same."""
+        inner = "[" + ", ".join("f(%d, {a: %d})" % (n, n) for n in range(200)) + "]"
+        tokens = jslex.tokenize("call(%s, b, (c, d))" % inner)
+        spans = jslex.split_args(tokens, 1)
+        self.assertEqual(len(spans), 3)
+        self.assertEqual([t.value for t in tokens[slice(*spans[1])]], ["b"])
+        self.assertEqual(jslex.matching(tokens, 1), len(tokens) - 1)
+        self.assertEqual(jslex.matching(jslex.tokenize("(" * 500), 0), 499, "never closed: the last token")
+
+
 if __name__ == "__main__":
     unittest.main()

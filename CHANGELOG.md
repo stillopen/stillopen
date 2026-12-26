@@ -5,6 +5,30 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **`watch.py` lost logs.** Each Stripe and Vercel read replaced the one before it, so the rolling hunt saw only the
+  latest. Every read is now kept beside the earlier ones. A provider's two logs are read apart, so when one fails it
+  asks again from where it stopped; a read that stops early asks again for up to an hour. `--once` exits 1 and says why
+  when a read failed, and a first read that got nothing no longer counts as what was there before.
+- **One file could stop the audit.** A `package.json` or `pyproject.toml` of an unexpected shape, Python nested too
+  deep to parse, a link that leads nowhere, or a file that cannot be opened. The last two are now listed as not read, as
+  are folders that cannot be listed, in the project and in a folder of logs.
+- **One file could hang the audit.** A long line of brackets or slashes, or a Prisma schema or migration of blocks that
+  never close, took minutes, since the work grew with the square of its length.
+- **Checks that passed over what they had not read.** DB-003, DB-005 and DB-006 without usable migrations or a snapshot,
+  and 18 checks of a Python app's code when a file of it does not parse here, now say they could not check. A pass
+  beside a scan that could not finish says which part was not checked.
+- **DB-005** took `set name = case ... end, updated_by = auth.uid()` for a comparison with the caller, **PAY-003** let a
+  `const plan` in one function vouch for another function's `plan`, and **APP-003** took a parameter typed with an alias
+  of the project's own class (`inbox: InboxDep`) for a library's object. Each hid real findings.
+- **`changed-only` could be led astray.** An added line that reads `++ b/other` moved the lines after it to another
+  file, so `fail-on` missed them.
+- `--write-baseline` leaves out no finding the SARIF holds (those a review set aside were missing). `run_checks.py` and
+  `recon.py` exit 2 for a project folder that does not exist, and `hunt.py` exits 1, as documented, for a bad option.
+- A Vercel page that says there is more but names no next page marks the read partial. `pyproject.toml` dependencies
+  are read on Python 3.9 and 3.10 too.
+
 ## [0.3.0] - 2026-12-26
 
 Version `0.3.0`. Still a pre-release: expect false positives and gaps. It fixes a security problem in the GitHub

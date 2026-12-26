@@ -124,8 +124,9 @@ class CliTest(unittest.TestCase):
             self.assertEqual(code, 0)
             with open(os.path.join(out, "timeline.csv"), encoding="utf-8") as handle:
                 self.assertEqual(handle.readline().strip(), "time,level,rule,title,summary")
-            with self.assertRaises(SystemExit), open(os.devnull, "w") as quiet, redirect_stderr(quiet):
+            with self.assertRaises(SystemExit) as left, open(os.devnull, "w") as quiet, redirect_stderr(quiet):
                 hunt.main([os.path.join(root, "logs"), "--profile", "huge"], stdout=quiet)
+            self.assertEqual(left.exception.code, 1, "2 says a hit was found")
         finally:
             shutil.rmtree(root, ignore_errors=True)
 

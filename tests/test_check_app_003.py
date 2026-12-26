@@ -1339,6 +1339,18 @@ class CommitWithNothingToSaveTest(unittest.TestCase):
                     source = source.replace("redis: , ", "redis, ")
                 self.assertEqual(self.outcome(source), "failed")
 
+    def test_aliases_of_the_projects_own_classes(self):
+        route = ('@app.get("/read")\ndef rd(inbox: %s, session: Session = Depends(get_session)):\n'
+                 "    inbox.mark_read(session.get(Item, 1))\n    session.commit()\n    return {}\n")
+        head = "from typing import Annotated\nfrom redis import Redis\n"
+        for name, alias in {"annotated": "InboxDep = Annotated[Inbox, Depends(Inbox)]\n",
+                            "twice": "Box = Inbox\nInboxDep = Annotated[Box, Depends(Inbox)]\n",
+                            "quoted": 'InboxDep = Annotated["Inbox", Depends(make)]\n'}.items():
+            with self.subTest(name):
+                self.assertEqual(self.outcome(head + alias + "\n\n" + route % "InboxDep"), "failed")
+        library = "RedisDep = Annotated[Redis, Depends(get_redis)]\n\n\n"
+        self.assertEqual(self.outcome(head + library + route % "RedisDep"), "passed")
+
     def test_a_change_to_save(self):
         cases = {
             "a column set in the work handed over": (

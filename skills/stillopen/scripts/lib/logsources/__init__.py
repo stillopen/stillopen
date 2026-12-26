@@ -400,7 +400,8 @@ def plan_files(root, forced=()):
         full = path if os.path.isabs(path) else os.path.join(root, path)
         overrides.append((os.path.normcase(os.path.abspath(full)), name))
     files, skipped = [], []
-    for path, rel in find_files(root):
+    unlisted = []
+    for path, rel in find_files(root, unlisted.append):
         normal = os.path.normcase(os.path.abspath(path))
         source = next((name for prefix, name in overrides
                        if normal == prefix or normal.startswith(prefix.rstrip("\\/") + os.sep)), None)
@@ -409,6 +410,11 @@ def plan_files(root, forced=()):
             files.append((path, rel, source))
         else:
             skipped.append({"path": rel, "reason": "not a log format this tool knows"})
+    for error in unlisted:
+        if os.path.abspath(error.filename or root) == os.path.abspath(root):
+            raise error         # the logs folder itself: a hunt over nothing is no hunt
+        skipped.append({"path": os.path.relpath(error.filename, root).replace("\\", "/") + "/",
+                        "reason": "the folder could not be read"})
     return files, skipped
 
 
@@ -423,12 +429,13 @@ def forced_sources(values):
     return out
 
 
-def find_files(root):
-    """Every readable file under root, as (absolute path, path relative to root), sorted."""
+def find_files(root, onerror=None):
+    """Every readable file under root, as (absolute path, path relative to root), sorted. onerror is given the OSError
+    of each folder that cannot be listed."""
     found = []
     if os.path.isfile(root):
         return [(root, os.path.basename(root))]
-    for folder, dirs, names in os.walk(root):
+    for folder, dirs, names in os.walk(root, onerror=onerror):
         dirs[:] = sorted(d for d in dirs if not d.startswith("."))
         for name in sorted(names):
             if name.startswith(".") or name in ("collect.json", "hunt.config.json"):

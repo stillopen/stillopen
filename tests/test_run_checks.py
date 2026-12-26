@@ -1,5 +1,8 @@
 import os
+import tempfile
+import time
 import unittest
+from contextlib import redirect_stderr
 
 import _path  # noqa: F401
 from _path import DEMO, SKILL
@@ -84,6 +87,65 @@ class RunChecksTest(unittest.TestCase):
         for event in events:
             self.assertEqual(schema_check.validate_def(event, schema, "event"), [])
             self.assertIsInstance(event["duration_ms"] or 0, int)
+
+
+class HostileProjectTest(unittest.TestCase):
+    """No file of the project stops the audit, hangs it, or makes a check pass over what it did not read."""
+
+    def run_on(self, files):
+        with TempProject(files) as root:
+            return {item["id"]: item for item in run_checks.run(root, strict=True)["checks"]}
+
+    def test_manifests_of_any_shape(self):
+        deep = "[" * 100000
+        cases = {"pyproject.toml": ("project = 1\n", "[project]\ndependencies = [1]\n", "[project]\ndependencies = 1\n",
+                                    "a = " + deep),
+                 "package.json": ("[]", "1", '{"dependencies": [1]}', deep), "deep.py": ("x = " + "-" * 100000 + "1\n",)}
+        for name, texts in cases.items():
+            for text in texts:
+                with self.subTest(name, text=text[:40]):
+                    with TempProject({name: text}) as root:
+                        self.assertEqual(recon.recon(context.Context(root))["tags"], [])
+
+    def test_pyproject_dependencies_without_a_toml_parser(self):
+        text = ('[build-system]\nrequires = ["x"]\n\n[project] # app\nname = "a"\ndependencies = [\n  "fastapi>=0.1", # web\n'
+                "  'uvicorn[standard]',\n  # \"flask\",\n]\n\n[tool.x]\ndependencies = [\"django\"]\n")
+        self.assertEqual(recon._plain_dependencies(text), ["fastapi>=0.1", "uvicorn[standard]"])
+        self.assertEqual(recon.pyproject_dependencies(text), ["fastapi>=0.1", "uvicorn[standard]"])
+        self.assertEqual(recon._plain_dependencies('[tool.x]\ndependencies = ["django"]\n'), [])
+        self.assertEqual(recon._plain_dependencies('[project]\nname = "a"\n[tool.x]\ndependencies = ["b"]\n'), [])
+
+    def test_python_that_does_not_parse_is_no_pass(self):
+        app = "from fastapi import FastAPI\napp = FastAPI()\n\n@app.get('/x')\ndef x():\n    return 1\n%s"
+        manifest = {"requirements.txt": "fastapi\nsqlalchemy\n"}
+        fine = self.run_on(dict(manifest, **{"main.py": app % ""}))
+        broken = self.run_on(dict(manifest, **{"main.py": app % "x = = 1\n"}))
+        self.assertEqual(fine["APP-003"]["outcome"], "passed")
+        self.assertEqual({name for name in run_checks._PYTHON_CODE if broken[name]["outcome"] == "passed"}, set())
+        self.assertIn("main.py did not parse", broken["APP-003"]["reason"])
+        script = self.run_on(dict(manifest, **{"main.py": app % "", "tools/old.py": "print 'hi'\n"}))
+        self.assertEqual(script["APP-003"]["outcome"], "passed", "a script that is no part of the app")
+
+    def test_long_lines_of_brackets_and_slashes(self):
+        """Each took minutes: work grew with the square of the line's length."""
+        cases = {"a.ts": ("(" * 15000 + ")" * 15000, "/[" * 15000, "a<" * 15000),
+                 "schema.prisma": ("enum A {\n" * 15000,),
+                 "supabase/migrations/1.sql": ("do $$ begin " + "foreach t in array array['a'] loop " * 6000 + "end $$;",
+                                               "do $$ begin " + "for f in select 1 loop " * 6000 + "end $$;",
+                                               "create table a(" * 8000)}
+        for name, texts in cases.items():
+            for text in texts:
+                with self.subTest(name, text=text[:20]):
+                    began = time.monotonic()
+                    self.run_on({name: text, "package.json": '{"dependencies": {"next": "15.0.0"}}'})
+                    self.assertLess(time.monotonic() - began, 30)
+
+    def test_a_missing_root_is_an_error(self):
+        with tempfile.TemporaryDirectory() as folder, open(os.devnull, "w") as quiet, redirect_stderr(quiet):
+            for main in (run_checks.main, recon.main):
+                self.assertEqual(main(["--root", os.path.join(folder, "none"), "--out",
+                                       os.path.join(folder, "out.json")]), 2)
+            self.assertEqual(os.listdir(folder), [])
 
 
 if __name__ == "__main__":

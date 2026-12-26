@@ -73,6 +73,24 @@ def py_files(ctx):
     return [rel for rel in ctx.py_files() if not is_test(rel) and not is_tooling(rel)]
 
 
+_PRISMA_HEAD = re.compile(r"^[ \t]*(model|enum)[ \t]+(\w+)[ \t]*\{", re.M)
+_PRISMA_END = re.compile(r"^[ \t]*\}", re.M)
+
+
+def prisma_blocks(text, kind):
+    """[(name, body)] of the model or enum blocks (kind) of a Prisma schema: from the head's brace to the first line
+    that starts with a closing one. A block that never ends is none, and ends the reading."""
+    found, at = [], 0
+    while True:
+        head = _PRISMA_HEAD.search(text, at)
+        end = _PRISMA_END.search(text, head.end()) if head else None
+        if end is None:
+            return found
+        if head.group(1) == kind:
+            found.append((head.group(2), text[head.end():end.start()]))
+        at = end.end()
+
+
 def unparsed(ctx, pattern):
     """Python files, tests left out, that do not parse here and mention pattern, so they could hide a finding."""
     return [rel for rel in py_files(ctx) if ctx.py_ast(rel) is None and re.search(pattern, ctx.read(rel))]
@@ -92,38 +110,7 @@ def words(name):
     return [word.lower() for word in re.split(r"[^A-Za-z0-9]+", spaced) if word]
 
 
-# The bracket maps of the last token lists pairs() was given: the analysis asks for one file's again at each step of a
-# walk, and on a project of large files matching them anew each time took most of a run. Each is kept with its list,
-# which stays alive while it is kept, so no other list can take its id; only the last few are kept. A map is shared:
-# its callers only read it.
-_PAIRS = collections.OrderedDict()
-_PAIRS_KEPT = 64
-
-
-def pairs(tokens):
-    """{index of an opening bracket: index of its closer} and the reverse, in one pass."""
-    kept = _PAIRS.get(id(tokens))
-    if kept is not None and kept[0] is tokens:
-        _PAIRS.move_to_end(id(tokens))
-        return kept[1]
-    found = _pairs(tokens)
-    _PAIRS[id(tokens)] = (tokens, found)
-    if len(_PAIRS) > _PAIRS_KEPT:
-        _PAIRS.popitem(last=False)
-    return found
-
-
-def _pairs(tokens):
-    found, stack = {}, []
-    for i, token in enumerate(tokens):
-        if token.kind != "punct":
-            continue
-        if token.value in jslex.OPEN:
-            stack.append(i)
-        elif token.value in jslex.CLOSE and stack:
-            j = stack.pop()
-            found[j], found[i] = i, j
-    return found
+pairs = jslex.pairs     # {index of an opening bracket: index of its closer} and the reverse
 
 
 def js_compared(tokens):

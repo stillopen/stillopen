@@ -1223,6 +1223,18 @@ def grantees(roles):
     return [role for role in GRANTEES if role in roles]
 
 
+_END_LOOP = re.compile(r"\bend\s+loop\b", re.I)
+
+
+def _to_last_loop(body):
+    """body up to its last END LOOP: a loop's head after it never ends, and looking for its end from each such head
+    would read the rest of the body again and again."""
+    end = 0
+    for match in _END_LOOP.finditer(body):
+        end = match.end()
+    return body[:min(end + 1, len(body))] if end else ""
+
+
 def _loop_revokes(body):
     """[(schemas or None for every schema, names it spares, the only names it touches or None, roles)] for each loop
     in a DO block's body that revokes EXECUTE from the functions its query finds, one by one (_LOOP). The loop must
@@ -1233,7 +1245,7 @@ def _loop_revokes(body):
     is limited to (proname in (...), proname = '...'). Any other condition, or anything else in the loop, and the loop
     is not read: it may revoke from fewer functions than it seems to."""
     found = []
-    for loop in _LOOP.finditer(body):
+    for loop in _LOOP.finditer(_to_last_loop(body)):
         name, query, inside = loop.group(1).lower(), loop.group(2), loop.group(3)
         execute = _loop_revoke(inside, name)
         head = _LOOP_QUERY.match(query.strip())
@@ -1385,7 +1397,7 @@ def _loop_statements(body):
     literal whose other arguments are the loop's variable or literals joined to it with ||; else it is not read,
     since it may do more or less than it seems to."""
     blank = blank_sql(body)
-    loops = list(_FOREACH.finditer(blank))
+    loops = list(_FOREACH.finditer(_to_last_loop(blank)))
     outside = blank
     for loop in reversed(loops):
         outside = outside[:loop.start()] + outside[loop.end():]

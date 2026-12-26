@@ -12,6 +12,7 @@ import _path  # noqa: F401
 from _path import DEMO
 import make_logs
 import watch
+from lib.collectors import stripe
 from lib.collectors.base import CollectError
 
 NOW = 1796374800    # 2026-12-04T09:00:00Z, the end of the demo's three days
@@ -301,6 +302,79 @@ class CommandTest(unittest.TestCase):
         said = io.StringIO()
         self.assertEqual(watch.main(["--dir", tempfile.gettempdir(), "--stripe", "--every", "0"], stdout=said), 1)
         self.assertIn("must be 1 or more", said.getvalue())
+
+
+class SeparateReadsTest(unittest.TestCase):
+    """The watcher's own reads through the real Stripe collector."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="stillopen-watch-")
+        self.logs = os.path.join(self.dir, "logs")
+        self.args = watch.build_parser().parse_args(["--dir", self.dir, "--stripe", "--stripe-activity"])
+        self.state = watch.State(self.dir)
+        self.events, self.activity_fails = [], False
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def answer(self, _runner, argv, *_rest, **_more):
+        if "/v1/events" in argv:
+            return json.dumps({"object": "list", "data": self.events, "has_more": False})
+        if self.activity_fails:
+            raise CollectError("signed out")
+        return json.dumps({"data": [], "next_page_url": None})
+
+    def read(self, now):
+        with mock.patch.object(stripe, "version", return_value="1.99.0"), \
+                mock.patch.object(stripe, "run_command", self.answer):
+            return watch.read_logs(self.args, self.state, self.logs, None, now, lambda s: None, [stripe])
+
+    def kept(self):
+        folder, found = os.path.join(self.logs, "stripe-events"), []
+        for name in sorted(os.listdir(folder)):
+            with open(os.path.join(folder, name), encoding="utf-8") as handle:
+                found.append([item["id"] for item in json.load(handle)["data"]])
+        return found
+
+    def test_a_read_never_replaces_an_earlier_one(self):
+        event = {"object": "event", "type": "charge.failed", "data": {"object": {}}}
+        one, two = dict(event, id="evt_1", created=NOW - 600), dict(event, id="evt_2", created=NOW + 200)
+        self.events = [one]
+        self.read(NOW)
+        self.events = [two, one]
+        self.read(NOW + 300)
+        self.assertEqual(self.kept(), [["evt_1"], ["evt_2", "evt_1"]])
+        self.read(NOW + 900)
+        self.read(NOW + 1500)
+        self.assertEqual(len(self.kept()), 3, "a page with nothing in its window is not kept")
+
+    def test_a_log_that_fails_asks_again_from_its_own_place(self):
+        self.read(NOW)
+        self.activity_fails = True
+        reads = self.read(NOW + 300)
+        self.assertEqual([(r["source"], r["ok"]) for r in reads], [("stripe-events", True), ("stripe-activity", False)])
+        self.assertEqual(self.state.data["cursor"], {"stripe-events": NOW + 300, "stripe-activity": NOW})
+
+    def test_a_partial_read_asks_again_then_moves_on(self):
+        provider = FakeProvider()
+        partial = {"source": "app", "rows": 0, "partial": True, "reason": "rate limited", "covered": None}
+        provider.collect = lambda *a: [partial]
+
+        def read(now):
+            watch.read_logs(self.args, self.state, self.logs, None, now, lambda s: None, [provider])
+            return self.state.data["cursor"]["supabase"]
+        self.state.data["cursor"]["supabase"] = NOW
+        self.assertEqual(read(NOW + 300), NOW)
+        self.assertEqual(read(NOW + watch.HOLD + 300), NOW + watch.HOLD + 300)
+
+    def test_once_says_when_a_read_failed(self):
+        said, provider = io.StringIO(), FakeProvider(fail=True)
+        with mock.patch.object(watch, "PROVIDERS", (provider,)), \
+                mock.patch.object(provider, "add_arguments", lambda parser: None, create=True):
+            code = watch.main(["--dir", self.dir, "--once", "--yes"], stdout=said, now=lambda: NOW)
+        self.assertEqual(code, 1)
+        self.assertIn("supabase: the CLI said no", said.getvalue())
+        self.assertFalse(watch.State(self.dir).data["baseline"], "nothing was read, so nothing was there before")
 
 
 if __name__ == "__main__":

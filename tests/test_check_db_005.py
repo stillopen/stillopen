@@ -4,7 +4,7 @@ import tempfile
 import unittest
 
 import _path  # noqa: F401
-from checks import db_005
+from checks import db_003, db_005, db_006
 from fixtures import TempProject, demo_app, demo_snapshots, run_check, where
 from lib import jsonio
 
@@ -298,7 +298,7 @@ class MigrationFoldersTest(unittest.TestCase):
     def test_a_refused_file_makes_nothing(self):
         refused = (CodeTest.PINNED + "create function public.make_thing(p_user uuid, p_note text default null, "
                    "p_steps jsonb) returns void language sql security definer as $$ select 1 $$;\n")
-        self.assertEqual(self.check({INIT: refused})["outcome"], "passed")
+        self.assertEqual(self.check({INIT: refused})["outcome"], "could_not_check")
         fine = {
             "array default": "p_scopes text[] default array['read', 'write']::text[], p_more int default 1",
             "out after default": "p_note text default null, out p_id uuid",
@@ -564,6 +564,28 @@ class LiveTest(unittest.TestCase):
         row = dict(self.ROW, name="add_credits")
         self.assertEqual(where(self.check([row], {INIT: DEFINER})), [(INIT, 1)])
         self.assertEqual(self.check(None)["outcome"], "could_not_check")
+
+
+class ReviewTest(unittest.TestCase):
+    """False passes a review found."""
+
+    def outcome(self, files):
+        with TempProject(files) as root:
+            return run_check(db_005, root)["outcome"]
+
+    def test_a_set_list_after_a_case_or_an_and_only_writes_the_id(self):
+        for value in ("case when p_name = '' then name else p_name end", "p_name || (select 'x')",
+                      "p_name is distinct from 'x' and true"):
+            body = "begin\n  update public.teams set name = %s, updated_by = auth.uid() where id = p_team;\nend" % value
+            with self.subTest(value):
+                self.assertEqual(self.outcome({INIT: SignedInTest.function(body)}), "failed")
+                both = body.replace("id = p_team", "id = p_team and owner_id = auth.uid()")
+                self.assertEqual(self.outcome({INIT: SignedInTest.function(both)}), "passed")
+
+    def test_no_sql_and_no_snapshot_is_no_pass(self):
+        for check in (db_003, db_005, db_006):
+            with TempProject({"supabase/config.toml": "project_id = 'x'\n"}) as root:
+                self.assertEqual(run_check(check, root)["outcome"], "could_not_check")
 
 
 if __name__ == "__main__":

@@ -677,4 +677,7 @@ def _check_text(check, outcome, by_check):
         return check.get("reason") or "It could not run."
     if outcome == "not_applicable":
         return "Does not apply to this app."
-    return check.get("passed_note") or "No problem found."
+    note = check.get("passed_note") or "No problem found."
+    reason = check.get("reason") or ""
+    at = reason.find("Part of it could not be checked: ")       # merge.PARTLY
+    return note + (" " + reason[at:] if at >= 0 else "")

@@ -149,7 +149,7 @@ def collect(runner, args, start, end, out_root, sleep, recorder=None):
 
 
 def _requests(runner, args, start, end, out_root, sleep, recorder, cli):
-    output = Output(out_root, SOURCE)
+    output = Output(out_root, SOURCE, getattr(args, "stamp", ""))
     commands, rows, first, last = [], 0, None, None
     partial, reason, cursor = False, "", None
     for page in range(1, MAX_PAGES + 1):
@@ -170,11 +170,13 @@ def _requests(runner, args, start, end, out_root, sleep, recorder, cli):
             partial, reason = True, "stopped at page %d: %s" % (page, exc)
             break
         text, count, a, b, more, cursor, total, older = _read(json_lines(text), start, end)
-        output.write("page-%04d.jsonl" % page, text)
+        output.write("page-%04d.jsonl" % page, text, count)
         rows += count
         if a is not None:
             first = a if first is None else min(first, a)
             last = b if last is None else max(last, b)
+        if more and not cursor and not (total and older == total):
+            partial, reason = True, "page %d says there is more but gives no next page" % page
         if not more or not cursor or (total and older == total):
             break   # the last page, or one wholly older than the window: so are the rest
     else:
@@ -222,7 +224,7 @@ def _activity(runner, args, start, end, out_root, sleep, recorder, cli):
     if found is not None and found < ACTIVITY_MIN_VERSION:
         raise CollectError("The vercel CLI is %s; the activity log needs %s or later. Update it from %s" % (
             ".".join(map(str, found)), ".".join(map(str, ACTIVITY_MIN_VERSION)), INSTALL))
-    output = Output(out_root, ACTIVITY_SOURCE)
+    output = Output(out_root, ACTIVITY_SOURCE, getattr(args, "stamp", ""))
     commands, rows, first, last = [], 0, None, None
     partial, reason, cursor, seen = False, "", None, set()
     for page in range(1, MAX_PAGES + 1):
@@ -244,7 +246,7 @@ def _activity(runner, args, start, end, out_root, sleep, recorder, cli):
                 raise
             partial, reason = True, "stopped at page %d: %s" % (page, exc)
             break
-        output.write("page-%04d.json" % page, saved)
+        output.write("page-%04d.json" % page, saved, len(events))
         rows += len(events)
         if a is not None:
             first = a if first is None else min(first, a)

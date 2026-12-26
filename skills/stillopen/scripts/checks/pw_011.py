@@ -53,7 +53,6 @@ _PRISMA_SCALAR = frozenset(("equals", "in", "notIn", "lt", "lte", "gt", "gte", "
 _PRISMA_PINS = frozenset(("equals", "in"))
 _PRISMA_FIELD = re.compile(r"^\s*(\w+)\s+(\w+)(\[\])?\??(.*)$")
 _PRISMA_FIELDS = re.compile(r"fields\s*:\s*\[([^\]]*)\]")
-_PRISMA_MODELS = re.compile(r"^\s*model\s+(\w+)\s*\{(.*?)^\s*\}", re.S | re.M)
 _USER_MODELS = frozenset(("user", "users"))
 
 
@@ -383,15 +382,15 @@ def _prisma_schema(ctx):
     def build():
         found = {}
         for rel in routedata.prisma_files(ctx):
-            for model in _PRISMA_MODELS.finditer(ctx.read(rel)):
+            for model, body in events.prisma_blocks(ctx.read(rel), "model"):
                 fields = {}
-                for line in model.group(2).splitlines():
+                for line in body.splitlines():
                     field = _PRISMA_FIELD.match(line.split("//", 1)[0])
                     if field and not field.group(1).startswith("@@"):
                         keys = _PRISMA_FIELDS.search(field.group(4))
                         fields[field.group(1)] = (field.group(2), tuple(
                             name.strip() for name in keys.group(1).split(",") if name.strip()) if keys else ())
-                found[_client_name(model.group(1))] = fields
+                found[_client_name(model)] = fields
         return found
     return routedata._cached(ctx, "pw_011_prisma_schema", build)
 

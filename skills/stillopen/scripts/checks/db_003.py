@@ -124,6 +124,8 @@ def run(ctx, spec):
         findings.extend(_live(spec, database, decided))
     elif snapshot is not None:
         unknown = "The Supabase snapshot does not record the live policies and column privileges."
+    elif not migrations.files(ctx):
+        unknown = "No usable SQL migrations and no Supabase snapshot were found, so the column privileges and policies were not read."
     if not findings and unknown:
         return finding.result(CHECK_ID, "could_not_check", unknown)
     return finding.from_findings(CHECK_ID, findings, spec["passed_note"])

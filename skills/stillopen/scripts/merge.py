@@ -21,6 +21,7 @@ import sys
 from lib import activity, finding, jsonio, logsources, outfile, paths, redact, schema_check, trace, version
 from lib import spec as speclib
 
+PARTLY = "Part of it could not be checked: "
 _ORDER = ("failed", "passed", "could_not_check", "not_applicable")
 HITS_PER_RULE = 50
 EVENTS_PER_HIT = 5
@@ -30,7 +31,8 @@ _REDACTED = re.compile(r"[A-Za-z0-9_]+\u2026[A-Za-z0-9_\-+/=]{4}")
 
 
 def combine(results, spec):
-    """One outcome per check from every fragment that reported it."""
+    """One outcome per check from every fragment that reported it. A pass beside a run that could not check says so in
+    its reason (PARTLY)."""
     if not results:
         if spec["kinds"] == ["reasoning"] or set(spec["kinds"]) == {"reasoning", "probe"}:
             return "could_not_check", "The reasoning checks were not run."
@@ -45,6 +47,9 @@ def combine(results, spec):
                 if result["reason"] and result["reason"] not in reasons \
                         and result["reason"] != spec["passed_note"]:
                     reasons.append(result["reason"])
+            missed = [r["reason"] for r in results if r["outcome"] == "could_not_check" and r["reason"]]
+            if outcome == "passed" and missed:
+                reasons.append(PARTLY + " ".join(dict.fromkeys(missed)))
             return outcome, " ".join(reasons)
     raise ValueError("no known outcome")
 

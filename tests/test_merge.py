@@ -344,6 +344,9 @@ class TwoScansTest(unittest.TestCase):
                                      specs(), "App", DATE)
                 row = {c["id"]: c for c in report["coverage"]["checks"]}["AUTH-002"]
                 self.assertEqual((row["outcome"], row["findings"]), (outcome, count))
+                if outcome == "passed":
+                    self.assertEqual(row["reason"], "P-05 asked 3 routes. Part of it could not be checked: Stopped at "
+                                                    "the budget.")
                 if one == two:
                     self.assertEqual(row["reason"], "Stopped at the budget. The site did not answer.")
         both = merge.merge([scan_fragment("a", "failed", "", "2026-12-06T10:00:0%d.000Z"),

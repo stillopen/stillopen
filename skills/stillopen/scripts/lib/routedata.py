@@ -67,7 +67,6 @@ _KEY_WORDS = frozenset(("key", "apikey", "secret", "signature", "webhook"))
 _SECRET = re.compile(r"SERVICE_ROLE|SERVICE_KEY|SECRET_KEY|SB_SECRET|sb_secret_", re.I)
 _PRIVILEGED_NAME = re.compile(r"admin|service", re.I)
 _REQUEST_NAMES = frozenset(("req", "request", "r", "ctx", "event"))
-_PRISMA_MODEL = re.compile(r"^\s*model\s+(\w+)\s*\{(.*?)^\s*\}", re.S | re.M)
 _USER_EXTRA = frozenset(("ensureAuthenticated", "isAuthenticated", "ensureLoggedIn", "requireLogin", "loginRequired",
                          "login_required", "getUserId", "get_user_id", "getCurrentUserId", "get_current_user_id",
                          "requireAuth", "require_auth"))
@@ -532,8 +531,7 @@ def _tables(ctx):
         if schema == "public":
             found[name] = list(table.columns)
     for rel in prisma_files(ctx):
-        for match in _PRISMA_MODEL.finditer(ctx.read(rel)):
-            model, body = match.group(1), match.group(2)
+        for model, body in events.prisma_blocks(ctx.read(rel), "model"):
             fields = [line.split()[0] for line in body.splitlines()
                       if line.strip() and not line.strip().startswith(("//", "@@")) and len(line.split()) > 1]
             found["prisma:" + model[0].lower() + model[1:]] = fields

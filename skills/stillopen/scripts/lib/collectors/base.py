@@ -387,10 +387,15 @@ def _text(path):
 class Output:
     """Raw files for one source under root/<source>/, each with its size and SHA-256. Each is written as the CLI
     printed it (without stray lines), secrets included: this is the evidence the hunt reads, and what it hides it
-    hides as it reads. Nothing is written through a link (lib.outfile)."""
+    hides as it reads. Nothing is written through a link (lib.outfile).
 
-    def __init__(self, root, source):
+    stamp, given by a caller that reads again and again into one folder (watch.py), starts each file's name, so a read
+    never replaces an earlier one's pages; a page with no record of the window asked for is then not kept, since
+    a list's first page comes back full whatever is new."""
+
+    def __init__(self, root, source, stamp=""):
         self.root = root
+        self.stamp = stamp
         self.source = source
         self.folder = os.path.join(root, source)
         self.files = []
@@ -398,7 +403,11 @@ class Output:
         outfile.check(self.folder, root)
         os.makedirs(self.folder, exist_ok=True)
 
-    def write(self, name, text):
+    def write(self, name, text, rows=1):
+        if self.stamp:
+            if not rows:
+                return None
+            name = "%s-%s" % (self.stamp, name)
         data = text.encode("utf-8")
         path = outfile.write_bytes(os.path.join(self.folder, name), data, self.root)
         try:

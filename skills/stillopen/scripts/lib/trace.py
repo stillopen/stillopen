@@ -66,7 +66,13 @@ def js_code_text(text):
     return "\n".join(" ".join(parts) for parts in rows)
 
 
+# A mention is a note for a reader. A line longer than this is generated, and a pattern with .* in it can take minutes.
+_READABLE = 5000
+
+
 def _hits(pattern, line):
+    if len(line) > _READABLE:
+        return False
     if isinstance(pattern, str):
         return pattern in line
     return bool(pattern.search(line))

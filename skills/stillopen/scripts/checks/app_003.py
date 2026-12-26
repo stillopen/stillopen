@@ -612,11 +612,58 @@ def _py_project_classes(ctx):
     return routedata._cached(ctx, "app003-py-classes", build)
 
 
+def _py_aliases(ctx):
+    """{name: the names it stands for} for each name a module of the project gives another meaning: InboxDep =
+    Annotated[Inbox, Depends(get_inbox)], type Box = Inbox, from .inbox import Inbox as Box."""
+    def build():
+        found = {}
+        for rel in events.py_files(ctx):
+            tree = ctx.py_ast(rel)
+            for node in tree.body if tree is not None else ():
+                if isinstance(node, (ast.Import, ast.ImportFrom)):
+                    for alias in node.names:
+                        if alias.asname:
+                            found.setdefault(alias.asname, set()).add(alias.name.rpartition(".")[2])
+                    continue
+                target = node.targets[0] if isinstance(node, ast.Assign) and len(node.targets) == 1 else \
+                    getattr(node, "target", None) or getattr(node, "name", None)
+                value = getattr(node, "value", None)
+                if isinstance(target, ast.Name) and isinstance(value, ast.AST):
+                    found.setdefault(target.id, set()).update(_py_type_names(value))
+        return found
+    return routedata._cached(ctx, "app003-py-aliases", build)
+
+
+def _py_type_names(node):
+    """The names in an annotation, or in what a type alias stands for, those in a quoted one ("Inbox") included."""
+    found = set()
+    for item in ast.walk(node):
+        if isinstance(item, ast.Name):
+            found.add(item.id)
+        elif isinstance(item, ast.Attribute):
+            found.add(item.attr)
+        elif isinstance(item, ast.Constant) and isinstance(item.value, str):
+            found.update(re.findall(r"[A-Za-z_]\w*", item.value[:200]))
+    return found
+
+
+def _py_annotated_names(ctx, annotation):
+    """_py_type_names of an annotation, with what each alias of the project among them stands for."""
+    aliases, found, queue = _py_aliases(ctx), set(), list(_py_type_names(annotation))
+    while queue:
+        name = queue.pop()
+        if name not in found:
+            found.add(name)
+            queue += aliases.get(name, ())
+    return found - _PY_TYPING
+
+
 def _py_library_receiver(ctx, rel, body, root, values, depth=0):
     """True when the receiver root of a method call, in the function body, holds nothing of the project's, so the
     method is not one of the project's of the same name: a container the function builds (channels = [] before
-    channels.append(...)); a parameter annotated only with classes the project does not define (redis: Redis, which
-    polar.redis makes an alias of redis.asyncio.Redis); or a name given only what a call on such an object gives
+    channels.append(...)); a parameter annotated only with classes the project does not define, aliases followed
+    (redis: Redis, which polar.redis makes an alias of redis.asyncio.Redis; not inbox: InboxDep, an Annotated[...] of
+    the project's Inbox); or a name given only what a call on such an object gives
     (async with redis.pubsub() as pubsub, before pubsub.subscribe(...))."""
     if root is None or depth > 2 or not isinstance(body, (ast.FunctionDef, ast.AsyncFunctionDef)):
         return False
@@ -626,8 +673,7 @@ def _py_library_receiver(ctx, rel, body, root, values, depth=0):
         if arg.arg == root:
             if arg.annotation is None:
                 return False
-            names = {node.id if isinstance(node, ast.Name) else node.attr for node in ast.walk(arg.annotation)
-                     if isinstance(node, (ast.Name, ast.Attribute))} - _PY_TYPING
+            names = _py_annotated_names(ctx, arg.annotation)
             return bool(names) and not names & _py_project_classes(ctx)
     given = values.get(root)
     if not given or any(value is None for value in given):

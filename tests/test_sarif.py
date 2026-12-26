@@ -276,5 +276,18 @@ class ActionTest(unittest.TestCase):
                          {key for key, _value, _line in self.doc.get("inputs").value})
 
 
+class ReviewTest(unittest.TestCase):
+    def test_a_changed_line_that_reads_like_a_diffs_header(self):
+        diff = ("--- a/app/x.ts\n+++ b/app/x.ts\n@@ -3,1 +1,2 @@\n--- a/old\n+++ b/decoy\n+x\n@@ -9,0 +11 @@\n+bad\n")
+        self.assertEqual(sarif.changed_lines(diff), {"app/x.ts": {1, 2, 11}})
+
+    def test_a_baseline_holds_what_the_sarif_holds(self):
+        aside = finding("APP-003-1", "APP-003", "low", [loc("a.ts", 1, "x")],
+                        review={"outcome": "set_aside", "kind": "k", "label": "l", "reason": "r"})
+        document = {"findings": [finding("DB-001-1", "DB-001", "high", [loc("b.sql", 1, "y")])], "set_aside": [aside]}
+        baseline = frozenset(sarif.baseline_document(document)["fingerprints"])
+        self.assertEqual((len(sarif.build(document)[1]), sarif.build(document, baseline)[1]), (2, []))
+
+
 if __name__ == "__main__":
     unittest.main()

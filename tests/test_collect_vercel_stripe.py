@@ -95,6 +95,13 @@ class VercelTest(unittest.TestCase):
                     vercel.command("acme-web", START, END, None, bad)
         self.assertEqual(vercel.command("acme-web", START, END, None, "a" * 4096)[-1], "--next=" + "a" * 4096)
 
+    def test_more_without_a_next_page_is_partial(self):
+        line = json.dumps({"type": "summary", "pagination": {"hasMore": True}}) + "\n"
+        runner = FakeRunner(lambda argv: (0, "Vercel CLI 64.2.0\n" if argv[1] == "--version" else line, ""))
+        (result,) = vercel.collect(runner, vargs(), START, END, self.out, lambda s: None)
+        self.assertTrue(result["partial"])
+        self.assertIn("gives no next page", result["reason"])
+
     def test_failures(self):
         with self.assertRaises(CollectError) as caught:
             vercel.collect(FakeRunner(vercel_handler([[]], version="Vercel CLI 63.9.0")), vargs(), START, END,

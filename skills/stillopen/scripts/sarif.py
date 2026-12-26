@@ -123,7 +123,7 @@ def build(report, baseline=(), specs=None):
     """(the SARIF document, the findings it holds). baseline: fingerprints to leave out. specs: the checks' documents
     (lib.spec.load_all), for the rules' general text."""
     specs = specs or {}
-    findings = report.get("findings", []) + (report.get("set_aside") or [])
+    findings = _considered(report)
     marks = fingerprints(findings)
     left_out = {"no_file_location": 0, "in_baseline": 0}
     rules, index, results, kept = [], {}, [], []
@@ -178,9 +178,14 @@ def build(report, baseline=(), specs=None):
     return document, kept
 
 
+def _considered(report):
+    """The findings the SARIF holds: the report's, and those a review set aside."""
+    return report.get("findings", []) + (report.get("set_aside") or [])
+
+
 def baseline_document(report):
     return {"kind": BASELINE_KIND, "tool_version": version.TOOL_VERSION,
-            "fingerprints": sorted(fingerprints(report.get("findings", [])).values())}
+            "fingerprints": sorted(fingerprints(_considered(report)).values())}
 
 
 def read_baseline(path):
@@ -201,7 +206,7 @@ def _count(number):
     return "%d finding%s" % (number, "" if number == 1 else "s")
 
 
-_HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+_HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
 def _git_path(text):
@@ -217,15 +222,22 @@ def _git_path(text):
 
 def changed_lines(diff):
     """{path: the line numbers the diff adds or changes in the new file}, from git diff --unified=0."""
-    changed, path = {}, None
-    for line in diff.splitlines():
+    changed, path, removed, added = {}, None, 0, 0
+    for line in diff.split("\n"):
+        if removed and line.startswith("-"):
+            removed -= 1        # a line of the hunk, whatever it reads like: "++ b/x" added is "+++ b/x" here
+            continue
+        if added and line.startswith("+"):
+            added -= 1
+            continue
         if line.startswith("+++ "):
             path = _git_path(line[4:])
             continue
         hunk = _HUNK.match(line)
+        if hunk:
+            removed, added = (int(hunk.group(n)) if hunk.group(n) is not None else 1 for n in (1, 3))
         if hunk and path:
-            start = int(hunk.group(1))
-            length = int(hunk.group(2)) if hunk.group(2) is not None else 1
+            start, length = int(hunk.group(2)), added
             changed.setdefault(path, set()).update(range(start, start + length))
     return changed
 

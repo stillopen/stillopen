@@ -45,7 +45,7 @@ It reads what each provider still keeps when it asks, and nothing else.
 
 While the watcher is stopped, or the computer is asleep or off, nothing is read. When it starts again it asks each provider from where it stopped, five minutes back to overlap, and the dashboard names the hours the provider may already have dropped: on Vercel's Hobby plan, a laptop closed for the night leaves the night's request logs unread, and the dashboard says which hours. Without `--supabase-plan` and `--vercel-plan` it assumes the shortest retention and says so. A quiet dashboard means nothing fired in the hours it could read.
 
-A read that fails (a CLI signed out, a rate limit) is shown with its reason, and the other providers are still read; the failed one asks again from the same place next time.
+A read that fails (a CLI signed out, a rate limit) is shown with its reason, and the other providers are still read; the failed one asks again from the same place next time. A provider's two logs (Stripe events and activity, Vercel requests and activity) are read apart, so one that fails does not hold up or skip the other. A read that stops early is shown as partial and asks from the same place again for up to an hour, then moves on. Each read is saved beside the earlier ones, never over them. `--once` exits 1 when a read failed, and prints why.
 
 ## The dashboard
 

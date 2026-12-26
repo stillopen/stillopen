@@ -249,6 +249,13 @@ def main(argv=None, stdout=None):
     """hunt.py LOGS runs a hunt (as does hunt.py scan LOGS); hunt.py rules|... runs that command."""
     stdout = stdout or sys.stdout
     argv = list(sys.argv[1:] if argv is None else argv)
+    try:
+        return _command(argv, stdout)
+    except SystemExit as exc:       # argparse exits 2 on a bad option, which here says a hit was found
+        raise SystemExit(1 if exc.code == 2 else exc.code)
+
+
+def _command(argv, stdout):
     if argv and argv[0] in hunt_commands.COMMANDS:
         command = argv.pop(0)
         if command != "scan":

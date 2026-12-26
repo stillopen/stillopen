@@ -4,12 +4,13 @@ Usage: run_checks.py --root PATH --out fragment.json [--snapshots DIR] [--strict
 """
 import argparse
 import importlib
+import os
 import pkgutil
 import sys
 import time
 
 import checks as checks_package
-from lib import activity, context, finding, jsonio, outfile, paths, version
+from lib import activity, context, events, finding, jsonio, outfile, paths, version
 from lib import spec as speclib
 import recon as recon_module
 
@@ -29,6 +30,21 @@ def load_modules():
 def applies(spec, tags):
     wanted = spec["applies_to"]
     return "any" in wanted or bool(set(wanted) & set(tags))
+
+
+# Checks that read a Python app's routes and calls and do not say themselves when a file of it does not parse here.
+_PYTHON_CODE = frozenset(("AB-001", "AB-002", "AB-003", "AB-004", "AB-005", "APP-001", "APP-002", "APP-003", "AUTH-001",
+                          "AUTH-011", "CFG-005", "CI-005", "PAY-001", "PAY-008", "PW-004", "PW-005", "PW-011",
+                          "WH-001"))
+_APP_CODE = r"\b(?:fastapi|flask|django|APIRouter|stripe|supabase)\b|@\w+\.(?:get|post|put|patch|delete|route|api_route)\b"
+
+
+def _not_all_read(ctx, result):
+    """The result, unless it passed over Python app code that does not parse here: then it could not check."""
+    if result["outcome"] != "passed" or result["id"] not in _PYTHON_CODE:
+        return result
+    missed = events.unparsed(ctx, _APP_CODE)
+    return events.not_parsed(result["id"], missed) if missed else result
 
 
 def _ran(recorder, spec, result, started):
@@ -61,7 +77,7 @@ def run(root, snapshots_dir=None, specs=None, strict=False):
             result = finding.result(module.CHECK_ID, "not_applicable", "No %s found in this project." % labels)
         else:
             try:
-                result = module.run(ctx, spec)
+                result = _not_all_read(ctx, module.run(ctx, spec))
             except Exception as exc:  # one broken check must not sink the run
                 if strict:
                     raise
@@ -87,6 +103,9 @@ def main(argv=None):
     parser.add_argument("--snapshots")
     parser.add_argument("--strict", action="store_true", help="re-raise check errors (for development)")
     args = parser.parse_args(argv)
+    if not os.path.isdir(args.root):
+        print("No such folder: %s" % args.root, file=sys.stderr)
+        return 2
     try:
         outfile.check_file(args.out)
         jsonio.dump(run(args.root, args.snapshots, strict=args.strict), args.out)
