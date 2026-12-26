@@ -5,6 +5,29 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-26
+
+Version `0.3.0`. Still a pre-release: expect false positives and gaps. It fixes a security problem in the GitHub
+Action, so update a pinned commit.
+
+### Security
+
+- **The GitHub Action could run a file of the project it audits.** The action counted the findings with an inline
+  `python -c` started in the workspace, where Python looks for modules first, so a `json.py` at the project's root was
+  run in its place. With an ordinary `pull_request` from a fork that code had a read-only token and no secrets; in a
+  workflow that checks out a pull request under `pull_request_target` it had what the job had. Both inline calls now
+  run isolated (`-I`). Version 0.2.0 is affected, and any commit after it up to this fix: move the action's pinned
+  commit to this release.
+
+### Known problems
+
+- `watch.py` saves each Stripe and Vercel read under the same file names, so a read replaces the one before it and the
+  rolling hunt sees only the latest. When one of a provider's two logs cannot be read, the next read of that one starts
+  after the gap too. Until this is fixed, use `collect.py` and `hunt.py` for those two providers.
+- A malformed `package.json` or `pyproject.toml`, or a very deeply nested Python file, stops the whole audit.
+- DB-005 passes when a Supabase project has neither migrations nor a snapshot, and APP-003 when a Python file with
+  routes does not parse: read those two passes as "not checked".
+
 ### Added
 
 - **watch.py.** Keeps reading Supabase, Vercel, Stripe and GitHub logs every few minutes through the read-only CLI
@@ -74,15 +97,6 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   trial of a code check for the first found 11 projects in 95 with both halves, but could not tell a plan column the
   server keeps up to date from a stale one, so it is a reasoning check. Each is planted in the demo's notes with its
   fixed twin, and has its Sigma rule. The catalogue is 75 checks in thirteen areas and 223 Sigma rules.
-
-### Security
-
-- **The GitHub Action could run a file of the project it audits.** The action counted the findings with an inline
-  `python -c` started in the workspace, where Python looks for modules first, so a `json.py` at the project's root was
-  run in its place. With an ordinary `pull_request` from a fork that code had a read-only token and no secrets; in a
-  workflow that checks out a pull request under `pull_request_target` it had what the job had. Both inline calls now
-  run isolated (`-I`). Version 0.2.0 is affected, and any commit after it up to this fix: move the action's pinned
-  commit to this release.
 
 ### Fixed
 
@@ -345,6 +359,7 @@ false positives and gaps.
   the route checks (AUTH-008, APP-003 and PW-011) about 6%. The verdicts are drafts by Claude, not yet confirmed by
   a person. The results are at [stillopen.github.io](https://stillopen.github.io).
 
-[Unreleased]: https://github.com/stillopen/stillopen/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/stillopen/stillopen/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/stillopen/stillopen/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/stillopen/stillopen/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/stillopen/stillopen/releases/tag/v0.1.0
