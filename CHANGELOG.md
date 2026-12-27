@@ -5,6 +5,13 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **CFG-004: catches that can only see harmless text.** The error message a catch sends is no longer reported when
+  nothing in its try can throw an internal error: it only reads the request, calls `fetch`, queries Supabase (which
+  returns its errors) or throws the app's own words, or everything else runs after a webhook's signature was checked, so
+  only its sender reads the answer. One call that cannot be placed keeps the finding.
+
 ## [0.3.1] - 2026-12-27
 
 Version `0.3.1`. Still a pre-release: expect false positives and gaps. It fixes the known problems listed under 0.3.0.

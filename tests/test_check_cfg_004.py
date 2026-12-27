@@ -516,5 +516,68 @@ class AdminGateTest(unittest.TestCase):
                     self.assertEqual(run_check(cfg_004, root)["outcome"], outcome)
 
 
+class NothingInternalTest(unittest.TestCase):
+    """The text a catch sends is judged by what its try can throw: a call that cannot be placed keeps the finding."""
+
+    ROUTE = ('import { createClient } from "@supabase/supabase-js";\nimport Stripe from "stripe";\n'
+             'import { helper } from "../../../lib/helper";\nconst supabase = createClient("u", "k");\n'
+             "export async function POST(req) {\n  try {\n%s\n    return Response.json({ ok: true });\n"
+             "  } catch (error) {\n    return Response.json({ error: error.message }, { status: 500 });\n  }\n}\n")
+
+    def outcome(self, body, helper="export async function helper() {}\n", stripe="^22.1.1"):
+        files = {"package.json": '{"dependencies": {"next": "15.0.0", "stripe": "%s"}}' % stripe,
+                 "app/api/x/route.ts": self.ROUTE % body, "lib/helper.ts": helper}
+        with TempProject(files) as root:
+            return run_check(cfg_004, root)["outcome"]
+
+    def test_platform_text_and_the_apps_own_words(self):
+        cases = {
+            "the body and a fetch": "const { id } = await req.json();\nconst res = await fetch(`https://a.example/${id}`);\n"
+                                    "if (!res.ok) throw new Error(`Upstream said ${res.status}`);\nawait res.json();",
+            "supabase gives its error back": 'const { error } = await supabase.from("a").insert({ a: 1 }).select().single();\n'
+                                             'if (error) throw new Error("Could not save");',
+            "a list": "const { items } = await req.json();\nitems.filter((i) => i.ok).map((i) => i.id).join();",
+        }
+        for name, body in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.outcome(body), "passed")
+        swallowed = "export async function helper() {\n  try {\n    await db.query('x');\n  } catch (e) {\n    return null;\n  }\n}\n"
+        self.assertEqual(self.outcome("await helper();", swallowed), "passed")
+
+    def test_what_may_be_internal(self):
+        cases = {
+            "a database": "await prisma.user.findMany();", "a tagged template": "await prisma.$queryRaw`SELECT 1`;",
+            "a model's find": "await User.find({ a: 1 });", "a store's keys": 'await redis.keys("*");',
+            "a promise made elsewhere": "await inFlight;", "a constructor not known": "new Client(process.env.URL);",
+            "a caught error passed on": "const { error } = await supabase.from('a').select();\nif (error) throw error;",
+            "its text": "const { error } = await supabase.from('a').select();\nif (error) throw new Error(error.message);",
+            "another service's reply": "const res = await fetch('https://a.example');\nconst reply = await res.text();\n"
+                                       "throw new Error(`Failed: ${reply}`);",
+            "a credential JSON.parse quotes": "JSON.parse(process.env.CREDENTIALS);",
+        }
+        for name, body in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.outcome(body), "failed")
+        for name, helper in {"in a helper": "export async function helper() {\n  await db.query('x');\n}\n",
+                             "a helper's catch that throws on": "export async function helper() {\n  try {\n    await db.query("
+                                                                "'x');\n  } catch (e) {\n    throw e;\n  }\n}\n"}.items():
+            with self.subTest(name):
+                self.assertEqual(self.outcome("await helper();", helper), "failed")
+
+    def test_after_a_webhooks_signature(self):
+        verify = 'const event = stripe.webhooks.constructEvent(await req.text(), req.headers.get("stripe-signature"), secret);\n'
+        write = "await prisma.order.update({ where: { id: 1 }, data: { paid: true } });"
+        self.assertEqual(self.outcome(verify + write), "passed")
+        helper = "export async function helper(body) {\n  %s  %s\n}\n" % (verify, write)
+        self.assertEqual(self.outcome("await helper(await req.text());", helper), "passed")
+        for name, body in {"before it": write + "\n" + verify, "only sometimes": "if (req.live) { %s }\n%s" % (verify, write),
+                           "behind &&": "live && stripe.webhooks.constructEvent(a, b, c);\n" + write}.items():
+            with self.subTest(name):
+                self.assertEqual(self.outcome(body), "failed")
+        for version in ("^23.2.0", "^23.0.0", "latest", ">=20"):
+            with self.subTest(version):
+                self.assertEqual(self.outcome(verify + write, stripe=version), "failed", "its error can name the secret")
+
+
 if __name__ == "__main__":
     unittest.main()

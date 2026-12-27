@@ -24,7 +24,11 @@
   under an if that holds only outside production (or after one that returns in production). A response reached
   only after the request has shown a secret in a header is not reported either (routedata.js_secret_gated), nor one
   only staff reach (_admins_only): every route holding it is under an admin path and checks for an admin before
-  the try whose catch sends it.
+  the try whose catch sends it. Nor is the message a catch sends when nothing in its try can throw an internal error
+  (_nothing_internal): each call there is known to throw only text of the platform or none (reading the request, fetch,
+  JSON, a Supabase query, which returns its error), or is a function of the project of which the same is true, every
+  throw carries text the app wrote, or all that is left runs after a webhook's signature was checked, so that only its
+  sender reads the answer. One call that cannot be placed keeps the finding.
 - debug:
   - Django DEBUG = True in a settings module that is not for development or tests, unless a
     settings module sets it otherwise (at its top level, or under an if for production);
@@ -32,6 +36,7 @@
   - Flask app.run(debug=True) listening on every interface, whose debugger runs code.
 """
 import ast
+import json
 import re
 
 from lib import events, finding, handlers, jslex, routedata, trace
@@ -74,8 +79,9 @@ def run(ctx, spec):
         tokens = ctx.tokens(rel)
         if jslex.has_directive(tokens, "use client") or _client_path(rel):
             continue
-        leaks = [(line, what) for line, what in _js_leaks(tokens, classes | _framework_classes(tokens))
-                 if not _behind_a_secret(ctx, rel, tokens, line)
+        leaks = [(line, what) for line, what, at in _js_leaks(tokens, classes | _framework_classes(tokens))
+                 if not _nothing_internal(ctx, rel, tokens, at, what)
+                 and not _behind_a_secret(ctx, rel, tokens, line)
                  and not _admins_only(ctx, rel, line, routes.get(rel, ()))]
         findings.extend(_findings(ctx, spec, rel, "message", leaks))
     overridden = debug_overridden(ctx)
@@ -728,8 +734,228 @@ def _js_leaks(tokens, classes=frozenset()):
         what = _js_error_text(args, caught, status, client, derived)
         if what:
             line = tokens[i - 1].line if tokens[i - 1].value == "new" else tokens[i].line
-            found.append((line, what))
+            found.append((line, what, i))
     return sorted(set(found))
+
+
+# What a call in a try can throw (_nothing_internal). Functions and methods whose errors carry only the platform's own
+# text ("Unexpected token", "fetch failed"), or that throw none.
+_SAFE_CALLS = frozenset(("fetch", "String", "Number", "Boolean", "parseInt", "parseFloat", "isNaN", "encodeURIComponent",
+                         "decodeURIComponent", "encodeURI", "decodeURI", "atob", "btoa", "setTimeout", "clearTimeout",
+                         "headers", "cookies", "getServerSession", "structuredClone"))
+_SAFE_CLASSES = frozenset(("URL", "URLSearchParams", "Date", "Error", "TypeError", "RangeError", "Response",
+                           "NextResponse", "Headers", "FormData", "Blob", "File", "Uint8Array", "ArrayBuffer", "TextEncoder",
+                           "TextDecoder", "AbortController", "Map", "Set", "Array", "RegExp", "Promise"))
+_SAFE_ROOTS = frozenset(("console", "JSON", "Math", "Object", "Array", "Date", "Number", "String", "Buffer", "crypto", "Promise",
+                         "Response", "NextResponse", "AbortSignal", "URL"))
+_SAFE_METHODS = frozenset((
+    # the request, a fetch's answer, headers and forms
+    "json", "text", "formData", "arrayBuffer", "blob", "has",
+    # strings, lists, dates
+    "trim", "toLowerCase", "toUpperCase", "split", "join", "slice", "substring", "replace", "replaceAll", "startsWith",
+    "endsWith", "includes", "indexOf", "match", "matchAll", "test", "padStart", "padEnd", "toString", "toFixed",
+    "toISOString", "getTime", "charCodeAt", "flat", "sort", "reverse", "push", "concat", "encode", "decode", "abort"))
+# A list's own, when given a function (users.find((u) => ...)) or nothing (form.keys()): a database has them too
+# (User.find({...}), redis.keys("*")).
+_LIST_METHODS = frozenset(("map", "filter", "find", "findIndex", "some", "every", "reduce", "forEach", "flatMap", "keys",
+                           "values", "entries"))
+_GET_ROOTS = frozenset(("headers", "headersList", "searchParams", "cookies", "cookieStore", "formData", "form", "params", "request",
+                        "req"))
+# supabase-js gives its errors back in its answer and throws none (until throwOnError, which is none of these).
+_SUPABASE_METHODS = frozenset((
+    "from", "select", "insert", "update", "upsert", "delete", "rpc", "eq", "neq", "gt", "gte", "lt", "lte", "like",
+    "ilike", "is", "in", "contains", "or", "not", "filter", "match", "order", "limit", "range", "single", "maybeSingle",
+    "getUser", "getSession", "invoke", "schema"))
+_SUPABASE_CLIENTS = frozenset(("createClient", "createServerClient", "createBrowserClient"))
+_DATE_PARTS = re.compile(r"^[gs]et(?:UTC)?(?:Date|Day|Month|FullYear|Hours|Minutes|Seconds|Milliseconds)$")
+_SIGNATURE_MODULES = frozenset(("svix", "standardwebhooks", "@upstash/qstash"))
+_STATUS_WORDS = frozenset(("status", "statusText", "true", "false", "null", "undefined"))
+_TRY_DEPTH = 3
+
+
+def _nothing_internal(ctx, rel, tokens, at, what):
+    """True when the catch that sends the response at tokens[at] can only have caught text that is not internal (the
+    module's docstring): what its try runs is read in order, functions of the project followed _TRY_DEPTH deep."""
+    if "stack" in what:
+        return False
+    match = events.pairs(tokens)
+    inside = [(start, end) for _name, start, end in _catches(tokens, match) if start < at < end]
+    if not inside:
+        return False
+    start, _end = min(inside, key=lambda span: span[1] - span[0])
+    head = match.get(start - 1)         # catch (e) {: the parenthesis before the block
+    if head is None or head < 2 or tokens[head - 1].value != "catch" or not jslex.is_punct(tokens[head - 2], "}"):
+        return False
+    opener = match.get(head - 2)
+    if opener is None or opener < 1 or tokens[opener - 1].value != "try":
+        return False
+    return _harmless(ctx, rel, tokens, opener + 1, head - 2, 0, ()) is not None
+
+
+def _harmless(ctx, rel, tokens, start, end, depth, reading):
+    """What running tokens[start:end] can throw: None for an internal error, or when a call in it cannot be placed;
+    "signed" when all of it that could runs after a webhook's signature was checked at its top level; else "safe"."""
+    match = events.pairs(tokens)
+    imports = {local: module for local, (module, _name) in routedata._js_imports(ctx, rel).items()}
+    calls = {k: (name, chain) for name, chain, k in events.js_call_sites(tokens, start, end)}
+    quiet = _quiet_tries(tokens, match, start, end)
+    lines = ctx.read(rel).split("\n")
+    classes = routedata._cached(ctx, "cfg004-classes", lambda: project_classes(ctx))
+    for k in range(start, end):
+        if any(a < k < b for a, b in quiet):
+            continue
+        token = tokens[k]
+        if token.kind != "name":
+            continue
+        if token.value == "throw" and not _own_words(tokens, match, k, end):
+            return None
+        if token.value == "await" and not _awaits_a_call(tokens, k, end):
+            return None         # a promise made elsewhere: await inFlight
+        if k + 1 < end and tokens[k + 1].kind == "str" and token.value + "`" in lines[token.line - 1]:
+            return None         # a tagged template is a call: prisma.$queryRaw`SELECT 1`
+        if k not in calls:
+            continue
+        name, chain = calls[k]
+        if tokens[k - 1].kind == "name" and tokens[k - 1].value == "new" and not chain:
+            if name in _SAFE_CLASSES or name in classes or imports.get(name) in _SIGNATURE_MODULES:
+                continue
+            return None
+        if _signature_check(ctx, rel, name, chain, imports, tokens, k):
+            if _at_top(tokens, match, k, start):
+                return "signed"
+            return None
+        if name in _JS_KEYWORDS or _safe_call(name, chain, tokens, match, k):
+            continue
+        if not chain and name in _SUPABASE_CLIENTS and "supabase" in imports.get(name, ""):
+            continue
+        bodies = events.resolve(ctx, rel, name, chain, k, guess=False)
+        if len(bodies) != 1 or bodies[0][1] != "js" or depth >= _TRY_DEPTH:
+            return None
+        other, _language, (a, b) = bodies[0]
+        if (other, a) in reading:
+            return None
+        inner = _harmless(ctx, other, ctx.tokens(other), a, b, depth + 1, reading + ((other, a),))
+        if inner is None:
+            return None
+        if inner == "signed":
+            return "signed" if _at_top(tokens, match, k, start) else None
+    return "safe"
+
+
+_AWAITED = frozenset(("params", "searchParams"))    # what Next.js 15 hands a route as a promise
+
+
+def _awaits_a_call(tokens, k, end):
+    """True when the await at tokens[k] waits on what a call in its own expression gives (or on a route's params)."""
+    j = k + 1
+    while j < end and (tokens[j].kind == "name" or jslex.is_punct(tokens[j], ".", "?.")):
+        if tokens[j].value in _AWAITED or tokens[j].value == "new":
+            return True
+        j += 1
+    return j < end and jslex.is_punct(tokens[j], "(", "<")
+
+
+def _safe_call(name, chain, tokens, match, k):
+    given = tokens[k + 2:match.get(k + 1, k + 2)]
+    if name == "parse" and any(token.value == "env" for token in given):
+        return False            # JSON.parse quotes the text it cannot read: a credential from the environment
+    if name in _LIST_METHODS and "Object" not in chain:
+        return not given or any(jslex.is_punct(token, "=>") for token in given) or given[0].value == "Boolean"
+    if name == "append":
+        return any(word in str(chain[-1:]).lower() for word in ("form", "params", "headers"))
+    if not chain:
+        return name in _SAFE_CALLS
+    root = chain[0]
+    if root in _SAFE_ROOTS:
+        return True
+    if root is not None and "supabase" in root.lower():
+        return name in _SUPABASE_METHODS
+    if name in ("get", "getAll"):
+        return chain[-1] in _GET_ROOTS or chain == ("Deno", "env")
+    if root is None:
+        return name in _SAFE_METHODS or name in _SUPABASE_METHODS or name in ("then", "catch", "finally")
+    return name in _SAFE_METHODS or bool(_DATE_PARTS.match(name))
+
+
+def _own_words(tokens, match, k, end):
+    """True when the throw at tokens[k] carries only text the app wrote: throw new X("...", 404), a template that puts
+    in no more than an answer's status. Any other name may hold an error's text or another service's reply (${text}),
+    and throw err passes on what was caught."""
+    if k + 3 >= end or tokens[k + 1].value != "new" or not jslex.is_punct(tokens[k + 3], "(") or k + 3 not in match:
+        return False
+    close = match[k + 3]
+    for j in range(k + 4, close):
+        token = tokens[j]
+        if jslex.is_punct(token, "("):
+            return False
+        if token.kind != "name" or token.value in _STATUS_WORDS or jslex.is_punct(tokens[j + 1], ":"):
+            continue
+        if not (j + 2 < close and jslex.is_punct(tokens[j + 1], ".", "?.") and tokens[j + 2].value in _STATUS_WORDS):
+            return False
+    return True
+
+
+def _quiet_tries(tokens, match, start, end):
+    """[(opener, closer)] of the try blocks in tokens[start:end] whose own catch throws nothing on."""
+    found = []
+    for k in range(start, end - 1):
+        if tokens[k].kind != "name" or tokens[k].value != "try" or not jslex.is_punct(tokens[k + 1], "{"):
+            continue
+        close = match.get(k + 1)
+        if close is None or close + 1 >= end or tokens[close + 1].value != "catch":
+            continue
+        body = close + 2
+        if jslex.is_punct(tokens[body], "("):
+            body = match.get(body, body) + 1
+        if body < end and jslex.is_punct(tokens[body], "{") and body in match and not any(
+                token.kind == "name" and token.value == "throw" for token in tokens[body:match[body]]):
+            found.append((k + 1, close))
+    return found
+
+
+def _at_top(tokens, match, k, start):
+    """True when tokens[k] runs on every path through the block that begins at start: no brace of a branch, a loop or
+    a function between them, nor an if, && or ? before it in its statement."""
+    opener = events.enclosing(tokens, match, k)
+    while opener is not None and opener >= start:
+        if jslex.is_punct(tokens[opener], "{"):
+            return False
+        opener = events.enclosing(tokens, match, opener)
+    j = k
+    while j > start and not jslex.is_punct(tokens[j - 1], ";", "}"):
+        j -= 1
+        if jslex.is_punct(tokens[j], "&&", "||", "??", "?", "=>") or tokens[j].value in ("if", "for", "while", "else"):
+            return False
+    return True
+
+
+def _signature_check(ctx, rel, name, chain, imports, tokens, k):
+    """True for a call that throws unless the webhook's provider signed the request, with a message that names nothing
+    of the secret: Stripe's constructEvent of a stripe-node before 23.2.0 (whose signature errors can name the secret's
+    last characters), or verify() in a file that imports Svix, Standard Webhooks or QStash."""
+    if name in ("constructEvent", "constructEventAsync") and chain[-1:] == ("webhooks",):
+        return _old_stripe(ctx)
+    return name == "verify" and chain != () and "jwt" not in str(chain[0]).lower() \
+        and bool(_SIGNATURE_MODULES & set(imports.values()))
+
+
+def _old_stripe(ctx):
+    """True when every package.json that lists stripe asks for a major version below 23."""
+    def build():
+        asked = []
+        for rel in ctx.files:
+            if rel.rsplit("/", 1)[-1] != "package.json":
+                continue
+            try:
+                data = json.loads(ctx.read(rel))
+            except (ValueError, RecursionError):
+                continue
+            for key in ("dependencies", "devDependencies", "peerDependencies"):
+                listed = data.get(key) if isinstance(data, dict) else None
+                if isinstance(listed, dict) and "stripe" in listed:
+                    asked.append(re.match(r"^[\^~]?([0-9]{1,3})\.[0-9x*.]+$", str(listed["stripe"])))
+        return bool(asked) and all(found and int(found.group(1)) < 23 for found in asked)
+    return routedata._cached(ctx, "cfg004-old-stripe", build)
 
 
 def _lookup_key(args, k):
