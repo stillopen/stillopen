@@ -1,5 +1,5 @@
 """Tool identity, written into every fragment and report."""
 
 TOOL_NAME = "stillopen"
-TOOL_VERSION = "0.3.0"
+TOOL_VERSION = "0.3.1"
 SCHEMA_VERSION = "1.3"
