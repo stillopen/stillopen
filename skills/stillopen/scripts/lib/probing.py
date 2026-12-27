@@ -9,6 +9,7 @@
   anything is sent;
 - one deadline bounds a whole request, connecting included, so a target that answers a byte at a
   time cannot hold the scan;
+- a test account's session goes over https only, except to this machine;
 - a host's addresses are looked up once per run (the budget keeps them): every later request to it
   goes to one of those addresses, so a DNS answer that changes during the scan cannot send a
   request, or a test account's session, somewhere else;
@@ -383,6 +384,8 @@ class Client:
         refused = self._refused(path, method)
         if refused is not None:
             raise Refused(refused_reason(method, path, *refused))
+        if self.scheme != "https" and self.host not in LOCAL_HOSTS and account is not None and account.headers:
+            raise ValueError("a test account's session is never sent over plain http to another machine")
         path = wire(path)
         self.budget.take()
         if self._last is not None:

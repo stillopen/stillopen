@@ -265,5 +265,33 @@ class HostileTextTest(unittest.TestCase):
         self.assertNotIn('id="tt-write"', dom)
 
 
+@unittest.skipUnless(BROWSER, "no browser found")
+class MarkupOnEveryPageTest(unittest.TestCase):
+    """Text from the project, the logs or a live answer is drawn as text in every page, never as markup."""
+
+    MARKUP = "\"'><img src=x onerror=\"document.title='RAN'\"><script>document.title='RAN'</script></script>{{SCRIPT}}"
+    TEXT = frozenset(("headline", "title", "risk", "actually", "text", "snippet", "summary", "reason", "app_name", "should",
+                      "impact", "fix_prompt", "fix_explanation", "passed_note", "group", "message", "user_agent"))
+
+    def poison(self, value, key=None):
+        if isinstance(value, dict):
+            return {name: self.poison(item, name) for name, item in value.items()}
+        if isinstance(value, list):
+            return [self.poison(item, key) for item in value]
+        return value + self.MARKUP if isinstance(value, str) and key in self.TEXT else value
+
+    def test_every_page(self):
+        page = render.render(self.poison(demo_report(with_hunt=True)))
+        for fragment in ("#plain", "#plain/all", "#security", "#security/findings", "#security/logs",
+                         "#security/explorer", "#security/checks", "#security/rules"):
+            with self.subTest(fragment):
+                drawn, _console = open_page(page, fragment)
+                body = drawn[:drawn.index('<script type="application/json"')]
+                self.assertNotIn("RAN</title>", body)
+                self.assertNotIn("<img", body)
+                self.assertNotIn("<script", body)
+                self.assertIn("&lt;img src=x onerror", body, "the text is drawn")
+
+
 if __name__ == "__main__":
     unittest.main()

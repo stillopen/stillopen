@@ -73,6 +73,7 @@ Then, with the user's yes, the same command with `--out` in place of `--dry-run`
 python3 "SKILL_DIR/scripts/probe.py" scan --root . --base-url https://staging.example.com --confirm staging.example.com --out .stillopen/probe-scan.json
 ```
 
+- Give `https` addresses. With test accounts set, a plain `http` address of another machine is refused, since anyone on the way could read their sessions; `http://localhost` is fine.
 - `--api-base https://api.example.com --confirm api.example.com` when a FastAPI service runs at its own address: Python routes are asked there. A route is its host, its method and its path, so a Next.js route and a FastAPI route at the same path are two routes, each asked on its own host; the scan keeps each answer by origin, base path, method, path, query and account, so two hosts never share one, and a route it may not ask is refused on its own host only (if the site passes some paths on to the API, give no `--api-base`: on one address every route is refused on it). Without `--api-base` both run at one address and are one route.
 - `--supabase-url https://<ref>.supabase.co --confirm <ref>.supabase.co` for the Supabase probes (P-02, P-03); without it they say they were not run. Add `--snapshots .stillopen/snapshots` so P-02 can read the policies from a Supabase snapshot when the project has no migrations.
 - `--preview-url https://<preview address> --confirm <its host>` (repeatable) for P-10. Preview addresses are not guessed; copy them from the hosting dashboard or a pull request.

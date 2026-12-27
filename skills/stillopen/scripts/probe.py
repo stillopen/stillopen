@@ -250,6 +250,12 @@ def scan_main(argv, stdout=None, env=None):
         params = _pairs(args.param)
         ctx = context.Context(args.root, snapshots_dir=args.snapshots)
         accounts = probing.accounts_from_env(env)
+        for url in (args.base_url, args.api_base) if accounts else ():
+            parts = urlsplit(url or "")
+            if parts.scheme == "http" and parts.hostname not in probing.LOCAL_HOSTS:
+                raise ValueError("%s is plain http, where anyone on the way could read the test accounts' sessions: "
+                                 "give its https address, or unset the STILLOPEN_..._TOKEN and _COOKIE variables"
+                                 % parts.hostname)
         run = scan.Scan(ctx, args.base_url, args.api_base, accounts=accounts, budget=args.budget, rate=args.rate,
                         params=params, only=set(args.route), specs=speclib.load_all(paths.CHECKS_DIR),
                         max_scripts=args.max_scripts, supabase_url=args.supabase_url, supabase_key=key,

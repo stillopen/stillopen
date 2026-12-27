@@ -1,5 +1,6 @@
 import http.client
 import http.server
+import io
 import os
 import shutil
 import tempfile
@@ -344,6 +345,33 @@ class ErrorKindTest(unittest.TestCase):
         import socket
         self.assertEqual(probing.error_kind(socket.timeout()), "TimeoutError")
         self.assertEqual(probing.error_kind(ConnectionRefusedError()), "ConnectionRefusedError")
+
+
+class PlainHttpTest(unittest.TestCase):
+    def test_a_session_never_goes_over_plain_http_to_another_machine(self):
+        member = probing.Account("free", {"Authorization": "Bearer x"})
+        client = probing.Client("http://app.example")
+        with mock.patch.object(probing, "connect_within", side_effect=OSError("asked")) as asked, \
+                mock.patch.object(probing.socket, "getaddrinfo", return_value=[]):
+            with self.assertRaises(ValueError):
+                client.fetch("GET", "/", account=member)
+            self.assertEqual((asked.call_count, client.budget.used), (0, 0))
+            for url, account in (("http://app.example", probing.NOBODY), ("http://127.0.0.1:9", member)):
+                with self.assertRaises(probing.ProbeStop):
+                    probing.Client(url).fetch("GET", "/", account=account)
+            self.assertEqual(asked.call_count, 2)
+
+    def test_the_scan_says_so_before_it_asks_anything(self):
+        root = tempfile.mkdtemp(prefix="stillopen-http-")
+        try:
+            for url, code in (("http://app.example", 1), ("https://app.example", 0)):
+                said = io.StringIO()
+                self.assertEqual(probe.scan_main(["--root", root, "--base-url", url, "--confirm", "app.example",
+                                                  "--dry-run"], stdout=said,
+                                                 env={"STILLOPEN_FREE_TOKEN": "x"}), code, said.getvalue())
+                self.assertEqual("is plain http" in said.getvalue(), code == 1)
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
 
 
 if __name__ == "__main__":

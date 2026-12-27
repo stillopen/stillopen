@@ -53,13 +53,13 @@ MAX_VALUE = 4096        # characters of a value read before it is judged
 
 # Each known shape: `pre` is kept, `val` keeps only its last four characters.
 _KNOWN = (
-    re.compile(r"\b(?P<pre>(?:sk|rk)_(?:live|test)_)(?P<val>[0-9A-Za-z]{10,})"),
+    re.compile(r"\b(?P<pre>(?:sk|rk|ek|sk_org)_(?:live|test)_)(?P<val>[0-9A-Za-z]{10,})"),
     re.compile(r"\b(?P<pre>whsec_)(?P<val>[0-9A-Za-z+/=]{10,})"),
     re.compile(r"\b(?P<pre>sb_secret_)(?P<val>[0-9A-Za-z_\-]{10,})"),
     re.compile(r"\b(?P<pre>sbp_)(?P<val>[0-9A-Za-z_]{20,})"),
     re.compile(r"\b(?P<pre>github_pat_)(?P<val>[0-9A-Za-z_]{20,})"),
     re.compile(r"\b(?P<pre>gh[pousr]_)(?P<val>[0-9A-Za-z]{20,})"),
-    re.compile(r"\b(?P<pre>AKIA)(?P<val>[0-9A-Z]{16})(?![0-9A-Z])"),
+    re.compile(r"\b(?P<pre>AKIA|ASIA)(?P<val>[0-9A-Z]{16})(?![0-9A-Z])"),
     # A JWT. It starts where a run of its characters starts, and a part never holds a dot, so each is taken whole.
     re.compile(r"(?<![0-9A-Za-z_\-])(?P<pre>eyJ)(?P<val>(?=(?P<a>[0-9A-Za-z_\-]{6,}))(?P=a)\.eyJ"
                r"(?=(?P<b>[0-9A-Za-z_\-]{6,}))(?P=b)\.[0-9A-Za-z_\-]{6,})"),
@@ -77,7 +77,28 @@ _KNOWN = (
     re.compile(r"(?<![\w\-])(?P<pre>npm_)(?P<val>[0-9A-Za-z]{36})(?![0-9A-Za-z])"),
     re.compile(r"(?<![\w\-.])(?P<pre>SG\.)(?P<val>[0-9A-Za-z_\-]{22}\.[0-9A-Za-z_\-]{43})"),
     re.compile(r"(?<![\w\-])(?P<pre>re_)(?P<val>[0-9A-Za-z]{8}_[0-9A-Za-z]{16,})"),
-)
+) + tuple(re.compile(r"(?<![\w\-])(?P<pre>%s)(?P<val>%s)" % shape) for shape in (
+    # Google: an API key, an OAuth client's secret, an access token and a refresh token.
+    (r"AIza", r"[0-9A-Za-z_\-]{35}"), (r"GOCSPX-", r"[0-9A-Za-z_\-]{20,}"), (r"ya29\.", r"[0-9A-Za-z_\-]{20,}"),
+    (r"1//0", r"[0-9A-Za-z_\-]{30,}"),
+    # AI services: Hugging Face, Groq, xAI, OpenRouter, Replicate, Perplexity.
+    (r"hf_", r"[0-9A-Za-z]{30,}"), (r"gsk_", r"[0-9A-Za-z]{40,}"), (r"xai-", r"[0-9A-Za-z]{40,}"),
+    (r"sk-or-(?:v[0-9]-)?", r"[0-9A-Za-z]{32,}"), (r"r8_", r"[0-9A-Za-z]{30,}"), (r"pplx-", r"[0-9A-Za-z]{32,}"),
+    # Hosting, data and deploys: DigitalOcean, Vercel, Doppler, PlanetScale, Databricks, Docker Hub, npm's sibling PyPI,
+    # Tailscale, Grafana.
+    (r"do[oprt]_v1_", r"[0-9a-f]{40,}"), (r"vercel_blob_rw_", r"[0-9A-Za-z_]{20,}"), (r"vc[a-z]_", r"[0-9A-Za-z]{24,}"),
+    (r"dp\.(?:pt|st|ct|sa|scim|audit)\.", r"[0-9A-Za-z_.\-]{30,}"), (r"pscale_(?:tkn|pw|oauth)_", r"[0-9A-Za-z_.\-]{30,}"),
+    (r"dapi", r"[0-9a-f]{32}(?:-[0-9])?(?![0-9A-Za-z])"), (r"dckr_(?:pat|oat)_", r"[0-9A-Za-z_\-]{20,}"),
+    (r"pypi-", r"[0-9A-Za-z_\-]{50,}"), (r"tskey-[a-z]{3,10}-", r"[0-9A-Za-z\-]{20,}"),
+    (r"gl(?:sa|c)_", r"[0-9A-Za-z_+/=]{30,}"),
+    # Payments, shops, mail and messages: Polar, Square, Shopify, Mailgun, Brevo, Twilio, Slack's app token, Telegram.
+    (r"polar_[a-z]{2,6}_", r"[0-9A-Za-z_\-]{20,}"), (r"EAAA", r"[0-9A-Za-z_\-]{50,}"), (r"sq0[a-z]{3}-", r"[0-9A-Za-z_\-]{22,}"),
+    (r"shp(?:at|ca|pa|ss|ua)_", r"[0-9A-Fa-f]{32}"), (r"key-", r"[0-9a-f]{32}(?![0-9A-Za-z])"), (r"xkeysib-", r"[0-9A-Za-z\-]{40,}"),
+    (r"SK", r"[0-9a-f]{32}(?![0-9A-Za-z])"), (r"xapp-", r"[0-9A-Za-z\-]{30,}"), (r"[0-9]{8,10}:AA", r"[0-9A-Za-z_\-]{33}"),
+    # Tools: Linear, Notion, Sentry, PostHog's personal key, Airtable, Figma.
+    (r"lin_(?:api|oauth)_", r"[0-9A-Za-z]{32,}"), (r"ntn_", r"[0-9A-Za-z]{40,}"), (r"sntry[su]_", r"[0-9A-Za-z_+/=\-]{40,}"),
+    (r"phx_", r"[0-9A-Za-z]{40,}"), (r"pat[0-9A-Za-z]{14}\.", r"[0-9a-f]{64}"), (r"fig[dour]_", r"[0-9A-Za-z_\-]{40,}"),
+))
 # The start of a URL, the user information and host after it read ahead (never taken, so a URL inside it is read too):
 # scheme://user:password@host, or scheme:\/\/ as JSON can escape it. The password runs from the user's first colon
 # to the authority's last @, as a URL parser reads it (a user named by an email address, a password holding @).

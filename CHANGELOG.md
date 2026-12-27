@@ -5,6 +5,18 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Security
+
+- **Redaction missed many services' keys when nothing named them.** A key passed as a bare argument, in a list or in a
+  log line kept its full text in the report, `findings.json` and the terminal unless its prefix was a known one. Keys
+  of Google, Hugging Face, Groq, xAI, OpenRouter, Replicate, Perplexity, DigitalOcean, Vercel, Doppler, PlanetScale,
+  Databricks, Docker Hub, PyPI, Tailscale, Grafana, Polar, Square, Shopify, Mailgun, Brevo, Twilio, Telegram, Slack
+  apps, Linear, Notion, Sentry, PostHog, Airtable and Figma, AWS temporary key ids, and Stripe organization and
+  ephemeral keys are now hidden wherever they stand. A key with no prefix (an AWS secret access key) is still hidden
+  only beside a name that says what it is.
+- **A test account's session could cross the network in the clear.** `probe.py scan` now refuses a plain `http` address
+  of another machine when test accounts are set.
+
 ### Fixed
 
 - **`watch.py` lost logs.** Each Stripe and Vercel read replaced the one before it, so the rolling hunt saw only the
